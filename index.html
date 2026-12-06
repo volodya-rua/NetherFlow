@@ -3918,7 +3918,7 @@ function setKinetic(v) { kinetic = v === 'Music video'; store.set('netherflow.ki
 
 // ---------- background theme (mood menu): what the backdrop draws. The mood picks its colors. ----------
 // The shader draws all but Gradient and Cover (both CSS: see PLAIN). The index is the shader's style number (themeNo).
-const THEMES = ['Smoke', 'Aurora', 'Liquid', 'Lava', 'Rings', 'Nebula', 'Prism', 'Silk', 'Mesh', 'Fireflies', 'Black Hole', 'Tunnel', 'Storm', 'Kaleido', 'Gyroid', 'Mandala', 'Fractal', 'Julia', 'Crystal', 'Cosmos', 'Galaxy', 'Plasma', 'Ribbons', 'Synapse', 'Halo', 'Bloom', 'Hyperbolic', 'Apollonian', 'Newton', 'Coral', 'Mandelbrot', 'Vortex', 'Deep Field', 'Ridges', 'Rosette', 'Moiré', 'Pictures', 'Gradient', 'Cover',
+const THEMES = ['Smoke', 'Aurora', 'Liquid', 'Lava', 'Rings', 'Nebula', 'Prism', 'Silk', 'Mesh', 'Fireflies', 'Black Hole', 'Tunnel', 'Storm', 'Kaleido', 'Gyroid', 'Mandala', 'Fractal', 'Julia', 'Crystal', 'Cosmos', 'Galaxy', 'Plasma', 'Ribbons', 'Synapse', 'Halo', 'Bloom', 'Hyperbolic', 'Newton', 'Coral', 'Mandelbrot', 'Vortex', 'Deep Field', 'Ridges', 'Rosette', 'Moiré', 'Pictures', 'Gradient', 'Cover',
   'Stickman', 'Spider', 'Blocks', 'Tactical', 'Ops', 'Redline', 'Glass'];
 // (the backgrounds the shader doesn't draw: Gradient, plain CSS; Cover, the album cover blurred, CSS too)
 const PLAIN = new Set(['Gradient', 'Cover', 'Pictures']);
@@ -15644,23 +15644,6 @@ void main(){
   col += mix(k, vec3(1.), .3) * (smoothstep(.0022, 0., dE) * .6 + exp(-dE * 140.) * .18) * drawn * F.w;
   col += k * smoothstep(.0012, 0., dS) * .2 * drawn * F.w;
   col += mix(C1, C2, .5) * exp(-abs(zr - 1.) * 28.) * .3 * F.w;                // the rim, where it all goes
-#elif STYLE == ${themeNo('Apollonian')}
-  // Apollonian: circles packed inside circles without end — the plane folded into a cell and turned inside out by a
-  // circle, again and again — every rim glowing; turning, breathing in and out, the packing itself slowly reshaping
-  vec2 p = uv / F.x * (1.25 + .2 * sin(t * .37));
-  float cs = cos(t * .11), sn = sin(t * .11);
-  p = mat2(cs, -sn, sn, cs) * p + vec2(.31 * sin(t * .19), .23 * cos(t * .23));
-  float sc = 1., s = 1.12 + .08 * sin(t * .53), trap = 9., tr2 = 9.;
-  for (int i = 0; i < 8; i++) {
-    p = -1. + 2. * fract(.5 * p + .5);                                          // (into the cell)
-    float r2 = dot(p, p), k = s / r2;
-    trap = min(trap, r2); tr2 = min(tr2, abs(p.x * p.y));
-    p *= k; sc *= k;                                                             // (turned inside out by the circle)
-  }
-  float d = .25 * abs(p.y) / sc / F.x, dim = clamp(2.2 / pow(sc, .22), .14, 1.); // (to the nearest rim, on screen; the smallest circles' rims fainter: lace, never a fill)
-  vec3 k = mix(C2, C1, smoothstep(.0, 1.2, trap));
-  col = C0 + k * (smoothstep(.0018, 0., d) * .7 + exp(-d * 200.) * .18 + exp(-d * 30.) * .03) * dim * F.w;
-  col += mix(k, vec3(1.), .5) * exp(-tr2 * 80.) * smoothstep(.01, 0., d) * .3 * dim * F.w; // (where rims meet: sparks)
 #elif STYLE == ${themeNo('Newton')}
   // Newton: Newton's method finding the three roots of z³ = w, from every point — most settle at once, but along the
   // borders between where each root wins, it can't decide, and those borders are an endless lace, glowing. The roots
