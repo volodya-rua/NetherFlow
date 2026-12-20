@@ -7,7 +7,8 @@
 <title>NetherFlow: free music player for Windows, Linux, Android and Android TV</title>
 <meta name="description" content="NetherFlow is a free, open-source (GPL v3) music player for Windows, Linux, Android and Android TV: full songs, synced lyrics (word by word where the song has them), and backgrounds that move with the music. Podcasts and audiobooks too. No account, no ads of its own, no tracking of what you do.">
 <link rel="canonical" href="https://volodya-rua.github.io/NetherFlow/">
-<link rel="icon" href="logo/netherflow-logo.png">
+<link rel="icon" href="logo/favicon.png" sizes="128x128">
+<link rel="apple-touch-icon" href="logo/netherflow-logo.png">
 <meta name="theme-color" content="#000000">
 <meta name="color-scheme" content="dark">
 <meta property="og:title" content="NetherFlow: turn silence into song">
@@ -105,7 +106,8 @@ code { font: 400 13px/1.35 var(--mono); letter-spacing: 0; }
 /* ---- the bar ---- */
 .bar { position: fixed; inset: 0 0 auto; z-index: 20; height: 64px; display: flex; align-items: center; gap: 30px; padding: 0 var(--m); background: #000; transition: transform .6s var(--ease); }
 .bar.up:not(:focus-within) { transform: translateY(-100%); }
-.mark { margin-right: auto; font: 700 18px/1 var(--sans); font-stretch: 112%; letter-spacing: -.03em; }
+.mark { margin-right: auto; display: inline-flex; align-items: center; gap: 10px; font: 700 18px/1 var(--sans); font-stretch: 112%; letter-spacing: -.03em; }
+.mark img { height: 36px; width: auto; }
 .links { display: flex; gap: 28px; font-size: 15px; }
 .links a { color: #aeaeb2; transition: color .2s; }
 .links a:hover { color: var(--ink); }
@@ -313,7 +315,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
 </head>
 <body>
 <header class="bar">
-  <a class="mark" href="#top" aria-label="NetherFlow, back to the top">NetherFlow</a>
+  <a class="mark" href="#top" aria-label="NetherFlow, back to the top"><img src="logo/netherflow-record.webp" width="20" height="36" alt="">NetherFlow</a>
   <nav class="links" aria-label="On this page"><a href="#lyrics">Lyrics</a><a href="#backgrounds">Backgrounds</a><a href="#themes">Themes</a><a href="#together">Together</a></nav>
   <a class="btn" href="#download">Download</a>
 </header>
@@ -419,7 +421,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
   <div class="word-wrap" aria-hidden="true"><canvas id="wordC"></canvas><div class="word">NetherFlow</div></div>
   <div class="grid foot-row rv">
     <nav class="foot-nav" aria-label="More"><a class="u" href="https://github.com/volodya-rua/NetherFlow">GitHub</a><a class="u" href="https://github.com/volodya-rua/NetherFlow/releases">All releases</a><a class="u" href="https://github.com/volodya-rua/NetherFlow/issues/new/choose">Report a bug</a><a class="u" href="legal.html#privacy">Privacy</a><a class="u" href="legal.html">Terms</a><a class="u" href="https://www.instagram.com/volodya.rua/">Instagram</a><a class="u" href="mailto:volodya.rua@gmail.com">volodya.rua@gmail.com</a></nav>
-    <p class="legal">NetherFlow is an independent project, not affiliated with, funded by or endorsed by YouTube, Google, Apple, Spotify or any service it uses. Music, videos, lyrics, artwork and trademarks belong to their respective owners. Full terms: <a class="u" href="legal.html">legal.html</a>.</p>
+    <p class="legal">NetherFlow is an independent project, not affiliated with, funded by or endorsed by YouTube, Google, Apple, Spotify or any service it uses. Music, videos, lyrics, artwork and trademarks belong to their respective owners. Full terms: <a class="u" href="legal.html">legal</a>.</p>
   </div>
   <p class="credit">made by Volodya.rua | a <a class="u" href="https://github.com/volodya-rua/NetherFlow#hucla">HuCla</a> build | GPL v3</p>
 </footer>
