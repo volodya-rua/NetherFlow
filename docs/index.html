@@ -686,7 +686,7 @@ function nameView(canvas) {
     warm() {
       if (v.asked) return; v.asked = true;
       fetch(`media/site/name/${S.file}.glsl`).then(r => r.ok ? r.text() : Promise.reject(r.status)).then(src => {
-        const [fs, dvs, dfs] = src.split('//==\n'); P = link(VS, fs); if (dvs) D = link(dvs, dfs); v.dirty = true;
+        const [fs, dvs, dfs] = src.split(/\/\/==\r?\n/); P = link(VS, fs); if (dvs) D = link(dvs, dfs); v.dirty = true; // (CR LF too: a Windows checkout may have them)
       }).catch(e => { bad = true; v.dirty = true; console.warn('name background', e); });
     },
     draw(T, dt) {
