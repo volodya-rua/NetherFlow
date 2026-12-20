@@ -70,6 +70,7 @@
   --small: 14px;
   --gap: clamp(130px, 15vw, 240px);
   --ease: cubic-bezier(.16, 1, .3, 1);
+  --spring: cubic-bezier(.34, 1.56, .64, 1);
 }
 * { box-sizing: border-box; }
 html { background: #000; color: var(--ink); }
@@ -78,7 +79,7 @@ html.lenis, html.lenis body { height: auto; }
 body { margin: 0; font: 400 var(--body)/1.55 var(--sans); letter-spacing: -.008em; -webkit-font-smoothing: antialiased; overflow-x: clip; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-img, canvas { display: block; max-width: 100%; }
+img, canvas, video { display: block; max-width: 100%; }
 h1, h2, h3, p, ul, dl, dd, figure { margin: 0; padding: 0; }
 ul { list-style: none; }
 code { font: 400 13px/1.35 var(--mono); letter-spacing: 0; }
@@ -90,18 +91,21 @@ code { font: 400 13px/1.35 var(--mono); letter-spacing: 0; }
 .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; padding: 0 var(--m); }
 .h2 { font: 650 var(--H2)/1 var(--sans); letter-spacing: -.045em; text-wrap: balance; }
 .btn { display: inline-flex; align-items: center; justify-content: center; height: 48px; padding: 0 26px; border-radius: 999px; background: var(--ink); color: #000; font: 600 16px/1 var(--sans); letter-spacing: -.01em; white-space: nowrap; transition: background .2s, transform .35s var(--ease); }
-.btn:hover { background: #fff; }
-.btn:active { transform: scale(.97); }
+.btn:hover { background: #fff; transform: scale(1.04); }
+.btn:active { transform: scale(.96); }
 .btn.quiet { background: var(--tone-2); color: var(--ink); }
 .btn.quiet:hover { background: #2c2c2e; }
 .go { font-weight: 560; }
 .go::after { content: '\00a0→'; position: relative; left: 0; transition: left .3s var(--ease); }
-.go:hover::after { left: 4px; }
-.pick { font: 600 var(--H3)/1.3 var(--sans); letter-spacing: -.02em; color: #6e6e73; padding: 4px 0; transition: color .25s; }
+.go:hover::after { left: 6px; }
+.pick { position: relative; font: 600 var(--H3)/1.3 var(--sans); letter-spacing: -.02em; color: #6e6e73; padding: 4px 0; transition: color .25s; }
 .pick:hover, .pick[aria-pressed=true] { color: var(--ink); }
+/* while a set plays by itself, the picked name fills a line until the next one */
+.set.auto .pick[aria-pressed=true]::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: currentColor; transform-origin: 0 50%; transform: scaleX(var(--prog, 0)); }
 
 /* ---- the bar ---- */
-.bar { position: fixed; inset: 0 0 auto; z-index: 20; height: 64px; display: flex; align-items: center; gap: 30px; padding: 0 var(--m); background: #000; }
+.bar { position: fixed; inset: 0 0 auto; z-index: 20; height: 64px; display: flex; align-items: center; gap: 30px; padding: 0 var(--m); background: #000; transition: transform .6s var(--ease); }
+.bar.up:not(:focus-within) { transform: translateY(-100%); }
 .mark { margin-right: auto; font: 700 18px/1 var(--sans); font-stretch: 112%; letter-spacing: -.03em; }
 .links { display: flex; gap: 28px; font-size: 15px; }
 .links a { color: #aeaeb2; transition: color .2s; }
@@ -112,12 +116,15 @@ code { font: 400 13px/1.35 var(--mono); letter-spacing: 0; }
 .hero { min-height: 100svh; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; align-items: center; padding: 84px var(--m) 32px; }
 .hero-copy { grid-column: 1 / 7; }
 .hero h1 { font: 650 var(--D)/.95 var(--sans); letter-spacing: -.05em; }
-.ln { display: block; overflow: hidden; padding: 0 .06em .14em; margin: 0 -.06em -.14em; }
-.li { display: block; }
+.hl { display: block; }
+.w { display: inline-block; white-space: nowrap; }
 .lede { margin-top: 36px; max-width: 34ch; font-size: clamp(19px, 1.35vw, 22px); line-height: 1.45; letter-spacing: -.014em; }
 .acts { margin-top: 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 18px 30px; }
 .hero-pic { grid-column: 7 / 13; justify-self: center; }
 .hero-pic img { height: min(calc(100svh - 116px), 900px); width: auto; object-fit: contain; }
+
+/* words and pictures that fly in from the sides never widen the page */
+main > section { overflow-x: clip; }
 
 /* a heading, and its words beside it */
 .head { align-items: end; row-gap: 20px; }
@@ -126,7 +133,7 @@ code { font: 400 13px/1.35 var(--mono); letter-spacing: 0; }
 
 /* ---- lyrics ---- */
 .lyr { margin-top: var(--gap); }
-.bleed { margin-top: 56px; overflow: hidden; }
+.bleed { margin-top: 56px; overflow: clip; }
 .bleed img { width: 100%; height: auto; }
 
 /* ---- backgrounds: the app's own shaders, live ---- */
@@ -147,16 +154,22 @@ code { font: 400 13px/1.35 var(--mono); letter-spacing: 0; }
 .th-side .set { display: grid; justify-items: start; gap: 2px; }
 .th-note { max-width: 30ch; }
 .th-note span { display: block; margin-top: 8px; color: var(--soft); font-size: var(--small); }
-.th-pic { grid-column: 4 / 13; position: relative; aspect-ratio: 16 / 10; overflow: hidden; background: #0a0a0a; }
-.th-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity .5s ease; }
-.th-pic img.out { opacity: 0; }
+.th-pic { grid-column: 4 / 13; position: relative; aspect-ratio: 16 / 10; overflow: clip; background: #0a0a0a; }
+.th-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* a new theme comes in as slices, one after another */
+.slices { position: absolute; inset: 0; }
+.slices i { position: absolute; top: 0; bottom: 0; background-repeat: no-repeat; transform: translateY(calc(var(--d) * 101%)); transition: transform .8s cubic-bezier(.75, 0, .2, 1) calc(var(--i) * 55ms); }
+.slices.on i { transform: none; }
 
 /* ---- listen together: the words in the dark, then the water ---- */
 .tog { margin-top: var(--gap); }
 .tog-copy { display: grid; justify-items: center; gap: 22px; padding: 0 var(--m); text-align: center; }
 .tog-copy p { max-width: 44ch; }
-.tog-fig { overflow: hidden; }
-.tog-fig img { width: 100%; height: auto; }
+.tog-fig { overflow: clip; }
+.tog-media { position: relative; }
+.tog-media img { width: 100%; height: auto; }
+.tog-media video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .8s ease; }
+.tog-media video.on { opacity: 1; }
 
 /* ---- the rest: a list beside its heading ---- */
 .more { margin-top: var(--gap); align-items: start; }
@@ -166,7 +179,7 @@ code { font: 400 13px/1.35 var(--mono); letter-spacing: 0; }
 .feats dd { margin-top: 6px; max-width: 48ch; }
 
 /* ---- free and open: the words on the cloth ---- */
-.free { margin-top: var(--gap); position: relative; overflow: hidden; background: #4a1416; }
+.free { margin-top: var(--gap); position: relative; overflow: clip; background: #4a1416; }
 .free > img { width: 100%; height: auto; }
 .free-copy { position: absolute; left: var(--m); top: 50%; transform: translateY(-50%); width: min(33%, 540px); display: grid; gap: 22px; color: #f7ece6; }
 .free-copy p { color: #f0dcd6; }
@@ -174,7 +187,8 @@ code { font: 400 13px/1.35 var(--mono); letter-spacing: 0; }
 /* ---- download ---- */
 .dl { margin-top: var(--gap); }
 .rows { margin-top: 48px; padding: 0 var(--m); display: grid; gap: 8px; }
-.row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto; align-items: center; gap: 12px 32px; padding: 28px 32px; background: var(--tone); }
+.row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto; align-items: center; gap: 12px 32px; padding: 28px 32px; background: var(--tone); transition: background .3s; }
+.row:hover { background: #141416; }
 .row.mine { background: #161618; }
 .row h3 { font: 620 var(--H3)/1.25 var(--sans); letter-spacing: -.02em; }
 .row p { margin-top: 4px; color: #c7c7cc; font-size: 16px; max-width: 52ch; }
@@ -188,29 +202,87 @@ code { font: 400 13px/1.35 var(--mono); letter-spacing: 0; }
 .me p { grid-column: 1 / 10; max-width: 40ch; font: 500 clamp(22px, 2.1vw, 32px)/1.3 var(--sans); letter-spacing: -.022em; }
 .me .sig { font: 400 var(--small)/1.4 var(--sans); letter-spacing: 0; color: var(--soft); }
 /* the name fills the width between the page margins (5.8 = its width over its size) */
-.word-wrap { position: relative; margin-top: 64px; height: calc((100vw - 2 * var(--m)) / 5.8 * 1.25); container-type: inline-size; background: #000; isolation: isolate; overflow: hidden; }
+.word-wrap { position: relative; margin-top: 64px; height: calc((100vw - 2 * var(--m)) / 5.8 * 1.25); container-type: inline-size; background: #000; isolation: isolate; overflow: clip; }
 .word-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.word { position: absolute; inset: -2px; display: grid; place-items: center; background: #000; color: var(--ink); font: 800 calc((100cqw - 2 * var(--m)) / 5.8)/1 var(--sans); font-stretch: 125%; letter-spacing: -.055em; padding-bottom: .04em; }
+.word { position: absolute; inset: -2px; display: grid; place-items: center; background: #000; color: var(--ink); font: 800 calc((100cqw - 2 * var(--m)) / 5.8)/1 var(--sans); font-stretch: 125%; letter-spacing: -.055em; padding-bottom: .04em; white-space: nowrap; }
 .gl .word { color: #fff; mix-blend-mode: multiply; }
+.lt { display: inline-block; }
 .foot-row { margin-top: 40px; row-gap: 22px; align-items: start; }
 .foot-nav { grid-column: 1 / 7; display: flex; flex-wrap: wrap; gap: 10px 26px; }
 .legal { grid-column: 7 / 13; color: var(--soft); font-size: var(--small); line-height: 1.55; }
 .credit { margin-top: 36px; padding: 0 var(--m); color: var(--soft); font-size: var(--small); }
 
-/* ---- motion: headings rise from behind their own line, once; the big pictures settle as they come up ---- */
-.js .hero .li, .js .mh .li { transform: translateY(108%); }
-.js .ready .li, .js .mh.in .li { transform: none; transition: transform 1s var(--ease); }
-.js .ready .ln + .ln .li { transition-delay: .1s; }
-.js .hero .lede, .js .hero .acts { opacity: 0; }
-.js .ready .lede, .js .ready .acts { opacity: 1; transition: opacity 1s ease .45s; }
-.js .hero-pic img { opacity: 0; transform: translateY(56px) scale(.97); }
-.js .ready .hero-pic img { opacity: 1; transform: none; transition: opacity 1.4s ease .2s, transform 1.8s var(--ease) .2s; }
-.js .zoom { transform: scale(1.1); }
+/* ================= motion =================
+   Everything here moves only transform and opacity, so the graphics chip does the work, never the page.
+   The page script splits the headings into words (and the title into letters); without it, nothing here applies. */
+
+/* the title: a flat line of silence springs up into the words, letter by letter, like a waveform */
+.js .hero .ch { display: inline-block; transform: scaleY(.05); transform-origin: 50% 76%; }
+.js .hero.ready .ch { animation: wave 1.3s cubic-bezier(.2, .65, .25, 1) calc(var(--i) * 34ms + .12s) both; }
+@keyframes wave { 0% { transform: scaleY(.05); } 32% { transform: scaleY(1.34); } 52% { transform: scaleY(.8); } 70% { transform: scaleY(1.09); } 85% { transform: scaleY(.97); } 100% { transform: none; } }
+.js .hero .lede, .js .hero .acts { opacity: 0; transform: translateY(18px); }
+.js .ready .lede, .js .ready .acts { opacity: 1; transform: none; transition: opacity 1s ease .95s, transform 1.2s var(--ease) .95s; }
+.js .ready .acts { transition-delay: 1.15s; }
+.js .hero-pic img { opacity: 0; transform: translateY(90px) rotate(7deg) scale(.88); }
+.js .ready .hero-pic img { opacity: 1; transform: none; transition: opacity 1.4s ease .35s, transform 2s cubic-bezier(.22, 1.2, .36, 1) .35s; }
+
+/* section headings come in word by word, each in its own way, like lyrics landing */
+.js .mh { visibility: hidden; }
+.js .mh.split { visibility: visible; }
+.js .mh .wd { display: inline-block; opacity: 0; }
+.js .mh.in .wd { opacity: 1; transform: none; transition: opacity .45s ease calc(var(--i) * 85ms + .05s), transform 1s var(--fxe, var(--ease)) calc(var(--i) * 85ms + .05s); }
+[data-fx=pop] .wd { transform: scale(.3); --fxe: cubic-bezier(.34, 1.8, .5, 1); }
+[data-fx=drift] .wd { transform: translateX(1.4em) skewX(-16deg); }
+[data-fx=flip] .wd { transform: perspective(500px) rotateX(-100deg); transform-origin: 50% 100%; }
+[data-fx=join] .wd:nth-child(odd) { transform: translateX(-3em); }
+[data-fx=join] .wd:nth-child(even) { transform: translateX(3em); }
+[data-fx=drop] .wd { transform: translateY(-1.5em) rotate(-9deg); --fxe: var(--spring); }
+[data-fx=rise] .wd { transform: translateY(.9em); }
+/* the words beside them follow */
+.js .rv { opacity: 0; transform: translateY(26px); }
+.js .rv.in { opacity: 1; transform: none; transition: opacity .9s ease .35s, transform 1.2s var(--ease) .35s; }
+/* the name at the end falls in letter by letter */
+.js .word-wrap .lt { transform: translateY(-115%) rotate(-12deg); }
+.js .word-wrap.in .lt { transform: none; transition: transform 1.15s var(--spring) calc(var(--i) * 65ms); }
+
+/* moves tied to the scroll itself: run by the browser off the page's thread, where it can */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .hero-pic { animation: heroOut linear both; animation-timeline: scroll(root); animation-range: 0 100vh; }
+    .hero-copy { animation: copyOut linear both; animation-timeline: scroll(root); animation-range: 0 85vh; }
+    .bleed { view-timeline: --lyr; }
+    .bleed img { transform-origin: 50% 100%; animation: tiltIn linear both; animation-timeline: --lyr; animation-range: entry 0% cover 50%; }
+    .band { view-timeline: --band; }
+    .band::before, .band::after { content: ''; position: absolute; left: 0; right: 0; height: 49.7%; background: #000; z-index: 1; animation: shut linear both; animation-timeline: --band; animation-range: entry 35% cover 52%; }
+    .band::before { top: 0; transform-origin: 50% 0; }
+    .band::after { bottom: 0; transform-origin: 50% 100%; }
+    .th-pic { animation: grow linear both; animation-timeline: view(); animation-range: entry 0% cover 32%; }
+    .tog-fig { view-timeline: --tog; }
+    .tog-media { animation: deep linear both; animation-timeline: --tog; animation-range: entry 0% cover 50%; }
+    .free { view-timeline: --free; }
+    .free > img { animation: burns linear both; animation-timeline: --free; animation-range: cover 0% cover 100%; }
+    .free-copy { animation: floatY linear both; animation-timeline: --free; animation-range: cover 0% cover 100%; }
+    .feats > div, .row { animation: slideIn linear both; animation-timeline: view(); animation-range: entry 0% entry 100%; }
+    .row { --from: -9%; }
+    .me { view-timeline: --me; }
+    .me .kw { animation: lit linear both; animation-timeline: --me; animation-range: cover calc(8% + var(--i) * 1.2%) cover calc(12% + var(--i) * 1.2%); }
+  }
+}
+@keyframes heroOut { to { transform: translateY(-12vh) scale(1.1) rotate(-5deg); opacity: .15; } }
+@keyframes copyOut { to { transform: translateY(-10vh); opacity: 0; } }
+@keyframes tiltIn { from { transform: perspective(1400px) rotateX(38deg) scale(1.12); } }
+@keyframes shut { to { transform: scaleY(0); } }
+@keyframes grow { from { transform: scale(.86); opacity: .25; } }
+@keyframes deep { from { transform: scale(1.35) translateY(8%); } }
+@keyframes burns { from { transform: scale(1.2) translateX(-3%); } to { transform: scale(1.04) translateX(1.5%); } }
+@keyframes floatY { from { translate: 0 12vh; } to { translate: 0 -12vh; } }
+@keyframes slideIn { from { opacity: 0; transform: translateX(var(--from, 12%)); } }
+@keyframes lit { from { opacity: .15; } }
 
 @media (max-width: 1100px) {
   .free { background: #000; }
   .free > img { aspect-ratio: 4 / 3; object-fit: cover; object-position: 78% 50%; }
-  .free-copy { position: static; transform: none; width: auto; max-width: 52ch; padding: 32px var(--m) 0; color: var(--ink); }
+  .free-copy { position: static; transform: none; width: auto; max-width: 52ch; padding: 32px var(--m) 0; color: var(--ink); animation: none; }
   .free-copy p { color: var(--ink); }
 }
 @media (max-width: 900px) {
@@ -231,11 +303,10 @@ code { font: 400 13px/1.35 var(--mono); letter-spacing: 0; }
   .row .btn { justify-self: start; }
 }
 @media (max-width: 600px) {
-  .bleed img, .tog-fig img { aspect-ratio: 1; object-fit: cover; }
+  .bleed img, .tog-media img { aspect-ratio: 1; object-fit: cover; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .js .hero .li, .js .mh .li, .js .hero-pic img, .js .zoom { transform: none !important; }
-  .js .hero .lede, .js .hero .acts, .js .hero-pic img { opacity: 1 !important; }
+  .js .hero .ch, .js .mh .wd, .js .rv, .js .hero-pic img, .js .word-wrap .lt, .js .hero .lede, .js .hero .acts { transform: none !important; opacity: 1 !important; animation: none !important; }
 }
 </style>
 <script>
@@ -255,45 +326,45 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
 <main>
   <section class="hero" id="top" aria-labelledby="h1">
     <div class="hero-copy">
-      <h1 id="h1"><span class="ln"><span class="li">Turn silence</span></span><span class="ln"><span class="li">into song.</span></span></h1>
+      <h1 id="h1"><span class="hl">Turn silence</span> <span class="hl">into song.</span></h1>
       <p class="lede">A free, open-source music player for Windows, Linux, Android and Android TV. Full songs, synced lyrics and backgrounds that move with the music.</p>
       <div class="acts"><a class="btn" id="heroDl" href="#download">Download</a><a class="go" href="#download">Every platform</a></div>
     </div>
-    <figure class="hero-pic"><img src="media/site/hero.webp" srcset="media/site/hero-760.webp 760w, media/site/hero.webp 1400w" sizes="(max-width: 900px) 90vw, 46vw" width="1400" height="1800" alt="NetherFlow on a phone: Retro Synths playing in the Plasma Core mood, the words lighting up one by one over a purple fractal" fetchpriority="high"></figure>
+    <figure class="hero-pic"><div class="tilt"><img src="media/site/hero.webp" srcset="media/site/hero-760.webp 760w, media/site/hero.webp 1400w" sizes="(max-width: 900px) 90vw, 46vw" width="1400" height="1800" alt="NetherFlow on a phone: Retro Synths playing in the Plasma Core mood, the words lighting up one by one over a purple fractal" fetchpriority="high"></div></figure>
   </section>
 
   <section class="lyr" id="lyrics" aria-labelledby="lyr-h">
     <div class="grid head">
-      <h2 class="h2 mh" id="lyr-h"><span class="ln"><span class="li">Every word, right on time.</span></span></h2>
-      <p>Synced lyrics, word by word where the song has them, lined up to the exact recording that's playing. And in Sing, the voice turns down as far as you like and the lyrics go big.</p>
+      <h2 class="h2 mh" data-fx="pop" id="lyr-h">Every word, right on time.</h2>
+      <p class="rv">Synced lyrics, word by word where the song has them, lined up to the exact recording that's playing. And in Sing, the voice turns down as far as you like and the lyrics go big.</p>
     </div>
-    <figure class="bleed"><img class="zoom" src="media/site/words.webp" srcset="media/site/words-1200.webp 1200w, media/site/words.webp 2400w" sizes="100vw" width="2400" height="1350" alt="Close up on a phone: the line Hold on, the night is young, with night lit in orange over the Black Hole background" loading="lazy"></figure>
+    <figure class="bleed"><img src="media/site/words.webp" srcset="media/site/words-1200.webp 1200w, media/site/words.webp 2400w" sizes="100vw" width="2400" height="1350" alt="Close up on a phone: the line Hold on, the night is young, with night lit in orange over the Black Hole background" loading="lazy"></figure>
   </section>
 
   <section class="bgs" id="backgrounds" aria-labelledby="bgs-h">
     <div class="grid head">
-      <h2 class="h2 mh" id="bgs-h"><span class="ln"><span class="li">Backgrounds that move to the beat.</span></span></h2>
-      <p>These five are running live in your browser right now, on the same shader code the app uses. In the app they take their colours from the album cover, or from a mood you pick.</p>
+      <h2 class="h2 mh" data-fx="drift" id="bgs-h">Backgrounds that move to the beat.</h2>
+      <p class="rv">These five run live in your browser, on the same shader code the app uses, pulsing to a steady beat. In the app they take their colours from the album cover, or from a mood you pick, and with Background beat on they swell and brighten with the bass.</p>
     </div>
     <div class="band">
       <canvas id="bandC" aria-label="The Fractal background, running live"></canvas>
       <div class="fb"><img src="media/backgrounds/cosmos.webp" alt="The Cosmos background" width="480" height="309" loading="lazy"></div>
     </div>
-    <div class="grid picks">
+    <div class="grid picks rv">
       <div class="set" role="group" aria-label="Backgrounds" id="picks"></div>
-      <p id="pickT" aria-live="polite">A kaleidoscopic fractal, six-fold mirrored, folding in on itself forever. Here in the Ember mood.</p>
+      <p id="pickT">A kaleidoscopic fractal, six-fold mirrored, folding in on itself forever. Here in the Ember mood.</p>
     </div>
   </section>
 
   <section class="th" id="themes" aria-labelledby="th-h">
     <div class="grid head">
-      <h2 class="h2 mh" id="th-h"><span class="ln"><span class="li">Themes that change the whole app.</span></span></h2>
-      <p>One tap changes everything: every button, the colours, the fonts, the background, even how the lyrics come in.</p>
+      <h2 class="h2 mh" data-fx="flip" id="th-h">Themes that change the whole app.</h2>
+      <p class="rv">One tap changes everything: every button, the colours, the fonts, the background, even how the lyrics come in.</p>
     </div>
     <div class="grid th-body">
-      <div class="th-side">
+      <div class="th-side rv">
         <div class="set" role="group" aria-label="Themes" id="thTabs"></div>
-        <p class="th-note" id="thNote" aria-live="polite">The look it starts with: a live background in the colours of the album cover, or of the mood you pick.<span>Windows | Linux | Android</span></p>
+        <p class="th-note" id="thNote">The look it starts with: a live background in the colours of the album cover, or of the mood you pick.<span>Windows | Linux | Android</span></p>
       </div>
       <div class="th-pic"><img id="thImg" src="media/site/theme-netherflow.webp" srcset="media/site/theme-netherflow-960.webp 960w, media/site/theme-netherflow.webp 1920w" sizes="(max-width: 900px) 100vw, 72vw" width="1920" height="1200" alt="NetherFlow on a computer: Hold on, the night is young, over the Julia background in the Glacier mood" loading="lazy"></div>
     </div>
@@ -301,14 +372,14 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
 
   <section class="tog" id="together" aria-labelledby="tog-h">
     <div class="tog-copy">
-      <h2 class="h2 mh" id="tog-h"><span class="ln"><span class="li">Listen together.</span></span></h2>
-      <p>Up to 30 people hear the same song at the same moment, each on their own phone or PC. Anyone can add songs, skip and react. End-to-end encrypted, no account.</p>
+      <h2 class="h2 mh" data-fx="join" id="tog-h">Listen together.</h2>
+      <p class="rv">Up to 30 people hear the same song at the same moment, each on their own phone or PC. Anyone can add songs, skip and react. End-to-end encrypted, no account.</p>
     </div>
-    <figure class="tog-fig"><img class="zoom" src="media/site/together.webp" srcset="media/site/together-1200.webp 1200w, media/site/together.webp 2400w" sizes="100vw" width="2400" height="1350" alt="A phone standing in black water, rings of blue light spreading out from it, Turn it up and sing along on its screen" loading="lazy"></figure>
+    <figure class="tog-fig"><div class="tog-media"><img src="media/site/together.webp" srcset="media/site/together-1200.webp 1200w, media/site/together.webp 2400w" sizes="100vw" width="2400" height="1350" alt="A phone standing in black water, rings of blue light spreading out from it, Turn it up and sing along on its screen" loading="lazy"><video id="togV" muted playsinline loop preload="none" aria-hidden="true"></video></div></figure>
   </section>
 
   <section class="grid more" id="more" aria-labelledby="more-h">
-    <h2 class="h2 mh" id="more-h"><span class="ln"><span class="li">There's a lot more in it.</span></span></h2>
+    <h2 class="h2 mh" data-fx="rise" id="more-h">There's a lot more in it.</h2>
     <dl class="feats">
       <div><dt>Play on a TV or speaker</dt><dd>It works with Chromecast and other Google Cast devices, and with DLNA TVs and speakers.</dd></div>
       <div><dt>Android TV and Google TV</dt><dd>On the TV's home screen, and everything works with the remote.</dd></div>
@@ -322,18 +393,18 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
   </section>
 
   <section class="free" id="free" aria-labelledby="free-h">
-    <img class="zoom" src="media/site/free.webp" srcset="media/site/free-1200.webp 1200w, media/site/free.webp 2400w" sizes="100vw" width="2400" height="1350" alt="A vinyl record and a phone playing Saturn, lying on oxblood cloth" loading="lazy">
+    <img src="media/site/free.webp" srcset="media/site/free-1200.webp 1200w, media/site/free.webp 2400w" sizes="100vw" width="2400" height="1350" alt="A vinyl record and a phone playing Saturn, lying on oxblood cloth" loading="lazy">
     <div class="free-copy">
-      <h2 class="h2 mh" id="free-h"><span class="ln"><span class="li">Free, and open source.</span></span></h2>
-      <p>No account, no ads of its own, no tracking of what you do. Each install is counted once, with nothing about you (untick Count me once to skip it).</p>
-      <p>The code is on <a class="u" href="https://github.com/volodya-rua/NetherFlow">GitHub</a> under the GPL v3.</p>
+      <h2 class="h2 mh" data-fx="drop" id="free-h">Free, and open source.</h2>
+      <p class="rv">No account, no ads of its own, no tracking of what you do. Each install is counted once, with nothing about you (untick Count me once to skip it).</p>
+      <p class="rv">The code is on <a class="u" href="https://github.com/volodya-rua/NetherFlow">GitHub</a> under the GPL v3.</p>
     </div>
   </section>
 
   <section class="dl" id="download" aria-labelledby="dl-h">
     <div class="grid head">
-      <h2 class="h2 mh" id="dl-h"><span class="ln"><span class="li">Download NetherFlow.</span></span></h2>
-      <p id="ver">Version 1.6.5, out 2 November 2026.</p>
+      <h2 class="h2 mh" data-fx="pop" id="dl-h">Download NetherFlow.</h2>
+      <p class="rv" id="ver">Version 1.6.5, out 2 November 2026.</p>
     </div>
     <ul class="rows" id="rows">
       <li class="row" data-k="windows"><div><h3>Windows Lite</h3><p>The one I'd pick: everything except the Extreme+ 3D races, which need a beefy graphics card anyway.</p></div><div class="file"><code>NetherFlow-Lite-Setup-1.6.5.exe</code><span>171 MB</span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/download/v1.6.5/NetherFlow-Lite-Setup-1.6.5.exe" aria-label="Download for Windows Lite">Download</a></li>
@@ -341,7 +412,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
       <li class="row" data-k="linux"><div><h3>Linux</h3><p>Ubuntu, Debian, Mint, Pop!_OS and similar. On any other distribution, take the AppImage from all the builds below.</p></div><div class="file"><code>NetherFlow-1.6.5-amd64.deb</code><span>129 MB</span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/download/v1.6.5/NetherFlow-1.6.5-amd64.deb" aria-label="Download for Linux">Download</a></li>
       <li class="row" data-k="android"><div><h3>Android and Android TV</h3><p>Android 7.0 and up, phones and Android TV. Signed, and it updates itself.</p></div><div class="file"><code>NetherFlow-1.6.5.apk</code><span>22 MB</span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/download/v1.6.5/NetherFlow-1.6.5.apk" aria-label="Download for Android and Android TV">Download</a></li>
     </ul>
-    <p class="dl-more"><a class="go" href="https://github.com/volodya-rua/NetherFlow/releases/latest">Portable builds, the AppImage and checksums</a></p>
+    <p class="dl-more rv"><a class="go" href="https://github.com/volodya-rua/NetherFlow/releases/latest">Portable builds, the AppImage and checksums</a></p>
   </section>
 </main>
 
@@ -351,7 +422,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
     <p class="sig">Volodya.rua</p>
   </div>
   <div class="word-wrap" aria-hidden="true"><canvas id="wordC"></canvas><div class="word">NetherFlow</div></div>
-  <div class="grid foot-row">
+  <div class="grid foot-row rv">
     <nav class="foot-nav" aria-label="More"><a class="u" href="https://github.com/volodya-rua/NetherFlow">GitHub</a><a class="u" href="https://github.com/volodya-rua/NetherFlow/releases">All releases</a><a class="u" href="https://github.com/volodya-rua/NetherFlow/issues/new/choose">Report a bug</a><a class="u" href="legal.html#privacy">Privacy</a><a class="u" href="legal.html">Terms</a><a class="u" href="https://www.instagram.com/volodya.rua/">Instagram</a><a class="u" href="mailto:volodya.rua@gmail.com">volodya.rua@gmail.com</a></nav>
     <p class="legal">NetherFlow is an independent project, not affiliated with, funded by or endorsed by YouTube, Google, Apple, Spotify or any service it uses. Music, videos, lyrics, artwork and trademarks belong to their respective owners. Full terms: <a class="u" href="legal.html">legal.html</a>.</p>
   </div>
@@ -363,8 +434,15 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
 (() => {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches, coarse = matchMedia('(pointer: coarse)').matches;
+// a light device (2 GB or less) or data saver: smaller backgrounds, no video, the browser's own scrolling.
+// Every other device gets everything, and the clock at the bottom steps the backgrounds down if its frames run slow.
+const nav = navigator, saveData = !!(nav.connection && nav.connection.saveData);
+const lite = !still && (saveData || (nav.deviceMemory || 8) <= 2);
+const scrollFx = window.CSS && CSS.supports('animation-timeline: view()');
 const pressed = (set, i) => [...set.children].forEach((b, j) => b.setAttribute('aria-pressed', j === i));
 const button = (set, text, i, on) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'pick'; b.textContent = text; b.setAttribute('aria-pressed', i === 0); b.onclick = on; set.append(b); };
+const span = (cls, text, i) => { const s = document.createElement('span'); s.className = cls; s.textContent = text; s.style.setProperty('--i', i); return s; };
+function words(el, cls) { const ws = el.textContent.trim().split(/\s+/); el.textContent = ''; ws.forEach((w, i) => { if (i) el.append(' '); el.append(span(cls, w, i)); }); }
 
 // ============ downloads: the rows are in the page; the newest release from GitHub updates them ============
 const DL = {
@@ -373,7 +451,7 @@ const DL = {
   linux: { os: 'Linux', re: /^NetherFlow-[\d.]+-amd64\.deb$/ },
   android: { os: 'Android', re: /^NetherFlow-[\d.]+\.apk$/ },
 };
-const ua = navigator.userAgent, mine = /android/i.test(ua) ? 'android' : /cros/i.test(ua) ? '' : /linux|x11/i.test(ua) ? 'linux' : /windows/i.test(ua) ? 'windows' : '';
+const ua = nav.userAgent, mine = /android/i.test(ua) ? 'android' : /cros/i.test(ua) ? '' : /linux|x11/i.test(ua) ? 'linux' : /windows/i.test(ua) ? 'windows' : '';
 const rowOf = k => $(`.row[data-k="${k}"]`);
 function heroLink() {
   if (!mine) return;
@@ -382,7 +460,7 @@ function heroLink() {
 }
 if (mine) { rowOf(mine).classList.add('mine'); rowOf(mine).querySelector('a').classList.remove('quiet'); heroLink(); }
 fetch('https://api.github.com/repos/volodya-rua/NetherFlow/releases/latest').then(r => r.ok ? r.json() : null).then(rel => {
-  if (!rel?.assets) return;
+  if (!rel || !rel.assets) return;
   for (const [k, d] of Object.entries(DL)) {
     const f = rel.assets.find(x => d.re.test(x.name)); if (!f) continue;
     const row = rowOf(k);
@@ -394,7 +472,35 @@ fetch('https://api.github.com/repos/volodya-rua/NetherFlow/releases/latest').the
   $('#ver').textContent = `Version ${rel.tag_name.replace(/^v/, '')}, out ${new Date(rel.published_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}.`;
 }).catch(() => {});
 
-// ============ themes: one big picture at a time ============
+// ============ words: split for their entrances ============
+if (!still) {
+  const h1 = $('#h1'); let n = 0;
+  h1.setAttribute('aria-label', h1.textContent.replace(/\s+/g, ' ').trim());
+  h1.querySelectorAll('.hl').forEach(line => {
+    const ws = line.textContent.trim().split(/\s+/); line.textContent = ''; line.setAttribute('aria-hidden', 'true');
+    ws.forEach((w, i) => { if (i) line.append(' '); const s = document.createElement('span'); s.className = 'w'; [...w].forEach(c => s.append(span('ch', c, n++))); line.append(s); });
+  });
+  $$('.mh').forEach(h => words(h, 'wd'));
+  words($('.me p'), 'kw');
+  // (the letters go in one line of their own: the name's box is a grid, which would give each letter a row)
+  const word = $('.word'), line = document.createElement('span'); [...word.textContent].forEach((c, i) => line.append(span('lt', c, i))); word.replaceChildren(line);
+}
+$$('.mh').forEach(h => h.classList.add('split'));
+const rise = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); rise.unobserve(e.target); } }), { rootMargin: '0px 0px -12% 0px' });
+$$('.mh, .rv, .word-wrap').forEach(el => rise.observe(el));
+// a letter in its own box loses the font's kerning with the next one: put each pair's kerning back as a margin
+function kern(box, letters) {
+  const cs = getComputedStyle(box), px = parseFloat(cs.fontSize), c = document.createElement('canvas').getContext('2d');
+  c.font = `${cs.fontWeight} ${px}px ${cs.fontFamily}`; if ('fontStretch' in c && cs.fontStretch === '125%') c.fontStretch = 'expanded';
+  const w = t => c.measureText(t).width;
+  letters.forEach(l => { const b = l.nextElementSibling; if (!b) return; const d = w(l.textContent + b.textContent) - w(l.textContent) - w(b.textContent); if (Math.abs(d) > .05) l.style.marginRight = `${(d / px).toFixed(4)}em`; });
+}
+// the first screen starts once the font is in, or after 1.2 seconds on a slow connection
+const fontsIn = Promise.all([document.fonts.load('650 100px Mona'), document.fonts.load('800 100px Mona')]).catch(() => {});
+fontsIn.then(() => { if (!still) { $$('#h1 .w').forEach(w => kern($('#h1'), [...w.children])); kern($('.word'), $$('.word .lt')); } });
+Promise.race([fontsIn, new Promise(r => setTimeout(r, 1200))]).then(() => requestAnimationFrame(() => $('#top').classList.add('ready')));
+
+// ============ themes: one big picture at a time, playing by itself until you pick one ============
 const THEMES = [
   ['netherflow', 'NetherFlow', 'The look it starts with: a live background in the colours of the album cover, or of the mood you pick.', 'Windows | Linux | Android', 'Hold on, the night is young, over the Julia background in the Glacier mood'],
   ['stickman', 'Stickman', 'Notebook paper and ink, stick figures dancing to the beat, everything drawn by hand.', 'Windows | Linux | Android', 'the Stickman theme: hand-drawn lyrics on notebook paper, stick figures dancing'],
@@ -404,23 +510,46 @@ const THEMES = [
   ['ops', 'Ops', 'A desert bomb site in the afternoon: smoke and tracers on the kick, the lyrics as a kill feed.', 'Windows | Linux | Android', 'the Ops theme: a desert site in the afternoon, a round timer up top'],
   ['redline', 'Redline', 'Real cars on real circuits in 3D, filmed like a broadcast, a rev counter round the play button.', 'Windows, with Extreme+', 'the Redline theme: a night race, the lyrics over a blur of tail lights'],
 ];
-const thTabs = $('#thTabs'), thImg = $('#thImg'), thNote = $('#thNote');
+const thTabs = $('#thTabs'), thImg = $('#thImg'), thNote = $('#thNote'), thPic = $('.th-pic');
 const src = k => ({ src: `media/site/theme-${k}.webp`, srcset: `media/site/theme-${k}-960.webp 960w, media/site/theme-${k}.webp 1920w` });
 const ahead = k => { const n = new Image(); n.sizes = thImg.sizes; Object.assign(n, src(k)); return n; };
-let thAt = 0, thSwap = 0;
-function pickTheme(i) {
-  if (i === thAt) return; thAt = i; const [k, , note, where, alt] = THEMES[i]; const my = ++thSwap;
+const AUTO = 3.8;
+let thAt = 0, thSwap = 0, thDir = 1, thAuto = !still, thClock = 0, thSeen = false, thHold = false;
+if (thAuto) thTabs.classList.add('auto');
+function pickTheme(i, auto) {
+  if (!auto && thAuto) { thAuto = false; thTabs.classList.remove('auto'); thNote.setAttribute('aria-live', 'polite'); }
+  if (i === thAt) return;
+  thAt = i; thClock = 0; const [k, , note, where, alt] = THEMES[i], my = ++thSwap;
   pressed(thTabs, i);
   thNote.replaceChildren(note, Object.assign(document.createElement('span'), { textContent: where }));
-  const show = () => {
-    if (my !== thSwap) return; thImg.classList.add('out');
-    setTimeout(() => { if (my !== thSwap) return; Object.assign(thImg, src(k)); thImg.alt = `NetherFlow on a computer with ${alt}`; thImg.decode().catch(() => {}).then(() => thImg.classList.remove('out')); }, still ? 0 : 260);
-  };
-  ahead(k).decode().then(show, show);
+  const n = ahead(k);
+  n.decode().catch(() => {}).then(() => {
+    if (my !== thSwap) return;
+    const swap = () => { Object.assign(thImg, src(k)); thImg.alt = `NetherFlow on a computer with ${alt}`; return thImg.decode().catch(() => {}); };
+    if (still || !n.currentSrc) { swap(); return; }
+    const cut = innerWidth < 700 ? 4 : 7, sl = document.createElement('div'), { width: W, height: H } = thPic.getBoundingClientRect();
+    sl.className = 'slices'; sl.style.setProperty('--d', thDir = -thDir);
+    for (let j = 0; j < cut; j++) { const s = document.createElement('i'), x = Math.floor(j * W / cut); s.style.cssText = `--i:${j};left:${x}px;width:${Math.ceil(W / cut) + 1}px;background-image:url("${n.currentSrc}");background-size:${W}px ${H}px;background-position:${-x}px 0`; sl.append(s); }
+    thPic.append(sl); sl.getBoundingClientRect(); sl.classList.add('on');
+    setTimeout(() => (my === thSwap ? swap() : Promise.resolve()).then(() => sl.remove()), 800 + cut * 55 + 80);
+  });
 }
 THEMES.forEach(([, name], i) => button(thTabs, name, i, () => pickTheme(i)));
-// the other pictures load as the section comes near, so a tap shows its theme at once
+new IntersectionObserver(es => { thSeen = es[0].intersectionRatio > .5; }, { threshold: [0, .5, 1] }).observe(thPic);
+// a pointer resting on the names holds the play, so a click never lands on the next one
+thTabs.addEventListener('pointerenter', () => thHold = true); thTabs.addEventListener('pointerleave', () => thHold = false);
+// the other pictures load as the section comes near, so each one shows at once
 new IntersectionObserver((es, o) => { if (es.some(e => e.isIntersecting)) { o.disconnect(); THEMES.slice(1).forEach(([k]) => ahead(k)); } }, { rootMargin: '600px 0px' }).observe(thImg);
+
+// ============ listen together: the water moves (a short loop), where the device can take it ============
+const vid = $('#togV');
+if (!still && !lite) {
+  const file = `media/site/together-${innerWidth > 900 ? 1080 : 720}.mp4`;
+  vid.addEventListener('playing', () => vid.classList.add('on'), { once: true });
+  new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting) { if (!vid.src) vid.src = file; vid.play().catch(() => {}); } else vid.pause();
+  }), { rootMargin: '200px 0px' }).observe(vid);
+}
 
 // ============ the app's backgrounds, live (the shaders from the app's index.html), each in one of its moods ============
 const lin = h => [1, 3, 5].map(i => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2);
@@ -475,47 +604,57 @@ const SCENES = [
 ];
 SCENES.forEach(s => { s.c1 = lin(s.b); s.c2 = lin(s.a); });
 const VERT = 'attribute vec2 p; varying vec2 vUv; void main(){ vUv = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }';
+// uK is the app's own Background beat option: a 5% swell, and 45% more light on each beat
 const FRAG = body => `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
 #define STEPS ${coarse ? 8 : 14}
-uniform float uT, uE, uA, uAsp, uFade, uZoom; uniform vec3 C0, C1, C2; varying vec2 vUv;
+uniform float uT, uK, uE, uA, uAsp, uFade, uZoom; uniform vec3 C0, C1, C2; varying vec2 vUv;
 ${HELP}
-void main(){ vec2 uv = (vUv - .5) * vec2(uAsp, 1.) * uZoom; float t = uT; vec3 col = C0; ${body}
-  col *= smoothstep(1.35, .1, length(uv * vec2(.8, 1.))) * .85 + .15; col = 1. - exp(-col * uE);
+void main(){ vec2 uv = (vUv - .5) * vec2(uAsp, 1.) * uZoom; uv *= 1. - uK * .05; float t = uT; vec3 col = C0; ${body}
+  col *= smoothstep(1.35, .1, length(uv * vec2(.8, 1.))) * .85 + .15; col = 1. - exp(-col * uE); col *= 1. + uK * .45;
   col *= mix(1., smoothstep(0., .2, vUv.y) * smoothstep(1., .8, vUv.y), uFade);
   gl_FragColor = vec4(col * uA, 1.); }`;
-let pr = Math.min(devicePixelRatio, coarse ? 1.25 : 1.5);
+// resolution: as before on every device, except a light one, which starts small and draws at most PX pixels; the clock below lowers it if frames run slow
+let pr = Math.min(devicePixelRatio, lite ? .75 : coarse ? 1.25 : 1.5), frozen = false;
+const PX = lite ? .6e6 : Infinity;
 // zoom: how much of the scene the canvas shows (the name's wide strip shows the middle, where it glows)
 function view(canvas, fade, zoom = () => 1) {
   const gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' });
   if (!gl) return null;
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  const progs = [];
+  // where the browser can, the graphics driver builds each background on its own thread, so the page never waits for it
+  const par = gl.getExtension('KHR_parallel_shader_compile'), progs = [];
   function prog(i) {
-    if (progs[i] !== undefined) return progs[i];
+    if (progs[i]) return progs[i];
     const sh = (type, s) => { const o = gl.createShader(type); gl.shaderSource(o, s); gl.compileShader(o); return o; };
     const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FRAG(SCENES[i].body))); gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.warn(SCENES[i].name, gl.getProgramInfoLog(p)); return progs[i] = null; }
-    const U = {}; ['uT', 'uE', 'uA', 'uAsp', 'uFade', 'uZoom', 'C0', 'C1', 'C2'].forEach(n => U[n] = gl.getUniformLocation(p, n));
-    return progs[i] = { p, U, loc: gl.getAttribLocation(p, 'p') };
+    return progs[i] = { p, i, U: null };
+  }
+  function ready(P) {
+    if (P.U || P.bad) return !P.bad;
+    if (par && !gl.getProgramParameter(P.p, par.COMPLETION_STATUS_KHR)) return false;
+    if (!gl.getProgramParameter(P.p, gl.LINK_STATUS)) { console.warn(SCENES[P.i].name, gl.getProgramInfoLog(P.p)); P.bad = true; return false; }
+    P.U = {}; ['uT', 'uK', 'uE', 'uA', 'uAsp', 'uFade', 'uZoom', 'C0', 'C1', 'C2'].forEach(n => P.U[n] = gl.getUniformLocation(P.p, n)); P.loc = gl.getAttribLocation(P.p, 'p');
+    return true;
   }
   const v = {
-    on: false, scene: 0, want: 0, a: 1,
-    warm: prog,
-    draw(T, dt) {
-      if (v.want !== v.scene) { v.a -= dt / .18; if (v.a <= 0) { v.a = 0; v.scene = v.want; } } else v.a = Math.min(1, v.a + dt / .4);
-      const P = prog(v.scene); if (!P) return;
-      const W = Math.max(1, Math.round(canvas.clientWidth * pr)), H = Math.max(1, Math.round(canvas.clientHeight * pr));
+    on: false, scene: 0, want: 0, a: 1, dirty: true,
+    warm: i => { const P = prog(i); if (!par) ready(P); },
+    draw(T, dt, k) {
+      if (v.want !== v.scene) { if (dt === 0) { v.scene = v.want; v.a = 1; } else { v.a -= dt / .18; if (v.a <= 0) { v.a = 0; v.scene = v.want; } } } else v.a = Math.min(1, v.a + (dt || 1) / .4);
+      const P = prog(v.scene); if (!ready(P)) return;
+      const cw = canvas.clientWidth, ch = canvas.clientHeight, s = Math.min(pr, Math.sqrt(PX / Math.max(1, cw * ch)));
+      const W = Math.max(1, Math.round(cw * s)), H = Math.max(1, Math.round(ch * s));
       if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
       gl.viewport(0, 0, W, H); gl.useProgram(P.p);
       gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(P.loc); gl.vertexAttribPointer(P.loc, 2, gl.FLOAT, false, 0, 0);
       const S = SCENES[v.scene], U = P.U;
-      gl.uniform1f(U.uT, T * .22 + 3); gl.uniform1f(U.uE, S.e); gl.uniform1f(U.uA, v.a * v.a * (3 - 2 * v.a)); gl.uniform1f(U.uAsp, W / H); gl.uniform1f(U.uFade, fade); gl.uniform1f(U.uZoom, zoom(W / H));
+      gl.uniform1f(U.uT, T * .22 + 3); gl.uniform1f(U.uK, k); gl.uniform1f(U.uE, S.e); gl.uniform1f(U.uA, v.a * v.a * (3 - 2 * v.a)); gl.uniform1f(U.uAsp, W / H); gl.uniform1f(U.uFade, fade); gl.uniform1f(U.uZoom, zoom(W / H));
       gl.uniform3f(U.C0, 0, 0, 0); gl.uniform3fv(U.C1, S.c1); gl.uniform3fv(U.C2, S.c2);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); v.dirty = false;
     },
   };
   return v;
@@ -524,18 +663,23 @@ const bandC = $('#bandC'), wordC = $('#wordC');
 const band = view(bandC, 1), wordV = view(wordC, 0, asp => Math.min(1, 1.7 / asp));
 const views = [band, wordV].filter(Boolean);
 if (band) document.documentElement.classList.add('gl');
-const seen = new IntersectionObserver(es => es.forEach(e => { const v = e.target === bandC ? band : wordV; if (v) v.on = e.isIntersecting; }), { rootMargin: '200px 0px' });
+const seen = new IntersectionObserver(es => es.forEach(e => { const v = e.target === bandC ? band : wordV; if (v) { v.on = e.isIntersecting; v.dirty = true; } }), { rootMargin: '200px 0px' });
 if (band) seen.observe(bandC); if (wordV) seen.observe(wordC);
-// the other backgrounds are compiled while the page is quiet, so picking one never stalls
-if (band) { const idle = window.requestIdleCallback || (f => setTimeout(f, 400)); let w = 1; const next = () => { if (w < SCENES.length) { band.warm(w++); idle(next); } }; setTimeout(() => idle(next), 2500); }
+addEventListener('resize', () => views.forEach(v => v.dirty = true));
+// every background is compiled while the page is quiet, so none stalls the scroll when it first shows
+if (band) { const idle = window.requestIdleCallback || (f => setTimeout(f, 300)); let w = 0; const next = () => { if (w < SCENES.length) { band.warm(w++); idle(next); } else if (wordV) wordV.warm(0); }; setTimeout(() => idle(next), 1200); }
 const picks = $('#picks'), pickT = $('#pickT');
-SCENES.forEach((s, i) => button(picks, s.name, i, () => {
-  if (band) band.want = i; pressed(picks, i);
-  pickT.textContent = `${s.text} Here in the ${s.mood} mood.`; bandC.setAttribute('aria-label', `The ${s.name} background, running live`);
-}));
+let pickAt = 0, bgAuto = !still;
+if (bgAuto) picks.classList.add('auto');
+function pickScene(i, auto) {
+  if (!auto && bgAuto) { bgAuto = false; picks.classList.remove('auto'); pickT.setAttribute('aria-live', 'polite'); }
+  pickAt = i; if (band) { band.want = i; band.dirty = true; } pressed(picks, i);
+  pickT.textContent = `${SCENES[i].text} Here in the ${SCENES[i].mood} mood.`; bandC.setAttribute('aria-label', `The ${SCENES[i].name} background, running live`);
+}
+SCENES.forEach((s, i) => button(picks, s.name, i, () => pickScene(i)));
 
-// ============ scrolling, and things coming in ============
-const lenis = !still && window.Lenis ? new Lenis({ lerp: .085 }) : null;
+// ============ scrolling ============
+let lenis = !still && !lite && window.Lenis ? new Lenis({ lerp: .085 }) : null;
 document.addEventListener('click', e => {
   const a = e.target.closest('a[href^="#"]'); if (!a || a.hash.length < 2) return;
   const el = a.hash === '#top' ? null : $(a.hash); if (a.hash !== '#top' && !el) return;
@@ -543,11 +687,8 @@ document.addEventListener('click', e => {
   if (lenis) lenis.scrollTo(el || 0, { offset: el ? -64 : 0, duration: 1.6 });
   else if (el) el.scrollIntoView({ behavior: still ? 'auto' : 'smooth' }); else scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });
 });
-const rise = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); rise.unobserve(e.target); } }), { rootMargin: '0px 0px -12% 0px' });
-$$('.mh').forEach(el => rise.observe(el));
-document.fonts.load('650 100px Mona').catch(() => {}).then(() => requestAnimationFrame(() => $('#top').classList.add('ready')));
-// the big pictures settle from a little closer as they come up the screen
-const zooms = $$('.zoom');
+// where the browser can't tie moves to the scroll itself, a capable device does the pictures' settle here
+const zooms = !scrollFx && !lite && !still ? $$('.bleed img, .tog-media, .free > img') : [];
 function settle() {
   const vh = innerHeight;
   for (const z of zooms) {
@@ -556,22 +697,44 @@ function settle() {
     if (z._s !== s) { z._s = s; z.style.transform = `scale(${s})`; }
   }
 }
+// the phone on the first screen leans toward the pointer
+const tilt = $('.tilt'), leans = !still && !lite && !coarse;
+let px = 0, py = 0, cx = 0, cy = 0, lastTilt = '';
+if (leans) addEventListener('pointermove', e => { px = e.clientX / innerWidth - .5; py = e.clientY / innerHeight - .5; }, { passive: true });
+const bar = $('.bar'); let lastY = scrollY;
 
-// ============ one clock ============
-let T = 0, last = performance.now(), fpsA = 60, fpsAt = 0;
+// ============ one clock: the beat, the backgrounds, the auto-play, and the watch on slow frames ============
+const BEAT = 60 / 104, ACCENT = [1, .5, .8, .5];
+let T = 0, beatT = 0, lastBeat = -1, bandBeats = 0, last = performance.now(), fps = 60, fpsN = 0, fpsAt = 0, slow = 0;
 function frame(ts) {
-  lenis?.raf(ts);
-  const dt = Math.min(.05, Math.max(0, (ts - last) / 1000)); last = ts; if (!still) T += dt;
-  fpsA += (1 / Math.max(dt, .001) - fpsA) * .05;
-  for (const v of views) if (v.on) v.draw(T, dt);
-  if (!still) settle();
-  if (ts - fpsAt > 500) { fpsAt = ts;
-    // ponytail: steps resolution down (never back up) when a slow GPU drops below ~48 fps; a smarter governor if it ever hunts
-    if (ts > 6000 && fpsA < 48 && pr > .6 && !document.hidden && views.some(v => v.on)) { pr = Math.max(.6, pr * .85); fpsA = 60; } }
+  lenis && lenis.raf(ts);
+  const dt = Math.min(.05, Math.max(0, (ts - last) / 1000)); last = ts;
+  if (!still) T += dt;
+  // the beat runs while a background is on screen; every 16 beats seen in the band, the next background takes over, until you pick one
+  const drawing = !frozen && views.some(v => v.on);
+  if (drawing && !still) beatT += dt;
+  const bn = Math.floor(beatT / BEAT), kick = still ? 0 : ACCENT[bn % 4] * (1 - (beatT / BEAT - bn)) ** 3;
+  if (bn !== lastBeat) { lastBeat = bn; if (band && band.on && bgAuto && ++bandBeats % 16 === 0) pickScene((pickAt + 1) % SCENES.length, true); }
+  for (const v of views) if (v.on && (drawing || v.dirty)) v.draw(T, frozen ? 0 : dt, frozen ? 0 : v === band ? kick : kick * .6);
+  // themes play by themselves while you look at them, not while the pointer rests there
+  if (thAuto && thSeen && !thHold) { thClock += dt; thTabs.style.setProperty('--prog', Math.min(1, thClock / AUTO).toFixed(3)); if (thClock >= AUTO) pickTheme((thAt + 1) % THEMES.length, true); }
+  if (zooms.length) settle();
+  if (leans && scrollY < innerHeight) {
+    cx += (px - cx) * .06; cy += (py - cy) * .06;
+    const t = `perspective(1400px) rotateY(${(cx * 12).toFixed(2)}deg) rotateX(${(-cy * 9).toFixed(2)}deg) translate3d(${(cx * 18).toFixed(1)}px, ${(cy * 12).toFixed(1)}px, 0)`;
+    if (t !== lastTilt) tilt.style.transform = lastTilt = t;
+  }
+  const y = scrollY; if (Math.abs(y - lastY) > 6) { if (!still) bar.classList.toggle('up', y > lastY && y > innerHeight * .6); lastY = y; }
+  // slow frames: twice in a row under 45 a second lowers the backgrounds' resolution (a big step under 30); at the floor and under 24, they hold still and the scrolling goes back to the browser's own
+  // (frames counted each half second while a background draws, from 6 seconds in, once the start is over)
+  if (!drawing) fpsAt = 0;
+  else if (!fpsAt) { fpsAt = ts; fpsN = 0; }
+  else if (++fpsN, ts - fpsAt >= 500) { fps = fpsN * 1000 / (ts - fpsAt); fpsAt = ts; fpsN = 0;
+    if (ts > 6000 && !document.hidden) { if (fps < 45) { if (++slow >= 2) { slow = 0; if (pr > .5) pr = Math.max(.5, pr * (fps < 30 ? .6 : .8)); else if (fps < 24) { frozen = true; if (lenis) { lenis.destroy(); lenis = null; } } } } else slow = 0; } }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__nf = { views, pickTheme };
+window.__nf = { views, pickTheme, pickScene, lite, get lenis() { return lenis; }, get pr() { return pr; }, get frozen() { return frozen; }, get fps() { return fps; } };
 })();
 </script>
 </body>
