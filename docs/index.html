@@ -341,7 +341,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
   <section class="bgs" id="backgrounds" aria-labelledby="bgs-h">
     <div class="grid head">
       <h2 class="h2 mh" id="bgs-h">Backgrounds that move to the beat.</h2>
-      <p class="rv">These five run live in your browser, on the same shader code the app uses, pulsing to a steady beat. In the app they take their colours from the album cover, or from a mood you pick, and with Background beat on they swell and brighten with the bass.</p>
+      <p class="rv">These five run live in your browser, on the same shader code the app uses. In the app they take their colours from the album cover, or from a mood you pick, and with Background beat on they swell and brighten with the bass.</p>
     </div>
     <div class="band">
       <canvas id="bandC" aria-label="The Fractal background, running live"></canvas>
@@ -602,17 +602,16 @@ const SCENES = [
 ];
 SCENES.forEach(s => { s.c1 = lin(s.b); s.c2 = lin(s.a); });
 const VERT = 'attribute vec2 p; varying vec2 vUv; void main(){ vUv = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }';
-// uK is the app's own Background beat option: a 5% swell, and 45% more light on each beat
 const FRAG = body => `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
 #define STEPS ${coarse ? 8 : 14}
-uniform float uT, uK, uE, uA, uAsp, uFade, uZoom; uniform vec3 C0, C1, C2; varying vec2 vUv;
+uniform float uT, uE, uA, uAsp, uFade, uZoom; uniform vec3 C0, C1, C2; varying vec2 vUv;
 ${HELP}
-void main(){ vec2 uv = (vUv - .5) * vec2(uAsp, 1.) * uZoom; uv *= 1. - uK * .05; float t = uT; vec3 col = C0; ${body}
-  col *= smoothstep(1.35, .1, length(uv * vec2(.8, 1.))) * .85 + .15; col = 1. - exp(-col * uE); col *= 1. + uK * .45;
+void main(){ vec2 uv = (vUv - .5) * vec2(uAsp, 1.) * uZoom; float t = uT; vec3 col = C0; ${body}
+  col *= smoothstep(1.35, .1, length(uv * vec2(.8, 1.))) * .85 + .15; col = 1. - exp(-col * uE);
   col *= mix(1., smoothstep(0., .2, vUv.y) * smoothstep(1., .8, vUv.y), uFade);
   gl_FragColor = vec4(col * uA, 1.); }`;
 // resolution: as before on every device, except a light one, which starts small and draws at most PX pixels; the clock below lowers it if frames run slow
@@ -635,13 +634,13 @@ function view(canvas, fade, zoom = () => 1) {
     if (P.U || P.bad) return !P.bad;
     if (par && !gl.getProgramParameter(P.p, par.COMPLETION_STATUS_KHR)) return false;
     if (!gl.getProgramParameter(P.p, gl.LINK_STATUS)) { console.warn(SCENES[P.i].name, gl.getProgramInfoLog(P.p)); P.bad = true; return false; }
-    P.U = {}; ['uT', 'uK', 'uE', 'uA', 'uAsp', 'uFade', 'uZoom', 'C0', 'C1', 'C2'].forEach(n => P.U[n] = gl.getUniformLocation(P.p, n)); P.loc = gl.getAttribLocation(P.p, 'p');
+    P.U = {}; ['uT', 'uE', 'uA', 'uAsp', 'uFade', 'uZoom', 'C0', 'C1', 'C2'].forEach(n => P.U[n] = gl.getUniformLocation(P.p, n)); P.loc = gl.getAttribLocation(P.p, 'p');
     return true;
   }
   const v = {
     on: false, scene: 0, want: 0, a: 1, dirty: true,
     warm: i => { const P = prog(i); if (!par) ready(P); },
-    draw(T, dt, k) {
+    draw(T, dt) {
       if (v.want !== v.scene) { if (dt === 0) { v.scene = v.want; v.a = 1; } else { v.a -= dt / .18; if (v.a <= 0) { v.a = 0; v.scene = v.want; } } } else v.a = Math.min(1, v.a + (dt || 1) / .4);
       const P = prog(v.scene); if (!ready(P)) return;
       const cw = canvas.clientWidth, ch = canvas.clientHeight, s = Math.min(pr, Math.sqrt(PX / Math.max(1, cw * ch)));
@@ -650,15 +649,82 @@ function view(canvas, fade, zoom = () => 1) {
       gl.viewport(0, 0, W, H); gl.useProgram(P.p);
       gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(P.loc); gl.vertexAttribPointer(P.loc, 2, gl.FLOAT, false, 0, 0);
       const S = SCENES[v.scene], U = P.U;
-      gl.uniform1f(U.uT, T * .22 + 3); gl.uniform1f(U.uK, k); gl.uniform1f(U.uE, S.e); gl.uniform1f(U.uA, v.a * v.a * (3 - 2 * v.a)); gl.uniform1f(U.uAsp, W / H); gl.uniform1f(U.uFade, fade); gl.uniform1f(U.uZoom, zoom(W / H));
+      gl.uniform1f(U.uT, T * .22 + 3); gl.uniform1f(U.uE, S.e); gl.uniform1f(U.uA, v.a * v.a * (3 - 2 * v.a)); gl.uniform1f(U.uAsp, W / H); gl.uniform1f(U.uFade, fade); gl.uniform1f(U.uZoom, zoom(W / H));
       gl.uniform3f(U.C0, 0, 0, 0); gl.uniform3fv(U.C1, S.c1); gl.uniform3fv(U.C2, S.c2);
       gl.drawArrays(gl.TRIANGLES, 0, 3); v.dirty = false;
     },
   };
   return v;
 }
+// ============ the name at the end: one of the app's four newest backgrounds, another one on each visit ============
+// (the app's own shaders, from its WGSL into GLSL for WebGL 2 by naga: media/site/name/, made by a tool; each in one of the
+// app's moods, Glyph and Folds in their own as in the app. The canvas shows a strip of a frame a little wider than the app's
+// window, the frame each scene is drawn for (bres; res the canvas), sc times as big and moved by at frame heights, so the light
+// falls in every letter at every moment: the black hole's dark middle is taller than the letters, so its strip runs through
+// the glowing disk, and the galaxy's through its arms, clear of the dark space round it)
+const NAMES = [
+  { file: 'folds', mood: ['#010103', '#5f3cff', '#9fd6f6', '#eef1ff'], fx: [.9, 1.4, .8, 1.1], at: [-.2, 0] },
+  { file: 'glyph', mood: ['#050f50', '#3f88f0', '#5abcf6', '#eaf4ff'], fx: [1, .9, .8, 1.1], at: [0, 0] },
+  { file: 'blackhole', mood: ['#03020a', '#ff00e5', '#00b3ff', '#fbeeff'], fx: [1.3, 1.5, 1.4, 1.6], at: [-.25, -.08], sc: 3.2 }, // (Plasma Core)
+  { file: 'galaxy', mood: ['#070308', '#ffe39a', '#ff3d7f', '#fff4ec'], fx: [1.2, 1.3, 1.2, 1.5], at: [.5, .1], sc: 1.5, dots: 96000 }, // (Supernova)
+];
+function nameView(canvas) {
+  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+  if (!gl) return null;
+  // which one: never the one shown last in this tab (the tab's own memory, nothing sent anywhere)
+  let k = Math.floor(Math.random() * NAMES.length);
+  try { const was = sessionStorage.getItem('nf-name'); if (was !== null) k = (+was + 1 + Math.floor(Math.random() * (NAMES.length - 1))) % NAMES.length; sessionStorage.setItem('nf-name', k); } catch (e) {}
+  const S = NAMES[k], par = gl.getExtension('KHR_parallel_shader_compile');
+  // the frame's numbers, as the app's gfx.rs has them (std140: res, bres, c0 c1 c2, f, ink, time, kick, bass ... qf), its colours as they are
+  const G = new Float32Array(44), ubo = gl.createBuffer(), rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  S.mood.forEach((c, i) => G.set([...rgb(c), 1], [4, 8, 12, 20][i])); G.set(S.fx, 16); G[29] = .006; G[30] = 7; G[31] = 3; G.set(S.at, 37);
+  const VS = '#version 300 es\nsmooth out vec2 _vs2fs_location0;\nvoid main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2. - 1., 0., 1.); _vs2fs_location0 = vec2(p.x, 1. - p.y); }';
+  const link = (vs, fs) => { const p = gl.createProgram(); for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const o = gl.createShader(t); gl.shaderSource(o, src); gl.compileShader(o); gl.attachShader(p, o); } gl.linkProgram(p); return p; };
+  let P = null, D = null, ok = false, bad = false, a = 0;
+  const v = {
+    on: false, dirty: true, asked: false,
+    warm() {
+      if (v.asked) return; v.asked = true;
+      fetch(`media/site/name/${S.file}.glsl`).then(r => r.ok ? r.text() : Promise.reject(r.status)).then(src => {
+        const [fs, dvs, dfs] = src.split('//==\n'); P = link(VS, fs); if (dvs) D = link(dvs, dfs); v.dirty = true;
+      }).catch(e => { bad = true; v.dirty = true; console.warn('name background', e); });
+    },
+    draw(T, dt) {
+      if (!v.asked) v.warm();
+      // (nothing to draw it with: the name in plain white, as without WebGL)
+      if (bad) { gl.clearColor(.96, .96, .97, 1); gl.clear(gl.COLOR_BUFFER_BIT); v.dirty = false; return; }
+      if (!ok) {
+        if (!P || [P, D].some(p => p && par && !gl.getProgramParameter(p, par.COMPLETION_STATUS_KHR))) return;
+        if ([P, D].some(p => p && !gl.getProgramParameter(p, gl.LINK_STATUS))) { console.warn('name background', gl.getProgramInfoLog(P)); bad = true; v.dirty = true; return; }
+        gl.uniformBlockBinding(P, gl.getUniformBlockIndex(P, 'G_block_0Fragment'), 0);
+        if (D) {
+          gl.uniformBlockBinding(D, gl.getUniformBlockIndex(D, 'G_block_0Vertex'), 0);
+          // the tile of numbers the Galaxy's noise reads (gfx.rs's grain): 512 a side, its first row and column again at its end
+          const tile = new Uint8Array(513 * 513);
+          for (let y = 0; y < 513; y++) for (let x = 0; x < 513; x++) { let h = Math.imul(x % 512, 1597334677) ^ Math.imul(y % 512, 3812015801); h = Math.imul(h ^ (h >>> 16), 2246822519); h = Math.imul(h ^ (h >>> 13), 3266489917); tile[y * 513 + x] = h >>> 24; }
+          gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 513, 513, 0, gl.RED, gl.UNSIGNED_BYTE, tile);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        }
+        ok = true;
+      }
+      const cw = canvas.clientWidth, ch = canvas.clientHeight, s = Math.min(pr, Math.sqrt(PX / Math.max(1, cw * ch)));
+      const W = Math.max(1, Math.round(cw * s)), H = Math.max(1, Math.round(ch * s));
+      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+      a = Math.min(1, a + (dt || 1) / .4);
+      G[0] = W; G[1] = H; G[2] = W * (S.sc || 1); G[3] = Math.max(H, W / 2.4) * (S.sc || 1); G[24] = 40 + T * S.fx[2]; // (kick and bass stay 0: no beat)
+      gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferData(gl.UNIFORM_BUFFER, G, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
+      // (it comes in from black: the scene times a; the stars added on top)
+      gl.viewport(0, 0, W, H); gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, a * a * (3 - 2 * a));
+      gl.blendFunc(gl.CONSTANT_ALPHA, gl.ZERO); gl.useProgram(P); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (D) { gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE); gl.useProgram(D); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, S.dots); }
+      v.dirty = a < 1;
+    },
+  };
+  return v;
+}
 const bandC = $('#bandC'), wordC = $('#wordC');
-const band = view(bandC, 1), wordV = view(wordC, 0, asp => Math.min(1, 1.7 / asp));
+const band = view(bandC, 1), wordV = nameView(wordC) || view(wordC, 0, asp => Math.min(1, 1.7 / asp));
 const views = [band, wordV].filter(Boolean);
 if (band) document.documentElement.classList.add('gl');
 const seen = new IntersectionObserver(es => es.forEach(e => { const v = e.target === bandC ? band : wordV; if (v) { v.on = e.isIntersecting; v.dirty = true; } }), { rootMargin: '200px 0px' });
@@ -701,19 +767,19 @@ let px = 0, py = 0, cx = 0, cy = 0, lastTilt = '';
 if (leans) addEventListener('pointermove', e => { px = e.clientX / innerWidth - .5; py = e.clientY / innerHeight - .5; }, { passive: true });
 const bar = $('.bar'); let lastY = scrollY;
 
-// ============ one clock: the beat, the backgrounds, the auto-play, and the watch on slow frames ============
-const BEAT = 60 / 104, ACCENT = [1, .5, .8, .5];
+// ============ one clock: the backgrounds, the auto-play, and the watch on slow frames ============
+const BEAT = 60 / 104;
 let T = 0, beatT = 0, lastBeat = -1, bandBeats = 0, last = performance.now(), fps = 60, fpsN = 0, fpsAt = 0, slow = 0;
 function frame(ts) {
   lenis && lenis.raf(ts);
   const dt = Math.min(.05, Math.max(0, (ts - last) / 1000)); last = ts;
   if (!still) T += dt;
-  // the beat runs while a background is on screen; every 16 beats seen in the band, the next background takes over, until you pick one
+  // a beat no one sees (the backgrounds never pulse: the user's word) runs while a background is on screen; every 16 beats seen in the band, the next background takes over, until you pick one
   const drawing = !frozen && views.some(v => v.on);
   if (drawing && !still) beatT += dt;
-  const bn = Math.floor(beatT / BEAT), kick = still ? 0 : ACCENT[bn % 4] * (1 - (beatT / BEAT - bn)) ** 3;
+  const bn = Math.floor(beatT / BEAT);
   if (bn !== lastBeat) { lastBeat = bn; if (band && band.on && bgAuto && ++bandBeats % 16 === 0) pickScene((pickAt + 1) % SCENES.length, true); }
-  for (const v of views) if (v.on && (drawing || v.dirty)) v.draw(T, frozen ? 0 : dt, frozen ? 0 : v === band ? kick : kick * .6);
+  for (const v of views) if (v.on && (drawing || v.dirty)) v.draw(T, frozen ? 0 : dt);
   // themes play by themselves while you look at them, not while the pointer rests there
   if (thAuto && thSeen && !thHold) { thClock += dt; thTabs.style.setProperty('--prog', Math.min(1, thClock / AUTO).toFixed(3)); if (thClock >= AUTO) pickTheme((thAt + 1) % THEMES.length, true); }
   if (zooms.length) settle();
