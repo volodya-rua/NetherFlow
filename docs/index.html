@@ -70,7 +70,6 @@
   --small: 14px;
   --gap: clamp(130px, 15vw, 240px);
   --ease: cubic-bezier(.16, 1, .3, 1);
-  --spring: cubic-bezier(.34, 1.56, .64, 1);
 }
 * { box-sizing: border-box; }
 html { background: #000; color: var(--ink); }
@@ -216,34 +215,30 @@ main > section { overflow-x: clip; }
    Everything here moves only transform and opacity, so the graphics chip does the work, never the page.
    The page script splits the headings into words (and the title into letters); without it, nothing here applies. */
 
-/* the title: a flat line of silence springs up into the words, letter by letter, like a waveform */
-.js .hero .ch { display: inline-block; transform: scaleY(.05); transform-origin: 50% 76%; }
-.js .hero.ready .ch { animation: wave 1.3s cubic-bezier(.2, .65, .25, 1) calc(var(--i) * 34ms + .12s) both; }
-@keyframes wave { 0% { transform: scaleY(.05); } 32% { transform: scaleY(1.34); } 52% { transform: scaleY(.8); } 70% { transform: scaleY(1.09); } 85% { transform: scaleY(.97); } 100% { transform: none; } }
+/* Words come up from behind an edge, one after another: no bounce, no tilt, the same everywhere.
+   The edges are clip boxes padded for the descenders, with the padding taken back by margins, so nothing moves in the layout. */
+/* the title: each line is an edge the letters rise out of, in one sweep from the first letter to the last */
+.js .hl { overflow: clip; padding: 0 .06em .14em; margin: 0 -.06em -.14em; }
+.js .hero .ch { display: inline-block; transform: translateY(130%); }
+.js .hero.ready .ch { transform: none; transition: transform 1.2s var(--ease) calc(var(--i) * 24ms + .1s); }
 .js .hero .lede, .js .hero .acts { opacity: 0; transform: translateY(18px); }
 .js .ready .lede, .js .ready .acts { opacity: 1; transform: none; transition: opacity 1s ease .95s, transform 1.2s var(--ease) .95s; }
 .js .ready .acts { transition-delay: 1.15s; }
 .js .hero-pic img { opacity: 0; transform: translateY(90px) rotate(7deg) scale(.88); }
 .js .ready .hero-pic img { opacity: 1; transform: none; transition: opacity 1.4s ease .35s, transform 2s cubic-bezier(.22, 1.2, .36, 1) .35s; }
 
-/* section headings come in word by word, each in its own way, like lyrics landing */
+/* section headings: each word rises from its own edge, a beat after the one before */
 .js .mh { visibility: hidden; }
 .js .mh.split { visibility: visible; }
-.js .mh .wd { display: inline-block; opacity: 0; }
-.js .mh.in .wd { opacity: 1; transform: none; transition: opacity .45s ease calc(var(--i) * 85ms + .05s), transform 1s var(--fxe, var(--ease)) calc(var(--i) * 85ms + .05s); }
-[data-fx=pop] .wd { transform: scale(.3); --fxe: cubic-bezier(.34, 1.8, .5, 1); }
-[data-fx=drift] .wd { transform: translateX(1.4em) skewX(-16deg); }
-[data-fx=flip] .wd { transform: perspective(500px) rotateX(-100deg); transform-origin: 50% 100%; }
-[data-fx=join] .wd:nth-child(odd) { transform: translateX(-3em); }
-[data-fx=join] .wd:nth-child(even) { transform: translateX(3em); }
-[data-fx=drop] .wd { transform: translateY(-1.5em) rotate(-9deg); --fxe: var(--spring); }
-[data-fx=rise] .wd { transform: translateY(.9em); }
+.js .mh .wm { display: inline-block; vertical-align: top; overflow: clip; padding: .1em .05em .18em; margin: -.1em -.05em -.18em; }
+.js .mh .wd { display: inline-block; transform: translateY(140%); }
+.js .mh.in .wd { transform: none; transition: transform 1.1s var(--ease) calc(var(--i) * 70ms + .05s); }
 /* the words beside them follow */
 .js .rv { opacity: 0; transform: translateY(26px); }
 .js .rv.in { opacity: 1; transform: none; transition: opacity .9s ease .35s, transform 1.2s var(--ease) .35s; }
-/* the name at the end falls in letter by letter */
-.js .word-wrap .lt { transform: translateY(-115%) rotate(-12deg); }
-.js .word-wrap.in .lt { transform: none; transition: transform 1.15s var(--spring) calc(var(--i) * 65ms); }
+/* the name at the end rises letter by letter from the bottom of its strip */
+.js .word-wrap .lt { transform: translateY(125%); }
+.js .word-wrap.in .lt { transform: none; transition: transform 1.3s var(--ease) calc(var(--i) * 60ms); }
 
 /* moves tied to the scroll itself: run by the browser off the page's thread, where it can */
 @supports (animation-timeline: view()) {
@@ -335,7 +330,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
 
   <section class="lyr" id="lyrics" aria-labelledby="lyr-h">
     <div class="grid head">
-      <h2 class="h2 mh" data-fx="pop" id="lyr-h">Every word, right on time.</h2>
+      <h2 class="h2 mh" id="lyr-h">Every word, right on time.</h2>
       <p class="rv">Synced lyrics, word by word where the song has them, lined up to the exact recording that's playing. And in Sing, the voice turns down as far as you like and the lyrics go big.</p>
     </div>
     <figure class="bleed"><img src="media/site/words.webp" srcset="media/site/words-1200.webp 1200w, media/site/words.webp 2400w" sizes="100vw" width="2400" height="1350" alt="Close up on a phone: the line Hold on, the night is young, with night lit in orange over the Black Hole background" loading="lazy"></figure>
@@ -343,7 +338,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
 
   <section class="bgs" id="backgrounds" aria-labelledby="bgs-h">
     <div class="grid head">
-      <h2 class="h2 mh" data-fx="drift" id="bgs-h">Backgrounds that move to the beat.</h2>
+      <h2 class="h2 mh" id="bgs-h">Backgrounds that move to the beat.</h2>
       <p class="rv">These five run live in your browser, on the same shader code the app uses, pulsing to a steady beat. In the app they take their colours from the album cover, or from a mood you pick, and with Background beat on they swell and brighten with the bass.</p>
     </div>
     <div class="band">
@@ -358,7 +353,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
 
   <section class="th" id="themes" aria-labelledby="th-h">
     <div class="grid head">
-      <h2 class="h2 mh" data-fx="flip" id="th-h">Themes that change the whole app.</h2>
+      <h2 class="h2 mh" id="th-h">Themes that change the whole app.</h2>
       <p class="rv">One tap changes everything: every button, the colours, the fonts, the background, even how the lyrics come in.</p>
     </div>
     <div class="grid th-body">
@@ -372,14 +367,14 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
 
   <section class="tog" id="together" aria-labelledby="tog-h">
     <div class="tog-copy">
-      <h2 class="h2 mh" data-fx="join" id="tog-h">Listen together.</h2>
+      <h2 class="h2 mh" id="tog-h">Listen together.</h2>
       <p class="rv">Up to 30 people hear the same song at the same moment, each on their own phone or PC. Anyone can add songs, skip and react. End-to-end encrypted, no account.</p>
     </div>
     <figure class="tog-fig"><div class="tog-media"><img src="media/site/together.webp" srcset="media/site/together-1200.webp 1200w, media/site/together.webp 2400w" sizes="100vw" width="2400" height="1350" alt="A phone standing in black water, rings of blue light spreading out from it, Turn it up and sing along on its screen" loading="lazy"><video id="togV" muted playsinline loop preload="none" aria-hidden="true"></video></div></figure>
   </section>
 
   <section class="grid more" id="more" aria-labelledby="more-h">
-    <h2 class="h2 mh" data-fx="rise" id="more-h">There's a lot more in it.</h2>
+    <h2 class="h2 mh" id="more-h">There's a lot more in it.</h2>
     <dl class="feats">
       <div><dt>Play on a TV or speaker</dt><dd>It works with Chromecast and other Google Cast devices, and with DLNA TVs and speakers.</dd></div>
       <div><dt>Android TV and Google TV</dt><dd>On the TV's home screen, and everything works with the remote.</dd></div>
@@ -395,7 +390,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
   <section class="free" id="free" aria-labelledby="free-h">
     <img src="media/site/free.webp" srcset="media/site/free-1200.webp 1200w, media/site/free.webp 2400w" sizes="100vw" width="2400" height="1350" alt="A vinyl record and a phone playing Saturn, lying on oxblood cloth" loading="lazy">
     <div class="free-copy">
-      <h2 class="h2 mh" data-fx="drop" id="free-h">Free, and open source.</h2>
+      <h2 class="h2 mh" id="free-h">Free, and open source.</h2>
       <p class="rv">No account, no ads of its own, no tracking of what you do. Each install is counted once, with nothing about you (untick Count me once to skip it).</p>
       <p class="rv">The code is on <a class="u" href="https://github.com/volodya-rua/NetherFlow">GitHub</a> under the GPL v3.</p>
     </div>
@@ -403,7 +398,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
 
   <section class="dl" id="download" aria-labelledby="dl-h">
     <div class="grid head">
-      <h2 class="h2 mh" data-fx="pop" id="dl-h">Download NetherFlow.</h2>
+      <h2 class="h2 mh" id="dl-h">Download NetherFlow.</h2>
       <p class="rv" id="ver">Version 1.6.5, out 2 November 2026.</p>
     </div>
     <ul class="rows" id="rows">
@@ -480,7 +475,8 @@ if (!still) {
     const ws = line.textContent.trim().split(/\s+/); line.textContent = ''; line.setAttribute('aria-hidden', 'true');
     ws.forEach((w, i) => { if (i) line.append(' '); const s = document.createElement('span'); s.className = 'w'; [...w].forEach(c => s.append(span('ch', c, n++))); line.append(s); });
   });
-  $$('.mh').forEach(h => words(h, 'wd'));
+  // (each heading word in an edge of its own: .wm clips, .wd rises)
+  $$('.mh').forEach(h => { words(h, 'wd'); h.querySelectorAll('.wd').forEach(w => { const m = document.createElement('span'); m.className = 'wm'; w.replaceWith(m); m.append(w); }); });
   words($('.me p'), 'kw');
   // (the letters go in one line of their own: the name's box is a grid, which would give each letter a row)
   const word = $('.word'), line = document.createElement('span'); [...word.textContent].forEach((c, i) => line.append(span('lt', c, i))); word.replaceChildren(line);
