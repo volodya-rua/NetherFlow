@@ -730,8 +730,12 @@ const FILM = 3.5;
 // However fast the page is scrolled, every background on the way gets its moment on the screen: the show runs at VMAX
 // names a second at most (it catches up by itself), and a wheel can't get more than LEAD names ahead of it.
 // PAR: how many backgrounds are made at the same time (PAR0: while the one on the screen is still being made)
-// TAIL: how much longer the last one keeps the screen once it is in, in steps: half a one, as the others have
-const VMAX = 10, LEAD = 3.6, TAIL = .5, WAIT = lite ? 1500 : 700;
+// TAIL: how much longer the last one keeps the screen once it is in, in steps: half a one, as the others have (a
+// whole one on a touch device)
+// (a finger's glide is the browser's own and can't be held as a wheel can: on a touch device the show keeps closer to
+// the page (TAU: how far behind it follows, in seconds) and may run quicker, so the last ones aren't left behind when a
+// hard flick takes the page out of the reel)
+const VMAX = coarse ? 16 : 10, TAU = coarse ? .04 : .18, LEAD = 3.6, TAIL = coarse ? 1 : .5, WAIT = lite ? 1500 : 700;
 let PAR = lite ? 2 : Math.min(6, Math.max(1, (navigator.hardwareConcurrency || 4) >> 1)), PAR0 = Math.min(4, PAR);
 // (PROBE: a quick one to make, the first where the browser can't say when one is made: it shows whether the page
 // has to wait for each)
@@ -870,17 +874,26 @@ function showFrame(ts, dt, raw) {
   // comes in over it.
   // (a link's travel knows where it is going: half a second before the page is there, the show is, so the picture
   // of that place has come in by the time the page arrives: home)
-  const far = Math.abs(to - posS), vTo = dt ? Math.abs(to - toWas) / dt : 0, trip = ts < jumpEnd && (!lenis || lenis.isScrolling === 'smooth');
+  const far = Math.abs(to - posS), dTo = Math.abs(to - toWas), vTo = dt ? dTo / dt : 0, trip = ts < jumpEnd && (!lenis || lenis.isScrolling === 'smooth');
   if (!trip) home = false; else if (Math.abs(to - jumpTo) <= Math.max(1.5, vTo * .55)) home = true;
   const link = trip && !home, racing = !still && posS >= 0 && dt > 0 && seen && (link || (!home && (far > 10 || wasRace) && vTo > VMAX));
-  const jump = posS >= 0 && ((wasRace && !racing) || (!racing && !home && far > 10));
+  // (a leap: the page set down somewhere else within one frame (Home, a restored place, a click in the scrollbar's
+  // track). Nothing was scrolled past, so nothing is run through: the picture of where it landed comes in)
+  // (raw: the frame's real length. After a frame that hung (a browser that makes its shaders in the page's own time,
+  // a tab that slept) the page has been scrolled on meanwhile: that is no leap, the show runs through what it missed)
+  const leap = dt > 0 && raw < 100 && dTo > 1.5;
+  // (and a screen or more above the reel, the canvas is Soul's own: taken up there faster than the show could follow
+  // (Home, a finger's hard fling, the scrollbar), the show doesn't run on through the reel's backgrounds beside the
+  // first screen's words: Soul comes in)
+  const away = posS > .02 && y < L.reelTop - L.ch;
+  const jump = posS >= 0 && ((wasRace && !racing) || (!racing && !home && (far > 10 || leap || away)));
   toWas = to; wasRace = racing;
   if (far > .01) dirS = to > posS ? 1 : -1;
   if (home && posS >= 0 && dt && seen) posS = jumpTo;
   else if (posS < 0 || !dt || !seen || jump) posS = to;
   else if (racing) posS += Math.max(-VMAX * dt, Math.min(VMAX * dt, Math.round(posS) - posS));
   else {
-    let p = far < 1e-4 ? to : posS + Math.max(-VMAX * dt, Math.min(VMAX * dt, (to - posS) * (1 - Math.exp(-dt / .18))));
+    let p = far < 1e-4 ? to : posS + Math.max(-VMAX * dt, Math.min(VMAX * dt, (to - posS) * (1 - Math.exp(-dt / TAU))));
     // (not past a background that has no picture yet: on a first visit scrolled in a hurry, the show waits for it at
     // the name before, for up to WAIT ms, so each still gets its turn. For its picture, not just for its shader: one
     // that came in a frame after its turn began would fade in over half a second, with the show already moving on.
