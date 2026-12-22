@@ -216,6 +216,8 @@ main > section { overflow-x: clip; }
 .pre #stage { opacity: 1; }
 /* (and scrolled on while the canvas is coming in: it is there at once) */
 .now #stage { transition: none; }
+/* (the page gone plain after the live picture had taken over: the still is back) */
+:is(.nogl, html:not(.js)) .poster { opacity: 1; transition: none; }
 /* Soul's still, where the live one will be: the right half, as high as the screen (on a phone: what's under the words).
    Its left edge and its top under the bar go to the page's black, so no box shows on it (the live one does the same) */
 .poster { --melt: clamp(90px, 11vw, 200px); position: absolute; top: 0; bottom: var(--pb, 0px); left: 50%; right: 0; overflow: clip;
@@ -225,8 +227,9 @@ main > section { overflow-x: clip; }
 /* (it rises into place as it comes in, like the words beside it) */
 .js .poster img { opacity: 0; transform: translate(-50%, 90px); }
 .js .poster img.in { opacity: 1; transform: translateX(-50%); transition: opacity 1.6s ease .3s, transform 2s var(--ease) .3s; }
-/* (a screen and a half: the words go up, Soul takes the whole screen, the names come up. Soul's film plays by itself) */
-.show .hero { position: relative; z-index: 1; margin-top: -100svh; min-height: 150svh; display: block; padding: 0; }
+/* (two screens: the words go up, Soul takes the whole screen, the names come up. Soul's film plays by itself, and the
+   scroll down these two screens plays it too) */
+.show .hero { position: relative; z-index: 1; margin-top: -100svh; min-height: 200svh; display: block; padding: 0; }
 .hero-in { min-height: 100svh; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; align-items: center; padding: 84px var(--m) 32px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .reelwrap { position: relative; z-index: 1; height: calc(100svh + var(--run, 300vh)); scroll-margin-top: 0; }
@@ -243,6 +246,8 @@ main > section { overflow-x: clip; }
 .reel { position: absolute; inset: 0 0 auto; margin: 0; padding: 0; list-style: none; will-change: transform; }
 .reel li { height: var(--line); display: flex; align-items: center; font: 650 var(--R)/1 var(--sans); letter-spacing: -.05em; color: #2f2f33; white-space: nowrap; transition: color .45s ease; cursor: pointer; }
 .reel li:hover { color: #6e6e73; }
+/* a mood's own two colours, before its name: one round mark, lit with its name */
+.reel li i { flex: none; width: 0; height: 0; border: .2em solid; border-color: var(--a) var(--a) var(--b) var(--b); border-radius: 50%; margin-right: .3em; opacity: .28; transition: opacity .45s ease; }
 /* (the mood of the one on the line: beside it, at the right) */
 .mood-now { grid-column: 6 / 13; grid-row: 1; justify-self: end; align-self: center; position: relative; z-index: 1; color: var(--soft); font-size: 15px; text-align: right; pointer-events: none; transition: opacity .25s ease; }
 .mood-now.out { opacity: 0; }
@@ -260,7 +265,7 @@ main > section { overflow-x: clip; }
 #reelList li { display: inline; }
 #reelList li + li::before { content: ' | '; content: ' | ' / ''; }
 @media (max-width: 900px) {
-  .show .hero { min-height: 130svh; }
+  .show .hero { min-height: 180svh; }
   .hero-in { display: block; min-height: 0; padding: 0; }
   .poster { left: 0; top: var(--pt, 58svh); -webkit-mask-image: linear-gradient(transparent, #000 80px); mask-image: linear-gradient(transparent, #000 80px); }
   /* (as high as its room, the whole column, like the live one: never blown up to the width of a wide, low room; its sides go to black there) */
@@ -301,12 +306,23 @@ main > section { overflow-x: clip; }
 @media (prefers-reduced-motion: reduce) {
   .js .strip-copy p { transform: none !important; opacity: 1 !important; }
   .js .poster img { opacity: 1 !important; transform: translateX(-50%) !important; transition: none; }
-  .live #stage, .reel li, .mood-now { transition: none; }
+  .live #stage, .reel li, .reel li i, .mood-now { transition: none; }
   /* (one screen of the first screens, and the pictures stand still) */
   .show .hero { min-height: 100svh; }
   .live-only { display: none; }
   .plain-only { display: inline; }
 }
+/* ================= the page's own scrollbar: black like the page, its handle a plain rectangle =================
+   (where a pointer is used: a phone keeps its own, which shows only while the page moves. A browser that can't shape
+   it takes the colours alone) */
+@media (hover: hover) and (pointer: fine) {
+  html::-webkit-scrollbar { width: 12px; background: #000; }
+  html::-webkit-scrollbar-track { background: #000; }
+  html::-webkit-scrollbar-thumb { background: #48484a; background-clip: padding-box; border: solid transparent; border-width: 0 2px; border-radius: 0; }
+  html::-webkit-scrollbar-thumb:hover { background-color: #6e6e73; }
+  html::-webkit-scrollbar-thumb:active { background-color: #8e8e93; }
+}
+@supports not selector(::-webkit-scrollbar) { html { scrollbar-color: #48484a #000; } }
 
 /* ================= motion =================
    Everything here moves only transform and opacity, so the graphics chip does the work, never the page.
@@ -729,15 +745,24 @@ const SHOW = [
 ];
 // the moods used here, as the app has them: the page's colour, the two accents, the ink | zoom, swirl, speed, glow
 const MOOD = {
+  'Blood Moon': ['070101', 'ff1a1a', '5a0000', 'f7e6e6', 1.4, 1.5, 0.9, 1.6],
   'Crimson Noir': ['050404', 'ff2a2a', 'f2f2f2', 'f5f1f1', 1.2, 0.8, 1.0, 1.2],
   'Electric Blue': ['01030b', '2f6bff', '00d4ff', 'eaf2ff', 1.2, 1.2, 1.3, 1.3],
   'Glyph': ['050f50', '3f88f0', '5abcf6', 'eaf4ff', 1.0, 0.9, 0.8, 1.1],
+  'Gold Rush': ['080600', 'ffd700', 'c08b00', 'fffbe6', 1.0, 1.1, 0.9, 1.4],
+  'Inferno': ['0b0200', 'ff3d00', 'ffcc00', 'fff1e6', 1.3, 1.5, 1.5, 1.6],
+  'Jade': ['020806', '00e6a0', '0b6e4f', 'e6fff6', 0.9, 0.9, 0.8, 1.0],
   'Nebula Pink': ['07030a', 'ff4fa3', '3dd6ff', 'fff0f8', 1.0, 1.3, 0.9, 1.3],
+  'Neon Tokyo': ['05030c', 'ff2fd6', '00e5ff', 'f6ecff', 1.1, 1.2, 1.4, 1.4],
   'Soul': ['03050c', '3d7bff', '9a8cff', 'f4f8ff', 1.0, 1.0, 1.0, 1.0],
   'Tide': ['0f1219', '4f86ff', 'dfe6f2', 'eef3fb', 0.9, 1.1, 0.7, 0.9],
 };
+// after the names, the last background in five more of the app's moods: round the colours, from its own blue on
+const PLAY = ['Neon Tokyo', 'Blood Moon', 'Inferno', 'Gold Rush', 'Jade'];
 const stageC = $('#stage'), reelWrap = $('.reelwrap'), stripEl = $('.strip'), reelEl = $('#reel'), reelBox = $('.reel-box'), moodNow = $('#moodNow'), heroCopy = $('.hero-copy'), heroEl = $('#top'), poster = $('.poster'), barEl = $('.bar');
-const bg = window.NFBG ? NFBG(stageC) : null;
+// (where this script comes so late that the head's timer has already shown the page plain, the page stays plain:
+// nothing is fetched or made for a show that wouldn't be seen)
+const bg = window.NFBG && document.documentElement.classList.contains('js') ? NFBG(stageC) : null;
 // (dead: nothing can be drawn here, the plain page stands in: no WebGL 2, or Soul itself couldn't be made)
 let dead = !bg;
 if (dead) document.documentElement.classList.add('nogl');
@@ -759,17 +784,23 @@ const PROBE = SHOW.findIndex(s => s[0] === 'led-stars'), LAST = SHOW.length - 1,
 const TEST = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? location.search : '';
 const HOLD = /[?&]poster/.test(TEST), FORCE = (/[?&]force=([^&]+)/.exec(TEST) || [])[1];
 // Soul's own film (a round of it is 63 seconds: the column of souls, the view going in to the one soul, the light
-// rushing past, the beam lifting it, the view coming out again) plays by itself, at the app's own speed. The page
-// meets it at F0 seconds, two before the view starts to go in: its still is taken at that moment
-const F0 = +(/[?&]film=([\d.]+)/.exec(TEST) || [])[1] || 14;
+// rushing past, the beam lifting it, the view coming out again) plays by itself, at the app's own speed, and the
+// scroll down the first part of the page plays it too (see showFrame). The page meets it at F0 seconds, two before
+// the view starts to go in: its still is taken at that moment
+const F0 = +(/[?&]film=([\d.]+)/.exec(TEST) || [])[1] || 14, FAST = +(/[?&]fast=([\d.]+)/.exec(TEST) || [])[1] || 12;
 const SLOWGPU = +(/[?&]slowgpu=([\d.]+)/.exec(TEST) || [])[1] || 0; let fake = null;
 if (/[?&]par=(\d+),(\d+)/.test(TEST)) { PAR = +RegExp.$1; PAR0 = +RegExp.$2; }
-// where the reel stops: every background, in its mood
-const STOPS = SHOW.map((s, i) => ({ sc: i, mood: s[2], text: s[1] }));
+// where the reel stops: every background in its mood, then the last one in five more of the app's moods
+const STOPS = SHOW.map((s, i) => ({ sc: i, mood: s[2], text: s[1] })).concat(PLAY.map(m => ({ sc: LAST, mood: m, text: m, chip: true })));
 STOPS.forEach((s, i) => {
   const li = document.createElement('li');
+  if (s.chip) { const c = document.createElement('i'); c.style.setProperty('--a', '#' + MOOD[s.mood][1]); c.style.setProperty('--b', '#' + MOOD[s.mood][2]); li.append(c); }
   li.append(s.text); li.onclick = () => goStop(i); reelEl.append(li);
 });
+// (the reel's places and the page's: a name every L.step of scroll, a mood every L.ms, which is less: a mood is the
+// same picture in other colours, there is nothing to wait for)
+const yAt = p => L.reelTop + L.step * Math.min(p, LAST) + L.ms * Math.max(0, p - LAST);
+const posAt = y => { const d = y - L.reelTop, a = L.step * LAST; return d <= a ? d / L.step : LAST + (d - a) / L.ms; };
 // Soul's still, there at once on the first screen: it comes in as soon as it has loaded, and the live one takes over from it
 // (the live one waits until the still has risen into place, unless the page is scrolled before that)
 let riseEnd = 0;
@@ -780,9 +811,9 @@ const note = t => { clearTimeout(noteT); if (t === null) { moodNow.classList.add
 // the light of the names: 0 unlit, 1 lit, for the two the show is between (the others are left to the page's own style)
 const lamp = new Map();
 function light(i, wi, j, wj) {
-  for (const k of lamp.keys()) if (!(k === i && wi > .005) && !(k === j && wj > .005)) { const li = reelEl.children[k]; li.style.transition = li.style.color = ''; lamp.delete(k); }
+  for (const k of lamp.keys()) if (!(k === i && wi > .005) && !(k === j && wj > .005)) { const li = reelEl.children[k], c = li.firstElementChild; li.style.transition = li.style.color = ''; if (c) c.style.transition = c.style.opacity = ''; lamp.delete(k); }
   for (const [k, w0] of [[i, wi], [j, wj]]) { const w = Math.round(w0 * 100) / 100, li = reelEl.children[k]; if (!li || w <= .005 || lamp.get(k) === w) continue;
-    lamp.set(k, w); li.style.transition = 'none'; li.style.color = `rgb(${47 + 198 * w | 0},${47 + 198 * w | 0},${51 + 196 * w | 0})`; }
+    const c = li.firstElementChild; lamp.set(k, w); li.style.transition = 'none'; li.style.color = `rgb(${47 + 198 * w | 0},${47 + 198 * w | 0},${51 + 196 * w | 0})`; if (c) { c.style.transition = 'none'; c.style.opacity = .28 + .72 * w; } }
 }
 // each scene: its own clock (tt, the app's: 12 seconds in, so each is met at a good moment), and how a frame of it is drawn
 // on this device: how sharp (q, of the canvas's own pixels) and in how many pieces, one a frame (k)
@@ -791,10 +822,13 @@ const KEY = {}; ST.forEach(s => KEY[s.key] = s);
 const ask = j => bg.ask(SHOW[j][0], { tex: SHOW[j][4], dots: SHOW[j][5] });
 // slow: how many times slower than the PC the costs were measured on this device's card is: a guess, until the browser
 // tells how long a piece took (then: its best so far, as an idle card runs slower than it can)
-let L = null, slow = lite ? 80 : coarse ? 30 : 4, best = 0, bestN = 0, fast = false, pen = 1, period = 16.7, room = 1, turn = 0, soulT = 0, storyNow = F0;
+// (Soul's film: soulT the seconds it has been seen, added the seconds of it the scroll has played, owe what the scroll
+// has asked for and the film hasn't shown yet, gait how fast the scroll is playing it just now, filmEnd the end of the round the scroll
+// is playing, yFilm the page's place a frame ago)
+let L = null, slow = lite ? 80 : coarse ? 30 : 4, best = 0, bestN = 0, fast = false, pen = 1, period = 16.7, room = 1, turn = 0, soulT = 0, storyNow = F0, added = 0, owe = 0, gait = 0, filmEnd = 0, yFilm = 0;
 // posS: where the show is, in names down the reel (2.5 = half way from the third to the fourth) | under: the picture
 // that stays on the screen while the next one isn't there yet | a link's travel: to jumpTo, until jumpEnd
-let relay = false, posS = -1, dirS = 1, waitKey = '', waitAt = 0, under = null, jumpTo = 0, jumpEnd = 0, toWas = 0, wasRace = false, home = false, breathAt = 0, allAsked = false, litAt = -1, reelTy = null, quietAt = 0, live = false, preOn = false;
+let relay = false, posS = -1, dirS = 1, waitKey = '', waitAt = 0, under = null, jumpTo = 0, jumpEnd = 0, toWas = 0, wasRace = false, home = false, breathAt = 0, allAsked = false, litAt = -1, reelTy = null, quietAt = 0, live = false, preOn = false, lost = false, lostFor = 0;
 function layout() {
   const cw = stageC.clientWidth || innerWidth, ch = stageC.clientHeight || innerHeight;
   // the canvas: the screen's own pixels, up to two a point and about four million in all (nine on a card that has shown it is quick)
@@ -803,12 +837,15 @@ function layout() {
   // (the scroll from one name to the next: half a screen, about one flick of a wheel. Under a finger most of a screen:
   // its glide can't be held, and each background on the way of a hard flick still has to get its moment)
   const step = Math.round(coarse ? Math.min(900, Math.max(420, ch * .8)) : Math.min(560, Math.max(340, ch * .5)));
-  reelWrap.style.setProperty('--run', step * (STOPS.length - 1 + TAIL) + 'px');
+  // (and from one mood to the next: a third of a screen, a short flick. The last stop keeps the screen for TAIL of its own step)
+  const ms = PLAY.length ? Math.round(coarse ? Math.min(450, Math.max(240, ch * .4)) : Math.min(360, Math.max(220, ch * .32))) : step;
+  reelWrap.style.setProperty('--run', step * LAST + ms * (STOPS.length - 1 - LAST + TAIL) + 'px');
   const copyEnd = heroEl.getBoundingClientRect().top + scrollY + heroCopy.offsetTop + heroCopy.offsetHeight, sh = stripEl.offsetHeight;
-  if (!live) poster.style.setProperty('--pt', Math.max(0, copyEnd - (heroEl.getBoundingClientRect().top + scrollY)) + 'px');
+  if (!poster.hidden) poster.style.setProperty('--pt', Math.max(0, copyEnd - (heroEl.getBoundingClientRect().top + scrollY)) + 'px');
   const reelTop = reelWrap.getBoundingClientRect().top + scrollY;
   // (the picture has the whole screen before the names arrive, however short the first screens are)
-  L = { cw, ch, cs, W, H, step, tail: TAIL * step, wide: innerWidth > 900, reelH: H - Math.round(sh * cs), yEnd: H, y0v: 0, reelTop,
+  // (end: where the reel ends | film: where the names start to come up: down to there the scroll plays Soul's film)
+  L = { cw, ch, cs, W, H, step, ms, end: reelTop + step * LAST + ms * (STOPS.length - 1 - LAST + TAIL), film: Math.max(1, reelTop - sh), wide: innerWidth > 900, reelH: H - Math.round(sh * cs), yEnd: H, y0v: 0, reelTop,
     line: reelEl.firstElementChild.getBoundingClientRect().height, boxH: reelBox.getBoundingClientRect().height,
     sweepA: copyEnd - 40, sweepB: Math.max(copyEnd - 39, Math.min(copyEnd - 40 + ch * .5, reelTop - sh)),
     barH: barEl.offsetHeight, melt: Math.min(200, Math.max(90, cw * .11)) * cs };
@@ -883,7 +920,7 @@ function watch(ts, raw) {
 function showFrame(ts, dt, raw) {
   if (!L) return;
   if (relay) { relay = false; layout(); }
-  const y = scrollY, n = STOPS.length - 1, to = Math.min(n, Math.max(0, (y - L.reelTop) / L.step));
+  const y = scrollY, n = STOPS.length - 1, to = Math.min(n, Math.max(0, posAt(y)));
   const r = stageC.getBoundingClientRect(), seen = r.bottom > 0 && r.top < innerHeight && !document.hidden;
   // The show follows the scroll softly, a fifth of a second behind: under a turn of the wheel the pictures swell and
   // ebb, they never tick. And never faster than VMAX names a second: scrolled faster than that, it runs on by itself
@@ -930,39 +967,52 @@ function showFrame(ts, dt, raw) {
   // The names roll with the show, the one on the line lit. Its light goes over to the next name with the place itself
   // (half way between two, both are half lit), not in a time of its own: at any speed the lit name is the one whose
   // picture has the screen. (racing, they roll with the page, none lit; where it lands, the light comes up)
-  if (y > L.reelTop - L.ch * 1.5 && y < L.reelTop + L.step * n + L.tail + L.ch) {
-    const ty = Math.round(((L.boxH - L.line) / 2 - (racing || home ? to : pos) * L.line) * 10) / 10, lit = racing ? -1 : Math.round(pos);
+  if (y > L.reelTop - L.ch * 1.5 && y < L.end + L.ch) {
+    const ty = Math.round(((L.boxH - L.line) / 2 - (racing || home ? to : pos) * L.line) * 10) / 10, lit = racing || !dead && bg.bad(SHOW[STOPS[Math.round(pos)].sc][0]) ? -1 : Math.round(pos);
     if (ty !== reelTy) reelEl.style.transform = `translate3d(0,${reelTy = ty}px,0)`;
-    if (lit !== litAt) { litAt = lit; if (lit < 0) note(null); else { const s = STOPS[lit]; note(s.mood === s.text ? 'in its own mood' : `in the ${s.mood} mood`); } }
+    if (lit !== litAt) { litAt = lit; if (lit < 0) note(null); else { const s = STOPS[lit]; note(s.chip ? `${SHOW[LAST][1]}, in this mood` : s.mood === s.text ? 'in its own mood' : `in the ${s.mood} mood`); } }
     // (and only as far as its picture is on the screen: the name of a background that isn't made yet stays unlit
     // until its picture comes in, and where the page lands after a far jump, name and picture come up together)
     const i = Math.floor(pos), w = still ? +(pos - i >= .5) : ease(clamp01((pos - i - .3) / .4));
-    const up = k => { if (dead || still) return 1; if (racing || jump) return 0; let j = Math.min(n, k); while (j > 0 && bg.bad(SHOW[STOPS[j].sc][0])) j--; const s = ST[STOPS[j].sc]; return bg.has(s.key) ? s.was ? ease(s.a) : 1 : +(!live && !s.i); };
+    // (and the name of one that can't be made here stays unlit, with no mood beside it: the picture before it stays
+    // on the screen, and that is not this name's)
+    const up = k => { if (dead) return 1; const s = ST[STOPS[Math.min(n, k)].sc]; if (bg.bad(s.key)) return 0; if (still) return 1; if (racing || jump) return 0; return bg.has(s.key) ? s.was ? ease(s.a) : 1 : +(!live && !s.i); };
     light(i, (1 - w) * up(i), i + 1, w * up(i + 1));
   }
   if (dead) return;
-  // (Soul can't be made on this device: the plain page, with its still)
-  if (bg.bad(SHOW[0][0])) { dead = true; document.documentElement.classList.add('nogl'); layout(); return; }
-  // (another background that couldn't be made here: the one before it stays under its name)
+  // (Soul can't be made on this device: the plain page, with its still. So too when the graphics were taken away and
+  // not given back in four seconds of frames, or another script's error has made the page plain. That page is
+  // shorter: who was past the show keeps what they were reading, who was in it is put at its list of names)
+  lostFor = lost ? lostFor + Math.min(50, raw) : 0;
+  const de = document.documentElement;
+  if (bg.bad(SHOW[0][0]) || lostFor > 4000 || !de.classList.contains('js')) {
+    const h0 = de.scrollHeight, past = y > L.end;
+    dead = true; live = false; de.classList.add('nogl'); poster.hidden = false; poster.style.clipPath = ''; poster.style.removeProperty('--pb'); layout();
+    if (y > 8) { const at = past ? y + de.scrollHeight - h0 : reelWrap.getBoundingClientRect().top + scrollY - 64; if (lenis) lenis.scrollTo(at, { immediate: true, force: true }); else scrollTo(0, at); }
+    return;
+  }
+  // (another background that couldn't be made here: the one before it stays on the screen, and its own name unlit)
   const stop = i => { while (i > 0 && bg.bad(SHOW[STOPS[i].sc][0])) i--; return STOPS[i]; };
   const i0 = Math.floor(pos), fr = pos - i0, A = stop(i0), B = stop(Math.min(n, i0 + 1));
   // The ones on the screen are asked for at once; the rest are made behind them, a few at a time, outwards from here
   // (first the way the page is going), so none is late when its name comes up. (racing: outwards from where the page
   // is going, the one there first)
-  // (a light device, or one asked to save data: nothing is fetched until the page is scrolled, the still stands; then
-  // two at a time, three ahead at most)
+  // (a light device, or one asked to save data: Soul's own files, a megabyte of them, are not fetched until the page
+  // is scrolled, its still stands. The five small ones are made meanwhile, two at a time, once the still has risen:
+  // so a first hard flick finds them there)
   // (a browser that makes the page wait for each one: none before the first screen has come in, unless the page is
   // scrolled; then one at a time, in the reel's order from here, with a breath after each)
-  if (allAsked || lite && y < 4 && !bg.scenes[SHOW[0][0]]) ;
+  const hold = lite && y < 4 && !bg.scenes[SHOW[0][0]];
+  if (allAsked || hold && ts < (riseEnd || 2500)) ;
   else if (!bg.known && !bg.bad(SHOW[PROBE][0])) { ask(PROBE); bg.ready(SHOW[PROBE][0]); }
   else if (!bg.waits || y > 8 || ts >= (riseEnd || 2500)) {
     const c = racing ? stop(Math.round(link ? jumpTo : to)).sc : A.sc;
     let fly = 0, all = true; for (const s of ST) { if (!bg.scenes[s.key]) all = false; else if (!bg.ready(s.key) && !bg.bad(s.key)) fly++; }
     if (bg.waits && fly) breathAt = ts;
     const most = bg.waits ? +(ts - breathAt >= 200) : bg.ready(SHOW[A.sc][0]) || bg.bad(SHOW[A.sc][0]) ? PAR : PAR0;
-    for (const j of [A.sc, B.sc, c]) if (!bg.scenes[SHOW[j][0]] && (!bg.waits || fly < most)) { ask(j); fly++; }
+    for (const j of [A.sc, B.sc, c]) if ((j || !hold) && !bg.scenes[SHOW[j][0]] && (!bg.waits || fly < most)) { ask(j); fly++; }
     // (two the way the page is going for each one the other way)
-    for (let d = 1, back = 1; fly < most && d <= (lite ? 3 : LAST * 2); d++) for (const j of d % 2 ? [c + d * dirS, c - back++ * dirS] : [c + d * dirS]) if (j >= 0 && j <= LAST && fly < most && !bg.scenes[SHOW[j][0]]) { ask(j); fly++; }
+    for (let d = 1, back = 1; fly < most && d <= LAST * 2; d++) for (const j of d % 2 ? [c + d * dirS, c - back++ * dirS] : [c + d * dirS]) if (j >= 0 && j <= LAST && fly < most && !bg.scenes[SHOW[j][0]]) { ask(j); fly++; }
     allAsked = all && !fly;
   }
   if (!seen) return;
@@ -972,8 +1022,9 @@ function showFrame(ts, dt, raw) {
   const x0 = L.wide ? Math.round(L.W * .5 * (1 - ease(clamp01((y - L.sweepA) / (L.sweepB - L.sweepA))))) : 0;
   const y0v = L.y0v = L.wide ? 0 : Math.max(0, Math.min(L.H, Math.round((heroCopy.getBoundingClientRect().bottom - r.top) * cs))), y0 = Math.max(0, y0v - Math.round(40 * cs));
   const yEnd = L.yEnd = Math.max(0, Math.min(L.H, Math.round(sTop * cs))), y1 = Math.min(L.H, yEnd + Math.round(40 * cs));
-  // (until the live picture is there, Soul's still keeps its place: under the words as they go up, above the strip as it comes)
-  if (!live) { if (!L.wide) poster.style.setProperty('--pt', y0v / cs + 'px'); poster.style.setProperty('--pb', Math.max(0, L.ch - yEnd / cs) + 'px'); }
+  // (until the live picture is there, Soul's still keeps its place: under the words as they go up, above the strip as it comes.
+  // So too while the canvas comes in over it: the two are the same picture in the same place, and no second one shows)
+  if (!poster.hidden) { if (!L.wide) poster.style.setProperty('--pt', y0v / cs + 'px'); poster.style.setProperty('--pb', Math.max(0, L.ch - yEnd / cs) + 'px'); }
   if (y1 - y0 < 2) return;
   // between two names: the first scene, then (from .14 to .86 of the way, slowly) the next coming up over it; between two moods, the colours going over
   const wl = still ? +(fr >= .5) : clamp01((fr - .14) / .72), vis = [];
@@ -1002,8 +1053,25 @@ function showFrame(ts, dt, raw) {
   const keep = vis.concat(near, under || []).map(v => v.st.key);
   for (const s of ST) if (s.full && !keep.includes(s.key)) { s.full = false; s.sig = ''; }
   bg.drop(keep);
-  // (Soul's film: the seconds it has been seen, on from where the page meets it. The scroll doesn't drive it)
-  const story = storyNow = F0 + soulT;
+  // Soul's film and the scroll. Left alone, the film plays by itself. Scrolled down, the first part of the page plays
+  // it: the way that is left to where the names come up runs what is left of its round (the view going in to the one
+  // soul, the light rushing past, the beam, the view coming out again), so the round ends as the names arrive, however
+  // much of it has played by itself. From the top of the page that is twelve seconds of film or more: a round that
+  // is nearly over runs on through the next. It never runs backwards: scrolled back up, it plays on from where it is.
+  // (the film gets where the scroll has put it at FAST seconds of it a second at most, twelve times its own pace, and
+  // its speed changes softly: a quick scroll or a jump down the page is a run of the film the eye can follow, never a
+  // flash and never a cut, and it runs on for a moment after the hand has stopped. Not while Soul's still is on the
+  // screen, which shows the moment the canvas takes over at; and what is still owed when Soul leaves the screen is dropped)
+  if (!live || !poster.hidden || HOLD || ST[0].held || !vis.some(v => !v.st.i) || !bg.has(SHOW[0][0])) owe = gait = 0;
+  else {
+    const at = F0 + soulT + added + owe;
+    if (y <= 4 || at > filmEnd - .01) filmEnd = 63 * Math.ceil((at + 12) / 63);
+    if (y > yFilm && yFilm < L.film) owe += Math.min((filmEnd - at) * Math.min(1, (y - yFilm) / (L.film - yFilm)), 126 * (y - yFilm) / L.film);
+    gait += (Math.min(FAST, owe / .3) - gait) * (1 - Math.exp(-dt / .15));
+    const pay = Math.min(owe, gait * dt); added += pay; owe -= pay;
+  }
+  yFilm = y;
+  const story = storyNow = F0 + soulT + added;
   // The frame's drawing, in this order, as far as the frame has room (one piece at least): a first picture for a scene
   // on the screen that has none, then for one kept ready; a piece of each moving scene on the screen in turn; then the
   // sharp picture of one kept ready
@@ -1053,21 +1121,22 @@ function showFrame(ts, dt, raw) {
   // Scrolled on before the live Soul is made, the next background comes up over the still as it would over the live
   // one: the canvas shows from the rising edge down, the still above it. And where Soul isn't on the screen at all (a
   // page opened in the middle of the reel), the still has no place: the canvas has the screen from the start.
-  const root = document.documentElement, soul = !vis[0].st.i;
+  const root = de, soul = !vis[0].st.i;
   if (!live) {
     const pre = soul && two && has(vis[1]) && !has(vis[0]);
     if (!soul || has(vis[0]) && (two || y > 8 || ts >= riseEnd && riseEnd >= 0 && (!bg.waits || allAsked))) {
       live = true; root.classList.remove('pre'); stageC.style.clipPath = ''; root.classList.add('live');
-      if (!soul || two) { root.classList.add('now'); poster.remove(); } else { if (ts < riseEnd) root.classList.add('quick'); setTimeout(() => poster.remove(), 1500); }
+      // (the still goes once the canvas has come in over it: from then on the scroll plays the film)
+      if (!soul || two) { root.classList.add('now'); poster.hidden = true; } else { const q = ts < riseEnd || y > 8; if (q) root.classList.add('quick'); setTimeout(() => { poster.hidden = live; }, q ? 400 : 900); }
     } else if (pre || preOn) {
       root.classList.toggle('pre', preOn = pre); stageC.style.clipPath = pre ? `inset(${Math.round(edge / cs)}px 0 0)` : ''; poster.style.clipPath = pre ? `inset(0 0 ${Math.round((yEnd - edge) / cs)}px)` : '';
     }
   // (and where the page is scrolled on while the canvas is still coming in over the still: it is there at once)
-  } else if (poster.isConnected && (!soul || two)) { root.classList.add('now'); poster.remove(); }
+  } else if (!poster.hidden && (!soul || two)) { root.classList.add('now'); poster.hidden = true; }
   watch(ts, raw);
 }
 // (the graphics taken away and given back: every picture is made anew, from its first piece)
-if (bg) stageC.addEventListener('webglcontextrestored', () => { under = null; ST.forEach(s => { s.band = 0; s.full = false; s.sig = ''; }); });
+if (bg) { stageC.addEventListener('webglcontextlost', () => { lost = true; }); stageC.addEventListener('webglcontextrestored', () => { lost = false; under = null; ST.forEach(s => { s.band = 0; s.full = false; s.sig = ''; }); }); }
 addEventListener('resize', layout); addEventListener('load', layout); fontsIn.then(layout); layout();
 
 // ============ scrolling ============
@@ -1086,18 +1155,22 @@ const inOut = t => t < .5 ? 4 * t * t * t : 1 - (2 - 2 * t) ** 3 / 2;
 // (to a place on the page: the farther, the longer it takes)
 const go = (yy, el) => {
   const top = el ? el.getBoundingClientRect().top + scrollY - 64 : yy, dur = Math.min(2.6, 1.1 + Math.abs(top - scrollY) / 9000); pour = 0; jumpEnd = 0;
-  // (one that crosses more than two names of the reel: the show doesn't run after it, see showFrame)
-  if (L && !still && posS >= 0) { const p = Math.min(STOPS.length - 1, Math.max(0, (top - L.reelTop) / L.step)); if (Math.abs(p - posS) > 2) { jumpTo = p; jumpEnd = performance.now() + (lenis ? dur * 1000 + 150 : 1200); } }
+  // (one that goes more than a name and a half down or up the reel: the show doesn't run after it, see showFrame.
+  // From one mood to another it does: that is the same picture, its colours going over)
+  if (L && !still && posS >= 0) { const p = Math.min(STOPS.length - 1, Math.max(0, posAt(top))); if (Math.abs(p - posS) > 1.5 && STOPS[Math.round(p)].sc !== STOPS[Math.round(posS)].sc) { jumpTo = p; jumpEnd = performance.now() + (lenis ? dur * 1000 + 150 : 1200); } }
   if (lenis) lenis.scrollTo(el || yy, { offset: el ? -64 : 0, easing: inOut, duration: dur }); else if (el) el.scrollIntoView({ behavior: still ? 'auto' : 'smooth' }); else scrollTo({ top: yy, behavior: still ? 'auto' : 'smooth' });
 };
 // (a name in the reel: to where it's the one on the line)
-function goStop(i) { if (L) go(L.reelTop + i * L.step + 1); }
+function goStop(i) { if (L) go(yAt(i) + 1); }
 document.addEventListener('click', e => {
   const a = e.target.closest('a[href^="#"]'); if (!a || a.hash.length < 2) return;
   const el = a.hash === '#top' ? null : $(a.hash); if (a.hash !== '#top' && !el) return;
   e.preventDefault();
   if (el === reelWrap && L && bg) go(L.reelTop + 1); else go(0, el);
 });
+// (a key that scrolls, pressed while a wheel's glide or a link's travel still runs: the glide ends where it is, so the
+// key gets its answer at once. The keys are the browser's own scrolling, and the glide would take the page back)
+addEventListener('keydown', e => { if (lenis && lenis.isScrolling === 'smooth' && /^(Page|Arrow[UD]|Home|End| $)/.test(e.key)) { pour = 0; jumpEnd = 0; lenis.reset(); } });
 // where the browser can't tie moves to the scroll itself, a capable device does the pictures' settle here
 const zooms = !scrollFx && !lite && !still ? $$('.bleed img, .tog-media, .free > img') : [];
 function settle() {
@@ -1121,7 +1194,7 @@ function frame(ts) {
     // pictures at most, and it doesn't leave the reel before the last one on the way has the screen: each background
     // has its moment. Then it runs free again)
     if (L && bg && !dead && posS >= 0) {
-      const n = STOPS.length - 1, hi = L.reelTop + Math.min(n + TAIL, posS + LEAD) * L.step, lo = L.reelTop + Math.max(0, posS - LEAD) * L.step;
+      const n = STOPS.length - 1, hi = yAt(Math.min(n + TAIL, posS + LEAD)), lo = yAt(Math.max(0, posS - LEAD));
       if (d > 0 && posS < n - .5 && aim + d > hi) { d = Math.max(0, hi - aim); held = true; }
       else if (d < 0 && posS > .5 && aim + d < lo) { d = Math.min(0, lo - aim); held = true; }
     }
@@ -1145,7 +1218,7 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__nf = { views, pickTheme, lite, bg, ST, STOPS, goStop, get L() { return L; }, get slow() { return slow; }, get pen() { return pen; }, get period() { return period; }, get lenis() { return lenis; }, get story() { return storyNow; }, get pos() { return posS; }, get pr() { return pr; }, get frozen() { return frozen; }, get fps() { return fps; } };
+window.__nf = { views, pickTheme, lite, bg, ST, STOPS, goStop, yAt, get L() { return L; }, get slow() { return slow; }, get pen() { return pen; }, get period() { return period; }, get lenis() { return lenis; }, get story() { return storyNow; }, get pos() { return posS; }, get pr() { return pr; }, get frozen() { return frozen; }, get fps() { return fps; } };
 })();
 </script>
 </body>
