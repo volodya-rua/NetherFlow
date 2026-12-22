@@ -178,8 +178,7 @@ float k_4 = (((dot(d_4, (f_4 - vec2(1.0))) - va) - vr) - vl);
 return vec3((((va + (u_1.x * vr)) + (u_1.y * vl)) + ((u_1.x * u_1.y) * k_4)), ((((a_8 + (u_1.x * (r_5 - a_8))) + (u_1.y * (l_1 - a_8))) + ((u_1.x * u_1.y) * (((a_8 - r_5) - l_1) + d_4))) + (du * ((u_1.yx * k_4) + vec2(vr, vl)))));
 }
 float rounds() {
-float _e2 = _group_0_binding_0_fs.since;
-return floor((_e2 / 63.0));
+return _group_0_binding_0_fs.vgo;
 }
 float ease(float a_2, float b_2, float x_1) {
 float u_2 = clamp(((x_1 - a_2) / (b_2 - a_2)), 0.0, 1.0);
@@ -229,14 +228,14 @@ return vec3(((hw * 0.5) * smoothstep(0.3, 0.6, hw)), (_e73 + (((-0.398 + (0.1184
 }
 Now moment() {
 Now o_2 = Now(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, vec3(0.0), vec3(0.0));
-float _e1 = rounds();
+float _e1 = _group_0_binding_0_fs.vstep;
 float _e4 = _group_0_binding_0_fs.since;
-float t_4 = ((_e4 - (_e1 * 63.0)) + 35.0);
+float t_4 = ((_e4 - (_e1 * 7.0)) + 35.0);
 float _e13 = _group_0_binding_0_fs.bres.x;
 float _e19 = _group_0_binding_0_fs.bres.y;
 float hw_1 = ((0.5 * _e13) / _e19);
 o_2.t = t_4;
-o_2.a = (-7.0 - (9.0 * _e1));
+o_2.a = (-7.0 - _e1);
 float _e29 = o_2.a;
 o_2.b = (_e29 - 7.0);
 float _e35 = ease(51.0, 63.0, t_4);
@@ -1325,8 +1324,7 @@ float k_4 = (((dot(d_4, (f_4 - vec2(1.0))) - va) - vr) - vl);
 return vec3((((va + (u_1.x * vr)) + (u_1.y * vl)) + ((u_1.x * u_1.y) * k_4)), ((((a_8 + (u_1.x * (r_5 - a_8))) + (u_1.y * (l_1 - a_8))) + ((u_1.x * u_1.y) * (((a_8 - r_5) - l_1) + d_4))) + (du * ((u_1.yx * k_4) + vec2(vr, vl)))));
 }
 float rounds() {
-float _e2 = _group_0_binding_0_vs.since;
-return floor((_e2 / 63.0));
+return _group_0_binding_0_vs.vgo;
 }
 float ease(float a_2, float b_2, float x_1) {
 float u_2 = clamp(((x_1 - a_2) / (b_2 - a_2)), 0.0, 1.0);
@@ -1376,14 +1374,14 @@ return vec3(((hw * 0.5) * smoothstep(0.3, 0.6, hw)), (_e73 + (((-0.398 + (0.1184
 }
 Now moment() {
 Now o_2 = Now(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, vec3(0.0), vec3(0.0));
-float _e1 = rounds();
+float _e1 = _group_0_binding_0_vs.vstep;
 float _e4 = _group_0_binding_0_vs.since;
-float t_4 = ((_e4 - (_e1 * 63.0)) + 35.0);
+float t_4 = ((_e4 - (_e1 * 7.0)) + 35.0);
 float _e13 = _group_0_binding_0_vs.bres.x;
 float _e19 = _group_0_binding_0_vs.bres.y;
 float hw_1 = ((0.5 * _e13) / _e19);
 o_2.t = t_4;
-o_2.a = (-7.0 - (9.0 * _e1));
+o_2.a = (-7.0 - _e1);
 float _e29 = o_2.a;
 o_2.b = (_e29 - 7.0);
 float _e35 = ease(51.0, 63.0, t_4);

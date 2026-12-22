@@ -57,7 +57,7 @@ window.NFBG = (canvas, o = {}) => {
     G.fill(0); G[0] = W; G[1] = H; G[2] = f[0]; G[3] = f[1];
     G.set(c(1), 4); G.set(c(2), 8); G.set(c(3), 12); G.set(c(4), 20);
     for (let i = 0; i < 4; i++) G[16 + i] = q.to ? m[5 + i] + (q.to[5 + i] - m[5 + i]) * q.mix : m[5 + i];
-    G[24] = t; G[29] = .006; G[30] = q.oct || 7; G[31] = q.qf === undefined ? 3 : q.qf; G[35] = -.36; G[36] = q.ppp || 1; G[42] = q.since === undefined ? t : q.since; G[44] = q.win === undefined ? 1 : q.win; G[45] = f[2]; G[46] = f[3];
+    G[24] = t; G[29] = .006; G[30] = q.oct || 7; G[31] = q.qf === undefined ? 3 : q.qf; G[35] = -.36; G[36] = q.ppp || 1; G[40] = q.step || 0; G[41] = q.done || 0; G[42] = q.since === undefined ? t : q.since; G[44] = q.win === undefined ? 1 : q.win; G[45] = f[2]; G[46] = f[3];
     gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, G);
   };
   const pass = (s, a) => {
@@ -111,6 +111,7 @@ window.NFBG = (canvas, o = {}) => {
     // into a picture of its own, W by H pixels: rows y0 to y1 of it (from the bottom) when a frame is drawn a piece at a time.
     // With q.back the pieces go into a second picture, shown only once whole (swap): the one on screen is never half new.
     // q.to q.mix: on the way to another mood's colours | q.since | q.oct q.qf | q.ppp | q.win
+    // q.step q.done: Soul's film (the step of its loop the film's round starts at, and how many films are over)
     render(key, m, t, W, H, q = {}) {
       if (!api.ready(key)) return false;
       const s = scenes[key], g = targets[key] || (targets[key] = { t: [null, null], front: 0, has: false }), T = target(g, q.back ? 1 - g.front : g.front, W, H);

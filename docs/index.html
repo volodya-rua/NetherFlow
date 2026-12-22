@@ -780,14 +780,16 @@ let PAR = lite ? 2 : Math.min(6, Math.max(1, (navigator.hardwareConcurrency || 4
 // has to wait for each)
 const PROBE = SHOW.findIndex(s => s[0] === 'led-stars'), LAST = SHOW.length - 1, moodOf = n => [n].concat(MOOD[n]), clamp01 = x => Math.min(1, Math.max(0, x)), ease = x => x * x * (3 - 2 * x);
 // (switches for the tools and tests, on this computer only: ?poster Soul's clock held at its first moment, for the tool
-// that takes its still | ?film=30 Soul's film from its 30th second | ?force=3,.6 every scene in 3 pieces at .6 sharp | ?force=held as stills | ?slowgpu=10 as on a card ten times slower)
+// that takes its still | ?fast=6 Soul's film at six times its pace at most | ?force=3,.6 every scene in 3 pieces at .6 sharp | ?force=held as stills | ?slowgpu=10 as on a card ten times slower)
 const TEST = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? location.search : '';
 const HOLD = /[?&]poster/.test(TEST), FORCE = (/[?&]force=([^&]+)/.exec(TEST) || [])[1];
-// Soul's own film (a round of it is 63 seconds: the column of souls, the view going in to the one soul, the light
-// rushing past, the beam lifting it, the view coming out again) plays by itself, at the app's own speed, and the
-// scroll down the first part of the page plays it too (see showFrame). The page meets it at F0 seconds, two before
-// the view starts to go in: its still is taken at that moment
-const F0 = +(/[?&]film=([\d.]+)/.exec(TEST) || [])[1] || 14, FAST = +(/[?&]fast=([\d.]+)/.exec(TEST) || [])[1] || 12;
+// Soul's own clock, the app's. Its loop: the column of souls, each rising a place every seven seconds. Its film: the
+// view going in to the one soul, the light rushing past, the beam lifting it, the view coming out again, 49 seconds
+// (in the app it starts by itself, every 63). On the page the loop goes on by itself for as long as the page is left
+// alone, and the scroll alone plays the film: forward on the way down the first part of the page, backward on the
+// way back up (see showFrame). The page meets the loop at F0 seconds of the clock, where a film starts: the still is
+// of that moment
+const F0 = 14, FAST = +(/[?&]fast=([\d.]+)/.exec(TEST) || [])[1] || 12;
 const SLOWGPU = +(/[?&]slowgpu=([\d.]+)/.exec(TEST) || [])[1] || 0; let fake = null;
 if (/[?&]par=(\d+),(\d+)/.test(TEST)) { PAR = +RegExp.$1; PAR0 = +RegExp.$2; }
 // where the reel stops: every background in its mood, then the last one in five more of the app's moods
@@ -822,10 +824,11 @@ const KEY = {}; ST.forEach(s => KEY[s.key] = s);
 const ask = j => bg.ask(SHOW[j][0], { tex: SHOW[j][4], dots: SHOW[j][5] });
 // slow: how many times slower than the PC the costs were measured on this device's card is: a guess, until the browser
 // tells how long a piece took (then: its best so far, as an idle card runs slower than it can)
-// (Soul's film: soulT the seconds it has been seen, added the seconds of it the scroll has played, owe what the scroll
-// has asked for and the film hasn't shown yet, gait how fast the scroll is playing it just now, filmEnd the end of the round the scroll
-// is playing, yFilm the page's place a frame ago)
-let L = null, slow = lite ? 80 : coarse ? 30 : 4, best = 0, bestN = 0, fast = false, pen = 1, period = 16.7, room = 1, turn = 0, soulT = 0, storyNow = F0, added = 0, owe = 0, gait = 0, filmEnd = 0, yFilm = 0;
+// (Soul's clock: soulT the seconds it has been seen, which its small movements run on | film the second its loop and
+// its film are at, base the second the film starts at, lead how long before that the loop stands at the top of the
+// page, tail how long past the film's end where the film is over, gait how fast the film is going just now (backwards:
+// less than nothing), soulAt when Soul was last on the screen)
+let L = null, slow = lite ? 80 : coarse ? 30 : 4, best = 0, bestN = 0, fast = false, pen = 1, period = 16.7, room = 1, turn = 0, soulT = 0, film = F0, base = F0 + 7, lead = -7, tail = 0, gait = 0, soulAt = 0;
 // posS: where the show is, in names down the reel (2.5 = half way from the third to the fourth) | under: the picture
 // that stays on the screen while the next one isn't there yet | a link's travel: to jumpTo, until jumpEnd
 let relay = false, posS = -1, dirS = 1, waitKey = '', waitAt = 0, under = null, jumpTo = 0, jumpEnd = 0, toWas = 0, wasRace = false, home = false, breathAt = 0, allAsked = false, litAt = -1, reelTy = null, quietAt = 0, live = false, preOn = false, lost = false, lostFor = 0;
@@ -882,8 +885,11 @@ function job(v, story, ts) {
     const pieces = first ? Math.max(s.k, best ? 1 : 4) : 1, q = pieces > 1 ? Math.max(.16, s.q / Math.sqrt(pieces)) : s.q;
     s.one = first; s.soft = pieces > 1; if (first && !s.made) { s.made = true; quietAt = ts; }
     s.w = Math.max(2, Math.round(b[2] * q)); s.h = Math.max(8, Math.round(b[3] * q)); s.sigNext = sig(v); s.boxNext = b;
-    // (Soul's moment where it stands still: its first, the one its still was taken at)
-    s.now = { m: moodOf(v.mood), t: 40 + (s.i ? s.tt : soulT), q: { since: s.i ? s.tt : s.held ? F0 : story, to: v.to ? moodOf(v.to) : null, mix: s.held ? +(v.mix >= .5) : v.mix, ppp: L.cs * q, back: !first && s.k > 1 } };
+    // (Soul's moment where it stands still: its first, the one its still was taken at. Where it moves: the second its
+    // clock is at, the step of the loop its film's round starts at, as the app counts them, and whether that film is
+    // over: past its end the loop is the one before the next film)
+    const own = !s.i && !s.held, over = own && story - base >= 49;
+    s.now = { m: moodOf(v.mood), t: 40 + (s.i ? s.tt : soulT), q: { since: s.i ? s.tt : own ? story : F0, step: own ? (over ? base + 49 : base - 14) / 7 : 0, done: +over, to: v.to ? moodOf(v.to) : null, mix: s.held ? +(v.mix >= .5) : v.mix, ppp: L.cs * q, back: !first && s.k > 1 } };
     // Soul as on a plain page (not beside the app's header and player), a little lower, clear of the bar; and always as in
     // a wide window, its souls bright and beside where words would be: the canvas is a window of a frame at least 1.5 times
     // as wide as high, placed so the souls stand in the middle of its right half (on a phone: in its middle). The frame
@@ -1053,25 +1059,31 @@ function showFrame(ts, dt, raw) {
   const keep = vis.concat(near, under || []).map(v => v.st.key);
   for (const s of ST) if (s.full && !keep.includes(s.key)) { s.full = false; s.sig = ''; }
   bg.drop(keep);
-  // Soul's film and the scroll. Left alone, the film plays by itself. Scrolled down, the first part of the page plays
-  // it: the way that is left to where the names come up runs what is left of its round (the view going in to the one
-  // soul, the light rushing past, the beam, the view coming out again), so the round ends as the names arrive, however
-  // much of it has played by itself. From the top of the page that is twelve seconds of film or more: a round that
-  // is nearly over runs on through the next. It never runs backwards: scrolled back up, it plays on from where it is.
-  // (the film gets where the scroll has put it at FAST seconds of it a second at most, twelve times its own pace, and
-  // its speed changes softly: a quick scroll or a jump down the page is a run of the film the eye can follow, never a
-  // flash and never a cut, and it runs on for a moment after the hand has stopped. Not while Soul's still is on the
-  // screen, which shows the moment the canvas takes over at; and what is still owed when Soul leaves the screen is dropped)
-  if (!live || !poster.hidden || HOLD || ST[0].held || !vis.some(v => !v.st.i) || !bg.has(SHOW[0][0])) owe = gait = 0;
+  // Soul's loop, its film and the scroll. Left alone, the loop goes on by itself, at the app's own pace: the column of
+  // souls, each rising a place every seven seconds. It does so at the top of the page until the visitor scrolls, and
+  // again where the film is over. The film between the two (the view going in to the one soul, the light rushing
+  // past, the beam, the view coming out again) is played by the scroll alone: forward on the way down to where the
+  // names come up, backward on the way back up, and where the hand rests it rests.
+  // (base is the second of Soul's clock the film starts at, always a whole number of the loop's steps: while the loop
+  // runs, the film's start moves on with it, a step at a time, so the film always starts from the column as it stands.
+  // lead is how long before the film's start the loop stands at the top, tail how long past its end at the bottom,
+  // and the way between runs from the one to the other: the film is where the scroll is, whichever way it came. It
+  // gets there at FAST seconds of it a second at most, twelve times its own pace, and its speed changes softly: a
+  // quick scroll or a jump is a run of the film the eye can follow, never a flash and never a cut. Not while Soul's
+  // still is on the screen, which shows the loop's first moment; and out of sight the film is where the scroll put it)
+  const way = clamp01((y - 8) / Math.max(1, L.film - 8)), soulOn = vis.some(v => !v.st.i);
+  if (!live || !poster.hidden || HOLD || ST[0].held || !bg.has(SHOW[0][0])) gait = 0;
+  else if (!soulOn || ts - soulAt > raw + 1) { film = base + lead + (49 + tail - lead) * way; gait = 0; }
   else {
-    const at = F0 + soulT + added + owe;
-    if (y <= 4 || at > filmEnd - .01) filmEnd = 63 * Math.ceil((at + 12) / 63);
-    if (y > yFilm && yFilm < L.film) owe += Math.min((filmEnd - at) * Math.min(1, (y - yFilm) / (L.film - yFilm)), 126 * (y - yFilm) / L.film);
-    gait += (Math.min(FAST, owe / .3) - gait) * (1 - Math.exp(-dt / .15));
-    const pay = Math.min(owe, gait * dt); added += pay; owe -= pay;
+    if (!way && film < base && (lead += dt) >= 0) { lead -= 7; base += 7; }
+    if (way === 1 && film >= base + 49 && (tail += dt, film >= base + 56)) { tail -= 7; base += 7; }
+    const owe = base + lead + (49 + tail - lead) * way - film;
+    gait += (Math.max(-FAST, Math.min(FAST, owe / .3)) - gait) * (1 - Math.exp(-dt / .15));
+    // (towards where the scroll is: never past it. Turned round in mid run, it slows, stops and comes back)
+    const go = gait * dt; film += go * owe > 0 ? (owe > 0 ? Math.min(owe, go) : Math.max(owe, go)) : go;
   }
-  yFilm = y;
-  const story = storyNow = F0 + soulT + added;
+  if (soulOn) soulAt = ts;
+  const story = film;
   // The frame's drawing, in this order, as far as the frame has room (one piece at least): a first picture for a scene
   // on the screen that has none, then for one kept ready; a piece of each moving scene on the screen in turn; then the
   // sharp picture of one kept ready
@@ -1218,7 +1230,7 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__nf = { views, pickTheme, lite, bg, ST, STOPS, goStop, yAt, get L() { return L; }, get slow() { return slow; }, get pen() { return pen; }, get period() { return period; }, get lenis() { return lenis; }, get story() { return storyNow; }, get pos() { return posS; }, get pr() { return pr; }, get frozen() { return frozen; }, get fps() { return fps; } };
+window.__nf = { views, pickTheme, lite, bg, ST, STOPS, goStop, yAt, get L() { return L; }, get slow() { return slow; }, get pen() { return pen; }, get period() { return period; }, get lenis() { return lenis; }, get story() { return 14 + film - base; }, get film() { return { since: film, base, lead, tail, gait }; }, get pos() { return posS; }, get pr() { return pr; }, get frozen() { return frozen; }, get fps() { return fps; } };
 })();
 </script>
 </body>
