@@ -1076,7 +1076,9 @@ function showFrame(ts, dt, raw) {
   else if (!soulOn || ts - soulAt > raw + 1) { film = base + lead + (49 + tail - lead) * way; gait = 0; }
   else {
     if (!way && film < base && (lead += dt) >= 0) { lead -= 7; base += 7; }
-    if (way === 1 && film >= base + 49 && (tail += dt, film >= base + 56)) { tail -= 7; base += 7; }
+    // (the loop past the film's end starts going half a second before the film gets there, so the film runs out into
+    // it. Waiting for the film to have arrived would wait for ever: it comes to rest on its place from below)
+    if (way === 1 && film > base + 48.5 && (tail += dt, film >= base + 56)) { tail -= 7; base += 7; }
     const owe = base + lead + (49 + tail - lead) * way - film, want = Math.max(-FAST, Math.min(FAST, owe / .3));
     // (its speed picks up softly and brakes twice as quickly, which is what lets it come to rest on the scroll's place
     // without swinging past it and back. Turned round in mid run, it slows, stops and comes back)
