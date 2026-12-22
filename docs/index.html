@@ -239,8 +239,6 @@ main > section { overflow-x: clip; }
 .reel { position: absolute; inset: 0 0 auto; margin: 0; padding: 0; list-style: none; will-change: transform; }
 .reel li { height: var(--line); display: flex; align-items: center; font: 650 var(--R)/1 var(--sans); letter-spacing: -.05em; color: #2f2f33; white-space: nowrap; transition: color .45s ease; cursor: pointer; }
 .reel li:hover { color: #6e6e73; }
-/* a mood's own two colours, before its name: one round mark, lit with its name */
-.reel li i { flex: none; width: 0; height: 0; border: .2em solid; border-color: var(--a) var(--a) var(--b) var(--b); border-radius: 50%; margin-right: .3em; opacity: .28; transition: opacity .45s ease; }
 /* (the mood of the one on the line: beside it, at the right) */
 .mood-now { grid-column: 6 / 13; grid-row: 1; justify-self: end; align-self: center; position: relative; z-index: 1; color: var(--soft); font-size: 15px; text-align: right; pointer-events: none; transition: opacity .25s ease; }
 .mood-now.out { opacity: 0; }
@@ -287,7 +285,7 @@ main > section { overflow-x: clip; }
 @media (prefers-reduced-motion: reduce) {
   .js .strip-copy p { transform: none !important; opacity: 1 !important; }
   .js .poster img { opacity: 1 !important; transform: translateX(-50%) !important; transition: none; }
-  .live #stage, .reel li, .reel li i, .mood-now { transition: none; }
+  .live #stage, .reel li, .mood-now { transition: none; }
   /* (no film to play down the first screens: one screen of them, and the pictures stand still) */
   .show .hero { min-height: 100svh; }
   .live-only { display: none; }
@@ -414,7 +412,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
           </div>
           <p class="mood-now" id="moodNow" aria-hidden="true"></p>
           <div class="reel-box" aria-hidden="true"><ol class="reel" id="reel"></ol></div>
-          <ul class="sr" id="reelList"><li>Soul</li><li>Black&nbsp;Hole</li><li>Galaxy</li><li>Nebula</li><li>Deep&nbsp;Field</li><li>Cosmos</li><li>Horizon</li><li>Rise</li><li>Tide</li><li>Liquid</li><li>ASCII&nbsp;Koi</li><li>Bloom</li><li>Lava</li><li>Mandala</li><li>Julia</li><li>Fractal</li><li>Kaleido</li><li>Carving</li><li>Rosette</li><li>Rings</li><li>Aurora</li><li>Prism</li><li>Satin</li><li>Silk</li><li>Beams</li><li>Folds</li><li>Glyph</li><li>Flare</li><li>Afterglow</li><li>Ribbons</li><li>Gyroid</li><li>Glass&nbsp;Tiles</li><li>LED&nbsp;Stars</li><li>Halftone</li><li>ASCII&nbsp;Hands</li><li>Synapse</li><li>Ridges</li><li>Coral</li><li>Smoke</li><li>Gradient</li><li>Tunnel</li></ul>
+          <ul class="sr" id="reelList"><li>Soul</li><li>Tide</li><li>Glyph</li><li>Nebula</li><li>Halftone</li><li>LED&nbsp;Stars</li></ul>
         </div>
       </div>
     </section>
@@ -707,98 +705,21 @@ addEventListener('resize', () => views.forEach(v => v.dirty = true));
 // [file, name, the mood it is shown in, the card's ms for a megapixel of it on the PC it was measured on, what else it reads, its points]
 const SHOW = [
   ['soul', 'Soul', 'Soul', 1.18, 'souls', 40960],
-  ['black-hole', 'Black Hole', 'Plasma Core', 0.59],
-  ['galaxy', 'Galaxy', 'Supernova', 6.92, 'grain', 96000],
-  ['nebula', 'Nebula', 'Nebula Pink', 0.84, 'grain'],
-  ['deep-field', 'Deep Field', 'Moonlight', 0.71],
-  ['cosmos', 'Cosmos', 'Twilight', 0.43],
-  ['horizon', 'Horizon', 'Eclipse', 3.68, 'grain'],
-  ['rise', 'Rise', 'Rise', 0.26],
   ['tide', 'Tide', 'Tide', 0.27],
-  ['liquid', 'Liquid', 'Liquid', 0.55],
-  ['ascii-koi', 'ASCII Koi', 'Jade', 0.14, 'grain'],
-  ['bloom', 'Bloom', 'Bloom', 0.48],
-  ['lava', 'Lava', 'Lava', 0.4],
-  ['mandala', 'Mandala', 'Gold Rush', 0.33],
-  ['julia', 'Julia', 'Amethyst', 0.68],
-  ['fractal', 'Fractal', 'Solar', 0.05],
-  ['kaleido', 'Kaleido', 'Ultra', 0.1],
-  ['carving', 'Carving', 'Arctic', 0.07],
-  ['rosette', 'Rosette', 'Royal', 0.06],
-  ['rings', 'Rings', 'Glacier', 0.11],
-  ['aurora', 'Aurora', 'Aurora', 0.41],
-  ['prism', 'Prism', 'Hologram', 1.03],
-  ['satin', 'Satin', 'Velvet', 0.49],
-  ['silk', 'Silk', 'Rose Quartz', 0.02],
-  ['beams', 'Beams', 'Beams', 0.3],
-  ['folds', 'Folds', 'Folds', 0.49],
   ['glyph', 'Glyph', 'Glyph', 0.44],
-  ['flare', 'Flare', 'Flare', 0.46],
-  ['afterglow', 'Afterglow', 'Afterglow', 0.41],
-  ['ribbons', 'Ribbons', 'Candy', 0.1],
-  ['gyroid', 'Gyroid', 'Jade', 0.04],
-  ['glass-tiles', 'Glass Tiles', 'Glass Tiles', 0.48],
-  ['led-stars', 'LED Stars', 'Electric Blue', 0.1],
+  ['nebula', 'Nebula', 'Nebula Pink', 0.84, 'grain'],
   ['halftone', 'Halftone', 'Crimson Noir', 0.06],
-  ['ascii-hands', 'ASCII Hands', 'Mono', 0.45],
-  ['synapse', 'Synapse', 'Deep Sea', 1.03],
-  ['ridges', 'Ridges', 'Copper', 0.53],
-  // (Coral here, late in the reel: it takes a browser on Windows by far the longest to make, and someone who hurries
-  // through on a first visit reaches this place after it is made)
-  ['coral', 'Coral', 'Lagoon', 3.86],
-  ['smoke', 'Smoke', 'Ember', 0.3],
-  ['gradient', 'Gradient', 'Vapor', 0.01],
-  ['tunnel', 'Tunnel', 'Neon Tokyo', 0.86],
+  ['led-stars', 'LED Stars', 'Electric Blue', 0.1],
 ];
 // the moods used here, as the app has them: the page's colour, the two accents, the ink | zoom, swirl, speed, glow
 const MOOD = {
-  'Afterglow': ['030208', '3d62ff', '0412d0', 'e9edff', 0.8, 0.8, 1.0, 1.1],
-  'Amethyst': ['06030b', 'b36bff', '5c2bd6', 'f4ecff', 0.9, 1.2, 0.8, 1.2],
-  'Arctic': ['03070b', 'bfefff', '6ab7ff', 'f0faff', 0.7, 0.7, 0.5, 0.7],
-  'Aurora': ['020610', '4dff9a', '9b5cff', 'eaf6ff', 0.7, 1.6, 0.7, 1.3],
-  'Beams': ['040404', 'ff5ccf', '9a50e0', 'ffeefa', 1.1, 1.3, 0.9, 1.3],
-  'Blood Moon': ['070101', 'ff1a1a', '5a0000', 'f7e6e6', 1.4, 1.5, 0.9, 1.6],
-  'Bloom': ['02040a', '8fc2ff', 'ffb38a', 'f4f8ff', 1.0, 1.0, 1.0, 1.0],
-  'Candy': ['0a0409', 'ff4fd8', 'ffe14f', 'fff0fb', 1.2, 1.2, 1.5, 1.2],
-  'Copper': ['090504', 'e08e45', 'b3541e', 'f8ece2', 1.0, 0.9, 0.7, 0.9],
   'Crimson Noir': ['050404', 'ff2a2a', 'f2f2f2', 'f5f1f1', 1.2, 0.8, 1.0, 1.2],
-  'Deep Sea': ['010509', '19c3ff', '00ffd0', 'e3f8ff', 0.6, 1.2, 0.5, 1.0],
   'Electric Blue': ['01030b', '2f6bff', '00d4ff', 'eaf2ff', 1.2, 1.2, 1.3, 1.3],
-  'Eclipse': ['020203', 'ffe1a1', '3d5cff', 'f7f3ea', 0.8, 0.8, 0.6, 1.3],
-  'Ember': ['0b0503', 'ff4a1c', 'ffb21e', 'f6ede4', 1.0, 1.0, 1.0, 1.0],
-  'Flare': ['000000', '3f6bff', '36c5ff', 'eef3ff', 1.2, 0.7, 1.2, 1.5],
-  'Folds': ['010103', '5f3cff', '9fd6f6', 'eef1ff', 0.9, 1.4, 0.8, 1.1],
-  'Glacier': ['02060b', '5ce9ff', '3557ff', 'e8f5ff', 0.7, 0.8, 0.6, 0.8],
-  'Glass Tiles': ['0d0d0f', 'b05eec', '2c2aa8', 'f4ecff', 1.0, 0.9, 1.1, 1.1],
   'Glyph': ['050f50', '3f88f0', '5abcf6', 'eaf4ff', 1.0, 0.9, 0.8, 1.1],
-  'Gold Rush': ['080600', 'ffd700', 'c08b00', 'fffbe6', 1.0, 1.1, 0.9, 1.4],
-  'Hologram': ['06060d', 'c4b5ff', '8affd6', 'f4f2ff', 0.9, 1.2, 0.8, 1.1],
-  'Inferno': ['0b0200', 'ff3d00', 'ffcc00', 'fff1e6', 1.3, 1.5, 1.5, 1.6],
-  'Jade': ['020806', '00e6a0', '0b6e4f', 'e6fff6', 0.9, 0.9, 0.8, 1.0],
-  'Lagoon': ['020809', '1fe0d0', 'ff7a59', 'e9fffd', 0.9, 1.1, 0.8, 1.1],
-  'Lava': ['050100', 'ff2a00', 'ffd000', 'fff3e0', 1.0, 1.0, 1.0, 1.0],
-  'Liquid': ['02050a', '3cb2ee', '0b5a94', 'e8f6ff', 1.0, 1.0, 1.0, 1.0],
-  'Mono': ['070707', 'ffffff', '6e6e6e', 'f2f2f2', 0.9, 1.0, 0.8, 1.0],
-  'Moonlight': ['03040a', 'dfe7ff', '7d8cff', 'f2f5ff', 0.7, 0.8, 0.5, 0.9],
   'Nebula Pink': ['07030a', 'ff4fa3', '3dd6ff', 'fff0f8', 1.0, 1.3, 0.9, 1.3],
-  'Neon Tokyo': ['05030c', 'ff2fd6', '00e5ff', 'f6ecff', 1.1, 1.2, 1.4, 1.4],
-  'Plasma Core': ['03020a', 'ff00e5', '00b3ff', 'fbeeff', 1.3, 1.5, 1.4, 1.6],
-  'Rave': ['050309', 'c6ff00', '8c1eff', 'f7ffe6', 1.4, 1.4, 1.6, 1.5],
-  'Rise': ['03000a', 'bd4df6', '5202cb', 'e2e3ff', 0.9, 0.8, 1.0, 1.2],
-  'Rose Quartz': ['0b0507', 'ffa3c4', 'b56cff', 'fff0f5', 0.8, 0.9, 0.7, 0.9],
-  'Royal': ['06040d', '7b5cff', 'ffd166', 'f3efff', 0.9, 1.0, 0.8, 1.1],
-  'Solar': ['0a0700', 'ffd23f', 'ff7b00', 'fff7e0', 1.0, 1.2, 1.1, 1.3],
   'Soul': ['03050c', '3d7bff', '9a8cff', 'f4f8ff', 1.0, 1.0, 1.0, 1.0],
-  'Supernova': ['070308', 'ffe39a', 'ff3d7f', 'fff4ec', 1.2, 1.3, 1.2, 1.5],
   'Tide': ['0f1219', '4f86ff', 'dfe6f2', 'eef3fb', 0.9, 1.1, 0.7, 0.9],
-  'Tropic': ['03080a', 'ff8a5c', '2ec4b6', 'fff4ee', 1.0, 1.1, 1.0, 1.1],
-  'Twilight': ['04040c', 'f7797d', '6c5ce7', 'f2efff', 0.8, 1.1, 0.7, 1.0],
-  'Ultra': ['07040f', 'a066ff', 'ff3fb4', 'f1ebff', 1.0, 1.1, 1.0, 1.2],
-  'Vapor': ['06040a', '7df9ff', 'ff71ce', 'f5edff', 1.0, 1.0, 1.0, 1.1],
-  'Velvet': ['080206', 'b5179e', 'f72585', 'ffeefa', 0.9, 1.1, 0.8, 1.2],
 };
-// after the names, the last background in a few more of the app's moods
-const PLAY = ['Rave', 'Inferno', 'Tropic', 'Glacier', 'Candy', 'Gold Rush', 'Blood Moon', 'Vapor'];
 const stageC = $('#stage'), reelWrap = $('.reelwrap'), stripEl = $('.strip'), reelEl = $('#reel'), reelBox = $('.reel-box'), moodNow = $('#moodNow'), heroCopy = $('.hero-copy'), heroEl = $('#top'), poster = $('.poster'), barEl = $('.bar');
 const bg = window.NFBG ? NFBG(stageC) : null;
 // (dead: nothing can be drawn here, the plain page stands in: no WebGL 2, or Soul itself couldn't be made)
@@ -809,23 +730,22 @@ const FILM = 3.5;
 // However fast the page is scrolled, every background on the way gets its moment on the screen: the show runs at VMAX
 // names a second at most (it catches up by itself), and a wheel can't get more than LEAD names ahead of it.
 // PAR: how many backgrounds are made at the same time (PAR0: while the one on the screen is still being made)
-const VMAX = 10, LEAD = 3.6, WAIT = lite ? 1500 : 700;
+// TAIL: how much longer the last one keeps the screen once it is in, in steps: half a one, as the others have
+const VMAX = 10, LEAD = 3.6, TAIL = .5, WAIT = lite ? 1500 : 700;
 let PAR = lite ? 2 : Math.min(6, Math.max(1, (navigator.hardwareConcurrency || 4) >> 1)), PAR0 = Math.min(4, PAR);
-// (LONG: the one that takes a browser on Windows by far the longest to make, seconds of it: asked for with the first)
 // (PROBE: a quick one to make, the first where the browser can't say when one is made: it shows whether the page
 // has to wait for each)
-const LONG = SHOW.findIndex(s => s[0] === 'coral'), PROBE = SHOW.findIndex(s => s[0] === 'julia'), LAST = SHOW.length - 1, moodOf = n => [n].concat(MOOD[n]), clamp01 = x => Math.min(1, Math.max(0, x)), ease = x => x * x * (3 - 2 * x);
+const PROBE = SHOW.findIndex(s => s[0] === 'led-stars'), LAST = SHOW.length - 1, moodOf = n => [n].concat(MOOD[n]), clamp01 = x => Math.min(1, Math.max(0, x)), ease = x => x * x * (3 - 2 * x);
 // (switches for the tools and tests, on this computer only: ?poster Soul's clock held at its first moment, for the tool
 // that takes its still | ?force=3,.6 every scene in 3 pieces at .6 sharp | ?force=held as stills | ?slowgpu=10 as on a card ten times slower)
 const TEST = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? location.search : '';
 const HOLD = /[?&]poster/.test(TEST), FORCE = (/[?&]force=([^&]+)/.exec(TEST) || [])[1];
 const SLOWGPU = +(/[?&]slowgpu=([\d.]+)/.exec(TEST) || [])[1] || 0; let fake = null;
 if (/[?&]par=(\d+),(\d+)/.test(TEST)) { PAR = +RegExp.$1; PAR0 = +RegExp.$2; }
-// where the reel stops: every background in its mood, then the last one in a few more moods
-const STOPS = SHOW.map((s, i) => ({ sc: i, mood: s[2], text: s[1] })).concat(PLAY.map(m => ({ sc: LAST, mood: m, text: m, chip: true })));
+// where the reel stops: every background, in its mood
+const STOPS = SHOW.map((s, i) => ({ sc: i, mood: s[2], text: s[1] }));
 STOPS.forEach((s, i) => {
   const li = document.createElement('li');
-  if (s.chip) { const c = document.createElement('i'); c.style.setProperty('--a', '#' + MOOD[s.mood][1]); c.style.setProperty('--b', '#' + MOOD[s.mood][2]); li.append(c); }
   li.append(s.text); li.onclick = () => goStop(i); reelEl.append(li);
 });
 // Soul's still, there at once on the first screen: it comes in as soon as it has loaded, and the live one takes over from it
@@ -838,9 +758,9 @@ const note = t => { clearTimeout(noteT); if (t === null) { moodNow.classList.add
 // the light of the names: 0 unlit, 1 lit, for the two the show is between (the others are left to the page's own style)
 const lamp = new Map();
 function light(i, wi, j, wj) {
-  for (const k of lamp.keys()) if (!(k === i && wi > .005) && !(k === j && wj > .005)) { const li = reelEl.children[k], c = li.firstElementChild; li.style.transition = li.style.color = ''; if (c) c.style.transition = c.style.opacity = ''; lamp.delete(k); }
+  for (const k of lamp.keys()) if (!(k === i && wi > .005) && !(k === j && wj > .005)) { const li = reelEl.children[k]; li.style.transition = li.style.color = ''; lamp.delete(k); }
   for (const [k, w0] of [[i, wi], [j, wj]]) { const w = Math.round(w0 * 100) / 100, li = reelEl.children[k]; if (!li || w <= .005 || lamp.get(k) === w) continue;
-    const c = li.firstElementChild; lamp.set(k, w); li.style.transition = 'none'; li.style.color = `rgb(${47 + 198 * w | 0},${47 + 198 * w | 0},${51 + 196 * w | 0})`; if (c) { c.style.transition = 'none'; c.style.opacity = .28 + .72 * w; } }
+    lamp.set(k, w); li.style.transition = 'none'; li.style.color = `rgb(${47 + 198 * w | 0},${47 + 198 * w | 0},${51 + 196 * w | 0})`; }
 }
 // each scene: its own clock (tt, the app's: 12 seconds in, so each is met at a good moment), and how a frame of it is drawn
 // on this device: how sharp (q, of the canvas's own pixels) and in how many pieces, one a frame (k)
@@ -858,13 +778,13 @@ function layout() {
   // the canvas: the screen's own pixels, up to two a point and about four million in all (nine on a card that has shown it is quick)
   const cs = Math.min(devicePixelRatio || 1, 2, Math.sqrt((fast ? 9e6 : 4.2e6) / (cw * ch))), W = Math.round(cw * cs), H = Math.round(ch * cs);
   if (bg && (stageC.width !== W || stageC.height !== H)) { stageC.width = W; stageC.height = H; }
-  const step = Math.round(Math.min(480, Math.max(300, ch * .42)));   // (the scroll from one name to the next: about four turns of a wheel)
-  reelWrap.style.setProperty('--run', step * (STOPS.length - 1) + 'px');
+  const step = Math.round(Math.min(900, Math.max(420, ch * .8)));   // (the scroll from one name to the next: most of a screen, so the next picture comes up about as fast as the page moves)
+  reelWrap.style.setProperty('--run', step * (STOPS.length - 1 + TAIL) + 'px');
   const copyEnd = heroEl.getBoundingClientRect().top + scrollY + heroCopy.offsetTop + heroCopy.offsetHeight, sh = stripEl.offsetHeight;
   if (!live) poster.style.setProperty('--pt', Math.max(0, copyEnd - (heroEl.getBoundingClientRect().top + scrollY)) + 'px');
   const reelTop = reelWrap.getBoundingClientRect().top + scrollY;
   // (the picture has the whole screen before the names arrive, however short the first screens are)
-  L = { cw, ch, cs, W, H, step, wide: innerWidth > 900, reelH: H - Math.round(sh * cs), yEnd: H, y0v: 0, reelTop,
+  L = { cw, ch, cs, W, H, step, tail: TAIL * step, wide: innerWidth > 900, reelH: H - Math.round(sh * cs), yEnd: H, y0v: 0, reelTop,
     line: reelEl.firstElementChild.getBoundingClientRect().height, boxH: reelBox.getBoundingClientRect().height,
     sweepA: copyEnd - 40, sweepB: Math.max(copyEnd - 39, Math.min(copyEnd - 40 + ch * .7, reelTop - sh)),
     barH: barEl.offsetHeight, melt: Math.min(200, Math.max(90, cw * .11)) * cs };
@@ -977,10 +897,10 @@ function showFrame(ts, dt, raw) {
   // The names roll with the show, the one on the line lit. Its light goes over to the next name with the place itself
   // (half way between two, both are half lit), not in a time of its own: at any speed the lit name is the one whose
   // picture has the screen. (racing, they roll with the page, none lit; where it lands, the light comes up)
-  if (y > L.reelTop - L.ch * 1.5 && y < L.reelTop + L.step * n + L.ch) {
+  if (y > L.reelTop - L.ch * 1.5 && y < L.reelTop + L.step * n + L.tail + L.ch) {
     const ty = Math.round(((L.boxH - L.line) / 2 - (racing || home ? to : pos) * L.line) * 10) / 10, lit = racing ? -1 : Math.round(pos);
     if (ty !== reelTy) reelEl.style.transform = `translate3d(0,${reelTy = ty}px,0)`;
-    if (lit !== litAt) { litAt = lit; if (lit < 0) note(null); else { const s = STOPS[lit]; note(s.chip ? `${SHOW[LAST][1]}, in this mood` : s.mood === s.text ? 'in its own mood' : `in the ${s.mood} mood`); } }
+    if (lit !== litAt) { litAt = lit; if (lit < 0) note(null); else { const s = STOPS[lit]; note(s.mood === s.text ? 'in its own mood' : `in the ${s.mood} mood`); } }
     // (and only as far as its picture is on the screen: the name of a background that isn't made yet stays unlit
     // until its picture comes in, and where the page lands after a far jump, name and picture come up together)
     const i = Math.floor(pos), w = still ? +(pos - i >= .5) : ease(clamp01((pos - i - .3) / .4));
@@ -1007,7 +927,7 @@ function showFrame(ts, dt, raw) {
     let fly = 0, all = true; for (const s of ST) { if (!bg.scenes[s.key]) all = false; else if (!bg.ready(s.key) && !bg.bad(s.key)) fly++; }
     if (bg.waits && fly) breathAt = ts;
     const most = bg.waits ? +(ts - breathAt >= 200) : bg.ready(SHOW[A.sc][0]) || bg.bad(SHOW[A.sc][0]) ? PAR : PAR0;
-    for (const j of [A.sc, B.sc, c].concat(bg.waits ? [] : LONG)) if (!bg.scenes[SHOW[j][0]] && (!bg.waits || fly < most)) { ask(j); fly++; }
+    for (const j of [A.sc, B.sc, c]) if (!bg.scenes[SHOW[j][0]] && (!bg.waits || fly < most)) { ask(j); fly++; }
     // (two the way the page is going for each one the other way)
     for (let d = 1, back = 1; fly < most && d <= (lite ? 3 : LAST * 2); d++) for (const j of d % 2 ? [c + d * dirS, c - back++ * dirS] : [c + d * dirS]) if (j >= 0 && j <= LAST && fly < most && !bg.scenes[SHOW[j][0]]) { ask(j); fly++; }
     allAsked = all && !fly;
@@ -1160,11 +1080,12 @@ function frame(ts) {
   if (lenis && pour) {
     let d = Math.abs(pour) < .5 ? pour : pour * (1 - Math.exp(-raw / 100)), held = false;
     // (in the reel a wheel can't run away from the show: however hard it is spun, the page is LEAD names ahead of the
-    // pictures at most, so each background has its moment on the screen; past the last names it runs free again)
+    // pictures at most, and it doesn't leave the reel before the last one on the way has the screen: each background
+    // has its moment. Then it runs free again)
     if (L && bg && !dead && posS >= 0) {
-      const hi = L.reelTop + (posS + LEAD) * L.step, lo = L.reelTop + (posS - LEAD) * L.step;
-      if (d > 0 && posS < STOPS.length - 1 - LEAD && aim + d > hi) { d = Math.max(0, hi - aim); held = true; }
-      else if (d < 0 && posS > LEAD && aim + d < lo) { d = Math.min(0, lo - aim); held = true; }
+      const n = STOPS.length - 1, hi = L.reelTop + Math.min(n + TAIL, posS + LEAD) * L.step, lo = L.reelTop + Math.max(0, posS - LEAD) * L.step;
+      if (d > 0 && posS < n - .5 && aim + d > hi) { d = Math.max(0, hi - aim); held = true; }
+      else if (d < 0 && posS > .5 && aim + d < lo) { d = Math.min(0, lo - aim); held = true; }
     }
     pour = held ? 0 : pour - d; aim = Math.min(lenis.limit, Math.max(0, aim + d)); lenis.scrollTo(aim, { programmatic: false });
   }
