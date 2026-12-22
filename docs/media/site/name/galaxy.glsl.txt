@@ -1,6 +1,6 @@
 #version 300 es
 // NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
-// The app's Galaxy background (scenes-space.wgsl), from WGSL into GLSL for WebGL 2 by naga. Made by a tool: change the app's, then make this again.
+// The app's Galaxy background, made for the web by a tool: change the app's, then make this again.
 precision highp float;
 precision highp int;
 struct G {

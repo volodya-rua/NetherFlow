@@ -1,6 +1,6 @@
 #version 300 es
 // NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
-// The app's Glyph background (scenes-blue.wgsl), from WGSL into GLSL for WebGL 2 by naga. Made by a tool: change the app's, then make this again.
+// The app's Glyph background, made for the web by a tool: change the app's, then make this again.
 precision highp float;
 precision highp int;
 struct G {
@@ -31,6 +31,10 @@ float vstep;
 float vgo;
 float since;
 float side;
+float win;
+float p0_;
+float p1_;
+float p2_;
 };
 struct VO {
 vec4 pos;
@@ -65,17 +69,17 @@ return (float((_e30 >> 8u)) * 5.9604645e-8);
 }
 float n(vec2 p_1) {
 vec2 f = vec2(0.0);
-vec2 i_6 = floor(p_1);
+vec2 i_5 = floor(p_1);
 f = fract(p_1);
 vec2 _e4 = f;
 vec2 _e5 = f;
 vec2 _e7 = f;
 f = ((_e4 * _e5) * (vec2(3.0) - (2.0 * _e7)));
-float _e14 = hl(i_6);
-float _e19 = hl((i_6 + vec2(1.0, 0.0)));
+float _e14 = hl(i_5);
+float _e19 = hl((i_5 + vec2(1.0, 0.0)));
 float _e21 = f.x;
-float _e27 = hl((i_6 + vec2(0.0, 1.0)));
-float _e32 = hl((i_6 + vec2(1.0, 1.0)));
+float _e27 = hl((i_5 + vec2(0.0, 1.0)));
+float _e32 = hl((i_5 + vec2(1.0, 1.0)));
 float _e34 = f.x;
 float _e37 = f.y;
 return mix(mix(_e14, _e19, _e21), mix(_e27, _e32, _e34), _e37);
@@ -133,7 +137,7 @@ vec2 q_1 = (p_4 * vec2(19.0, 13.0));
 vec2 b_2 = floor(q_1);
 vec4 _e9 = cw((q_1.x - b_2.x));
 vec4 _e13 = cw((q_1.y - b_2.y));
-int i_7 = (int(b_2.x) - 1);
+int i_6 = (int(b_2.x) - 1);
 int j_2 = (int(b_2.y) - 1);
 bool loop_init_1 = true;
 while(true) {
@@ -150,13 +154,13 @@ break;
 {
 vec2 _e30 = c;
 int _e31 = y;
-vec2 _e33 = px(i_7, (j_2 + _e31));
+vec2 _e33 = px(i_6, (j_2 + _e31));
 int _e38 = y;
-vec2 _e40 = px((i_7 + 1), (j_2 + _e38));
+vec2 _e40 = px((i_6 + 1), (j_2 + _e38));
 int _e46 = y;
-vec2 _e48 = px((i_7 + 2), (j_2 + _e46));
+vec2 _e48 = px((i_6 + 2), (j_2 + _e46));
 int _e54 = y;
-vec2 _e56 = px((i_7 + 3), (j_2 + _e54));
+vec2 _e56 = px((i_6 + 3), (j_2 + _e54));
 int _e60 = y;
 c = (_e30 + (((((_e33 * _e9.x) + (_e40 * _e9.y)) + (_e48 * _e9.z)) + (_e56 * _e9.w)) * _e13[_e60]));
 }
@@ -214,10 +218,6 @@ vec2 vh = vec2(0.0);
 vec3 c_2 = vec3(0.0);
 vec2 d_1 = vec2(0.0);
 float k = 0.0;
-int i_5 = 0;
-float gd = 0.0;
-int a_4 = 0;
-int l = 0;
 vec2 _e4 = cover(uv_2, 1.4411057);
 float _e7 = _group_0_binding_0_fs.time;
 float m_2 = (_e7 - 40.0);
@@ -282,144 +282,43 @@ float _e261 = _group_0_binding_0_fs.kick;
 vec3 _e266 = tone(((0.7 + (_e254 * 0.12)) + (_e261 * 0.05)), 0.23);
 float _e267 = k;
 c_2 = mix(_e251, _e266, _e267);
-float _e281 = n((((F * 3.2) + vec2((m_2 * 0.05), (-(m_2) * 0.04))) + (fl * 1.5)));
-float hv = (1.0 - abs(((2.0 * _e281) - 1.0)));
-float _e298 = n(((F * 6.1) + vec2((-(m_2) * 0.07), (m_2 * 0.05))));
-float hv2_ = (1.0 - abs(((2.0 * _e298) - 1.0)));
-vec3 _e306 = c_2;
-vec3 _e315 = tone(0.62, (0.5 + (0.5 * sin((m_2 * 0.2)))));
-float _e328 = _group_0_binding_0_fs.mid;
-float _e335 = _group_0_binding_0_fs.kick;
-float _e341 = vh.x;
-c_2 = (_e306 + (((_e315 * ((pow(hv, 10.0) * 0.4) + (pow(hv2_, 16.0) * 0.18))) * ((0.6 + (_e328 * 0.5)) + (_e335 * 0.4))) * smoothstep(0.15, 0.5, _e341)));
-bool loop_init_2 = true;
-while(true) {
-if (!loop_init_2) {
-int _e489 = i_5;
-i_5 = (_e489 + 1);
-}
-loop_init_2 = false;
-int _e349 = i_5;
-if ((_e349 < 5)) {
-} else {
-break;
-}
-{
-int _e352 = i_5;
-float fi = float(_e352);
-float z = (0.35 + (fi * 0.13));
-vec2 ce = vec2(((sin(((m_2 * (0.05 + (fi * 0.013))) + (fi * 2.4))) * 0.7) * 1.4411057), (sin(((m_2 * (0.043 + (fi * 0.011))) + (fi * 1.7))) * 0.4));
-int _e388 = i_5;
-vec2 _e398 = rot((_e4 - ce), (((m_2 * (0.12 + (fi * 0.05))) * (((_e388 % 2) == 0) ? -1.0 : 1.0)) + fi));
-vec2 gp = (_e398 / vec2(z));
-gd = 9.0;
-a_4 = 0;
-bool loop_init_3 = true;
-while(true) {
-if (!loop_init_3) {
-int _e429 = a_4;
-a_4 = (_e429 + 1);
-}
-loop_init_3 = false;
-int _e405 = a_4;
-if ((_e405 < 3)) {
-} else {
-break;
-}
-{
-int _e411 = a_4;
-vec2 _e418 = rot(vec2(1.0, 0.0), ((float(_e411) * 2.0944) + (fi * 0.3)));
-float _e419 = gd;
-gd = min(_e419, length((gp - (_e418 * clamp(dot(gp, _e418), 0.0, 0.09)))));
-}
-}
-float gs = (0.018 + (0.02 * (0.5 + (0.5 * sin(((m_2 * 0.6) + (fi * 1.9)))))));
-vec3 _e445 = c_2;
-float _e448 = _group_0_binding_0_fs.kick;
-vec3 _e456 = tone((0.66 + (_e448 * 0.08)), fract((fi * 0.37)));
-float _e457 = gd;
-float _e459 = gd;
-float _e464 = gd;
-float _e481 = _group_0_binding_0_fs.bass;
-c_2 = (_e445 + (((_e456 * (exp(((-(_e457) * _e459) / (gs * gs))) + (exp((-(_e464) / (gs * 4.0))) * 0.25))) * (0.5 - (fi * 0.07))) * (1.0 + (_e481 * 0.5))));
-}
-}
-bool loop_init_4 = true;
-while(true) {
-if (!loop_init_4) {
-int _e617 = l;
-l = (_e617 + 1);
-}
-loop_init_4 = false;
-int _e493 = l;
-if ((_e493 < 3)) {
-} else {
-break;
-}
-{
-int _e496 = l;
-float fl2_ = float(_e496);
-float sc = (7.0 + (fl2_ * 6.0));
-vec2 sp2_ = ((_e4 * sc) + vec2(((fl2_ * 17.3) + (m_2 * 0.05)), (((-(m_2) * (0.12 - (fl2_ * 0.03))) * sc) * 0.1)));
-vec2 ci = floor(sp2_);
-float _e527 = hl((ci + vec2((fl2_ * 91.0))));
-float _e536 = hl(((ci + vec2(31.0, 7.0)) + vec2((fl2_ * 91.0))));
-vec2 pp = ((ci + vec2(0.2)) + (0.6 * vec2(_e527, _e536)));
-float dd = (length((sp2_ - pp)) * (1.2 + (fl2_ * 0.5)));
-float _e554 = hl(((ci + vec2(13.0, 59.0)) + vec2(fl2_)));
-float on = step(0.55, _e554);
-float _e557 = hl(ci);
-float _e566 = hl((ci + vec2(3.0)));
-float _e572 = _group_0_binding_0_fs.high;
-float tw = (0.5 + (0.5 * sin((((m_2 * (1.0 + (_e557 * 2.0))) + (_e566 * 6.28)) + (_e572 * 3.0)))));
-vec3 _e581 = c_2;
-float _e586 = hl((ci + vec2(5.0)));
-vec3 _e587 = tone(0.78, _e586);
-float _e603 = _group_0_binding_0_fs.high;
-float _e610 = _group_0_binding_0_fs.kick;
-c_2 = (_e581 + (((((_e587 * on) * tw) * exp(((-(dd) * dd) * 140.0))) * (0.55 - (fl2_ * 0.12))) * ((1.0 + (_e603 * 0.8)) + (_e610 * 0.3))));
-}
-}
-vec3 _e619 = c_2;
-float _e622 = _group_0_binding_0_fs.bass;
-float _e628 = grain(fc_1, m_2);
-return ((_e619 * (1.0 + (_e622 * 0.1))) + vec3((_e628 * 0.14)));
+vec3 _e269 = c_2;
+float _e272 = _group_0_binding_0_fs.bass;
+float _e278 = grain(fc_1, m_2);
+return ((_e269 * (1.0 + (_e272 * 0.1))) + vec3((_e278 * 0.14)));
 }
 void main() {
 VO i_1 = VO(gl_FragCoord, _vs2fs_location0);
 vec2 uv = vec2(0.0);
 vec3 col = vec3(0.0);
 vec2 R = _group_0_binding_0_fs.bres;
-vec2 _e8 = _group_0_binding_0_fs.bres;
-vec2 _e11 = _group_0_binding_0_fs.res;
-float _e18 = _group_0_binding_0_fs.gt;
-float _e21 = _group_0_binding_0_fs.drift;
-float _e26 = _group_0_binding_0_fs.bres.y;
-vec2 fc_2 = ((i_1.pos.xy + (0.5 * (_e8 - _e11))) + (vec2(_e18, _e21) * _e26));
-float _e38 = _group_0_binding_0_fs.f.x;
-uv = (((fc_2 - (0.5 * R)) / vec2(R.y)) * _e38);
-vec2 _e41 = uv;
-float _e44 = _group_0_binding_0_fs.bass;
-uv = (_e41 * (1.0 - (_e44 * 0.05)));
-vec2 _e50 = uv;
-float _e53 = _group_0_binding_0_fs.time;
-vec3 _e56 = scene(_e50, (_e53 * 0.05), fc_2);
-col = _e56;
+float _e8 = _group_0_binding_0_fs.p0_;
+float _e11 = _group_0_binding_0_fs.p1_;
+vec2 fc_2 = (i_1.pos.xy + vec2(_e8, _e11));
+float _e23 = _group_0_binding_0_fs.f.x;
+uv = (((fc_2 - (0.5 * R)) / vec2(R.y)) * _e23);
+vec2 _e26 = uv;
+float _e29 = _group_0_binding_0_fs.bass;
+uv = (_e26 * (1.0 - (_e29 * 0.05)));
+vec2 _e35 = uv;
+float _e38 = _group_0_binding_0_fs.time;
+vec3 _e41 = scene(_e35, (_e38 * 0.05), fc_2);
+col = _e41;
 if (VIG) {
-vec3 _e59 = col;
-vec2 _e60 = uv;
-float _e64 = _group_0_binding_0_fs.f.x;
-col = (_e59 * (((1.0 - smoothstep(0.1, 1.35, length(((_e60 / vec2(_e64)) * vec2(0.8, 1.0))))) * 0.85) + 0.15));
-vec3 _e82 = col;
-float _e85 = _group_0_binding_0_fs.bass;
-col = (_e82 * (1.0 + (_e85 * 0.45)));
+vec3 _e44 = col;
+vec2 _e45 = uv;
+float _e49 = _group_0_binding_0_fs.f.x;
+col = (_e44 * (((1.0 - smoothstep(0.1, 1.35, length(((_e45 / vec2(_e49)) * vec2(0.8, 1.0))))) * 0.85) + 0.15));
+vec3 _e67 = col;
+float _e70 = _group_0_binding_0_fs.bass;
+col = (_e67 * (1.0 + (_e70 * 0.45)));
 }
-vec3 _e91 = col;
-float _e94 = _group_0_binding_0_fs.time;
-float _e102 = h((fc_2 + vec2((fract((_e94 * 7.0)) * 91.0))));
-float _e107 = _group_0_binding_0_fs.dither;
-col = (_e91 + vec3(((_e102 - 0.5) * _e107)));
-vec3 _e111 = col;
-_fs2p_location0 = vec4(_e111, 1.0);
+vec3 _e76 = col;
+float _e79 = _group_0_binding_0_fs.time;
+float _e87 = h((fc_2 + vec2((fract((_e79 * 7.0)) * 91.0))));
+float _e92 = _group_0_binding_0_fs.dither;
+col = (_e76 + vec3(((_e87 - 0.5) * _e92)));
+vec3 _e96 = col;
+_fs2p_location0 = vec4(_e96, 1.0);
 return;
 }

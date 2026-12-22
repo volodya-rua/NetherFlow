@@ -1,0 +1,2663 @@
+#version 300 es
+// NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
+// The app's Soul background, made for the web by a tool: change the app's, then make this again.
+precision highp float;
+precision highp int;
+struct G {
+vec2 res;
+vec2 bres;
+vec4 c0_;
+vec4 c1_;
+vec4 c2_;
+vec4 f;
+vec4 ink;
+float time;
+float kick;
+float bass;
+float mid;
+float high;
+float dither;
+float oct;
+float qf;
+float light;
+float calm;
+float grain;
+float gy;
+float ppp;
+float gt;
+float drift;
+float pic;
+float vstep;
+float vgo;
+float since;
+float side;
+float win;
+float p0_;
+float p1_;
+float p2_;
+};
+struct VO {
+vec4 pos;
+vec2 uv;
+};
+struct Now {
+float t;
+float a;
+float b;
+float near;
+float m;
+float roll;
+vec3 from;
+vec3 at;
+};
+struct DO {
+vec4 pos;
+vec2 uv;
+vec3 col;
+vec3 r;
+};
+struct Held {
+vec2 q;
+vec4 arms;
+vec4 legs;
+vec2 up;
+float head;
+float k;
+vec2 grip;
+};
+const bool VIG = false;
+const uint DOTS = 8192u;
+const uint POINTS = 40960u;
+const vec2 FRAME = vec2(1.28, 0.8);
+const vec4 HANDS[54] = vec4[54](vec4(-0.1945, -0.0406, -1.8675, 1.0), vec4(0.1968, -0.0393, -1.2217, -1.0), vec4(-0.0583, -0.0352, -1.4661, 1.0), vec4(0.0551, -0.0209, -1.2217, 1.0), vec4(0.023, -0.0468, -0.1571, 1.0), vec4(-0.0399, -0.1379, -0.5585, 1.0), vec4(0.0757, -0.006, 0.0698, 1.0), vec4(0.0874, 0.0072, 0.0698, 1.0), vec4(0.0702, -0.0079, 0.0599, 1.0), vec4(0.082, -0.0004, 0.0425, 1.0), vec4(0.0625, -0.0099, 0.0501, 1.0), vec4(0.074, -0.008, 0.0152, 1.0), vec4(0.0576, -0.0118, 0.0402, 1.0), vec4(0.0686, -0.0156, -0.0121, 1.0), vec4(0.049, -0.0136, 0.0304, 1.0), vec4(0.059, -0.023, -0.0395, 1.0), vec4(0.0413, -0.0144, 0.0205, 1.0), vec4(0.0501, -0.0293, -0.0668, 1.0), vec4(0.043, -0.0168, 0.0106, 1.0), vec4(0.0502, -0.0371, -0.0941, 1.0), vec4(0.0405, -0.0175, 0.0008, 1.0), vec4(0.0459, -0.0432, -0.1214, 1.0), vec4(0.0356, -0.0182, -0.0091, 1.0), vec4(0.0388, -0.0493, -0.1487, 1.0), vec4(0.037, -0.0197, -0.019, 1.0), vec4(0.0376, -0.056, -0.1761, 1.0), vec4(0.0339, -0.0205, -0.0288, 1.0), vec4(0.0317, -0.0619, -0.2034, 1.0), vec4(0.032, -0.0219, -0.0387, 1.0), vec4(0.0267, -0.0683, -0.2307, 1.0), vec4(0.0345, -0.0237, -0.0486, 1.0), vec4(0.0258, -0.0749, -0.258, 1.0), vec4(0.032, -0.0249, -0.0584, 1.0), vec4(0.0196, -0.0808, -0.2853, 1.0), vec4(0.033, -0.0274, -0.0683, 1.0), vec4(0.0166, -0.0877, -0.3126, 1.0), vec4(0.0294, -0.0286, -0.0782, 1.0), vec4(0.0088, -0.0932, -0.34, 1.0), vec4(0.0287, -0.0305, -0.088, 1.0), vec4(0.0036, -0.0992, -0.3673, 1.0), vec4(0.0276, -0.0323, -0.0979, 1.0), vec4(-0.0022, -0.1049, -0.3946, 1.0), vec4(0.0304, -0.0351, -0.1078, 1.0), vec4(-0.0044, -0.1114, -0.4219, 1.0), vec4(0.0291, -0.0371, -0.1176, 1.0), vec4(-0.0109, -0.1168, -0.4492, 1.0), vec4(0.0274, -0.0391, -0.1275, 1.0), vec4(-0.0181, -0.1221, -0.4766, 1.0), vec4(0.027, -0.0418, -0.1373, 1.0), vec4(-0.0241, -0.1277, -0.5039, 1.0), vec4(0.0248, -0.044, -0.1472, 1.0), vec4(-0.0321, -0.1326, -0.5312, 1.0), vec4(0.023, -0.0468, -0.1571, 1.0), vec4(-0.0399, -0.1379, -0.5585, 1.0));
+const vec4 UP[20] = vec4[20](vec4(-0.135, -0.071, 0.135, 0.441), vec4(-0.083, 0.315, 0.081, 0.525), vec4(-0.213, 0.081, -0.021, 0.351), vec4(-0.279, -0.131, -0.077, 0.197), vec4(0.019, 0.081, 0.217, 0.351), vec4(0.077, -0.129, 0.283, 0.199), vec4(-0.131, -0.309, 0.041, 0.077), vec4(-0.135, -0.607, 0.015, -0.167), vec4(-0.039, -0.307, 0.139, 0.077), vec4(-0.013, -0.605, 0.139, -0.165), vec4(1024.5, 800.5, 1889.5, 1058.5), vec4(1690.5, 1058.5, 1322.5, 1058.5), vec4(1788.5, 1058.5, 1425.5, 1058.5), vec4(1662.5, 800.5, 1507.5, 800.5), vec4(1848.5, 800.5, 1584.5, 800.5), vec4(-0.0861, 0.2889, 0.0859, 0.2889), vec4(-0.1503, 0.139, 0.1508, 0.1395), vec4(-0.0431, 0.0069, 0.0429, 0.0069), vec4(-0.06, -0.2375, 0.0679, -0.2368), vec4(0.0019, 0.3709, 0.0, 0.0));
+const vec4 HUNG[20] = vec4[20](vec4(-0.165, -0.037, 0.107, 0.421), vec4(-0.257, 0.269, -0.025, 0.465), vec4(-0.127, 0.091, 0.035, 0.371), vec4(-0.131, -0.131, 0.015, 0.209), vec4(-0.083, 0.097, 0.067, 0.381), vec4(-0.065, -0.117, 0.127, 0.213), vec4(-0.085, -0.257, 0.107, 0.129), vec4(-0.103, -0.577, 0.107, -0.117), vec4(-0.071, -0.237, 0.175, 0.135), vec4(-0.023, -0.559, 0.175, -0.097), vec4(1369.5, 800.5, 1024.5, 1246.5), vec4(1607.5, 1058.5, 1149.5, 1058.5), vec4(1530.5, 1058.5, 1224.5, 1058.5), vec4(1750.5, 800.5, 1262.5, 800.5), vec4(1024.5, 1058.5, 1161.5, 800.5), vec4(-0.0311, 0.3084, -0.0149, 0.3173), vec4(-0.0681, 0.1496, -0.0039, 0.1545), vec4(0.01, 0.0575, 0.0193, 0.064), vec4(0.0374, -0.1864, 0.1043, -0.1664), vec4(-0.102, 0.3523, 0.0, 0.0));
+layout(std140) uniform G_block_0Fragment { G _group_0_binding_0_fs; };
+uniform highp sampler2D _group_0_binding_2_fs;
+smooth in vec2 _vs2fs_location0;
+layout(location = 0) out vec4 _fs2p_location0;
+float fmod(float a, float b_1) {
+return (a - (b_1 * floor((a / b_1))));
+}
+float h(vec2 p) {
+return fract((sin(dot(p, vec2(127.1, 311.7))) * 43758.547));
+}
+float hl(vec2 i_3) {
+uint x = 0u;
+uvec2 q_12 = uvec2(ivec2(i_3));
+x = ((q_12.x * 1597334677u) ^ (q_12.y * 3812015801u));
+uint _e11 = x;
+uint _e12 = x;
+x = ((_e11 ^ (_e12 >> 16u)) * 2246822519u);
+uint _e18 = x;
+uint _e19 = x;
+x = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+uint _e25 = x;
+uint _e26 = x;
+x = (_e25 ^ (_e26 >> 16u));
+uint _e30 = x;
+return (float((_e30 >> 8u)) * 5.9604645e-8);
+}
+float n(vec2 p_1) {
+vec2 f = vec2(0.0);
+vec2 i_10 = floor(p_1);
+f = fract(p_1);
+vec2 _e4 = f;
+vec2 _e5 = f;
+vec2 _e7 = f;
+f = ((_e4 * _e5) * (vec2(3.0) - (2.0 * _e7)));
+float _e14 = hl(i_10);
+float _e19 = hl((i_10 + vec2(1.0, 0.0)));
+float _e21 = f.x;
+float _e27 = hl((i_10 + vec2(0.0, 1.0)));
+float _e32 = hl((i_10 + vec2(1.0, 1.0)));
+float _e34 = f.x;
+float _e37 = f.y;
+return mix(mix(_e14, _e19, _e21), mix(_e27, _e32, _e34), _e37);
+}
+float fbm(vec2 p0_) {
+float v_1 = 0.0;
+float a_1 = 0.5;
+vec2 p_2 = vec2(0.0);
+int i_4 = 0;
+p_2 = p0_;
+mat2x2 m_3 = mat2x2(vec2(1.6, 1.2), vec2(-1.2, 1.6));
+bool loop_init = true;
+while(true) {
+if (!loop_init) {
+int _e36 = i_4;
+i_4 = (_e36 + 1);
+}
+loop_init = false;
+int _e15 = i_4;
+if ((_e15 < 7)) {
+} else {
+break;
+}
+{
+int _e18 = i_4;
+float _e22 = _group_0_binding_0_fs.oct;
+if ((float(_e18) >= _e22)) {
+break;
+}
+float _e24 = v_1;
+float _e25 = a_1;
+vec2 _e26 = p_2;
+float _e27 = n(_e26);
+v_1 = (_e24 + (_e25 * _e27));
+vec2 _e30 = p_2;
+p_2 = (m_3 * _e30);
+float _e32 = a_1;
+a_1 = (_e32 * 0.5);
+}
+}
+float _e38 = v_1;
+return _e38;
+}
+vec3 gnoise(vec2 p_3) {
+vec2 i_11 = floor(p_3);
+vec2 f_4 = (p_3 - i_11);
+vec2 u_1 = (((f_4 * f_4) * f_4) * ((f_4 * ((f_4 * 6.0) - vec2(15.0))) + vec2(10.0)));
+vec2 du = (((30.0 * f_4) * f_4) * ((f_4 * (f_4 - vec2(2.0))) + vec2(1.0)));
+ivec2 ii_1 = ivec2((i_11 - (512.0 * floor((i_11 / vec2(512.0))))));
+vec4 _e40 = texelFetch(_group_0_binding_2_fs, (ii_1 + ivec2(0, 1)), 0);
+vec4 _e48 = texelFetch(_group_0_binding_2_fs, (ii_1 + ivec2(1, 1)), 0);
+vec4 _e56 = texelFetch(_group_0_binding_2_fs, (ii_1 + ivec2(1, 0)), 0);
+vec4 _e60 = texelFetch(_group_0_binding_2_fs, ii_1, 0);
+vec4 n_1 = vec4(_e40.x, _e48.x, _e56.x, _e60.x);
+vec4 x_2 = ((n_1 * 2.0) - vec4(1.0));
+vec4 y = ((fract((n_1 * 157.5986)) * 2.0) - vec4(1.0));
+vec2 a_8 = vec2(x_2.w, y.w);
+vec2 r_5 = vec2(x_2.z, y.z);
+vec2 l_1 = vec2(x_2.x, y.x);
+vec2 d_4 = vec2(x_2.y, y.y);
+float va = dot(a_8, f_4);
+float vr = (dot(r_5, (f_4 - vec2(1.0, 0.0))) - va);
+float vl = (dot(l_1, (f_4 - vec2(0.0, 1.0))) - va);
+float k_4 = (((dot(d_4, (f_4 - vec2(1.0))) - va) - vr) - vl);
+return vec3((((va + (u_1.x * vr)) + (u_1.y * vl)) + ((u_1.x * u_1.y) * k_4)), ((((a_8 + (u_1.x * (r_5 - a_8))) + (u_1.y * (l_1 - a_8))) + ((u_1.x * u_1.y) * (((a_8 - r_5) - l_1) + d_4))) + (du * ((u_1.yx * k_4) + vec2(vr, vl)))));
+}
+float rounds() {
+float _e2 = _group_0_binding_0_fs.since;
+return floor((_e2 / 63.0));
+}
+float ease(float a_2, float b_2, float x_1) {
+float u_2 = clamp(((x_1 - a_2) / (b_2 - a_2)), 0.0, 1.0);
+return (((u_2 * u_2) * u_2) * ((u_2 * ((u_2 * 6.0) - 15.0)) + 10.0));
+}
+float clock() {
+float _e2 = _group_0_binding_0_fs.since;
+return (_e2 + 35.0);
+}
+float pace(float u) {
+return (u - (0.115 * sin((6.2831855 * u))));
+}
+float life(float k) {
+float _e1 = clock();
+float _e5 = pace(fract((_e1 / 7.0)));
+return (k + _e5);
+}
+float who(float k_1) {
+float _e1 = clock();
+return (k_1 - floor((_e1 / 7.0)));
+}
+vec3 place(float s) {
+float f_1 = 1.0;
+float mid = 0.086;
+float _e4 = _group_0_binding_0_fs.bres.x;
+float _e10 = _group_0_binding_0_fs.bres.y;
+float hw = ((0.5 * _e4) / _e10);
+if ((hw > 1.6)) {
+return vec3((((s - 2.5) * hw) * 0.325), 0.0, min(0.86, (hw * 0.3)));
+}
+float _e31 = _group_0_binding_0_fs.win;
+if ((_e31 > 0.5)) {
+float _e37 = _group_0_binding_0_fs.res.y;
+float _e40 = _group_0_binding_0_fs.ppp;
+float H = (_e37 / max(_e40, 0.001));
+float top_1 = (0.5 - (55.0 / H));
+float bot = (-0.5 + (165.0 / H));
+f_1 = min(1.0, ((top_1 - bot) / 0.8));
+float _e57 = f_1;
+float _e61 = f_1;
+mid = clamp(0.086, (bot + (0.42 * _e57)), (top_1 - (0.38 * _e61)));
+}
+float _e73 = mid;
+float _e82 = f_1;
+float _e89 = f_1;
+return vec3(((hw * 0.5) * smoothstep(0.3, 0.6, hw)), (_e73 + (((-0.398 + (0.1184 * s)) + ((0.0022 * s) * s)) * _e82)), (min(0.325, (hw * 1.7)) * _e89));
+}
+Now moment() {
+Now o_2 = Now(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, vec3(0.0), vec3(0.0));
+float _e1 = rounds();
+float _e4 = _group_0_binding_0_fs.since;
+float t_4 = ((_e4 - (_e1 * 63.0)) + 35.0);
+float _e13 = _group_0_binding_0_fs.bres.x;
+float _e19 = _group_0_binding_0_fs.bres.y;
+float hw_1 = ((0.5 * _e13) / _e19);
+o_2.t = t_4;
+o_2.a = (-7.0 - (9.0 * _e1));
+float _e29 = o_2.a;
+o_2.b = (_e29 - 7.0);
+float _e35 = ease(51.0, 63.0, t_4);
+float _e38 = ease(87.0, 98.0, t_4);
+o_2.near = (_e35 - _e38);
+float _e43 = ease(55.6, 63.6, t_4);
+float _e46 = ease(72.0, 81.0, t_4);
+float _e50 = ease(87.0, 98.0, t_4);
+o_2.m = ((_e43 + _e46) + _e50);
+float _e66 = pace(((t_4 < 75.0) ? (((t_4 - 56.0) + 7.0) / 7.0) : ((t_4 - 98.0) / 7.0)));
+vec3 _e67 = place(_e66);
+o_2.from = _e67;
+float _e70 = _group_0_binding_0_fs.time;
+float _e78 = _group_0_binding_0_fs.time;
+float _e89 = _group_0_binding_0_fs.time;
+float _e97 = _group_0_binding_0_fs.time;
+vec2 adrift = vec2(((sin((_e70 * 0.43)) * 0.02) + (sin(((_e78 * 0.19) + 1.0)) * 0.01)), ((sin((_e89 * 0.61)) * 0.02) + (sin(((_e97 * 0.27) + 2.0)) * 0.012)));
+float _e109 = o_2.near;
+float _e112 = _group_0_binding_0_fs.time;
+float _e122 = _group_0_binding_0_fs.time;
+o_2.roll = (_e109 * ((sin(((_e112 * 0.37) + 0.5)) * 0.06) + (sin((_e122 * 0.73)) * 0.028)));
+float _e132 = ease(73.0, 82.0, t_4);
+float aside = (hw_1 * mix(0.5, (0.585 + (0.045 * _e132)), (smoothstep(0.55, 0.85, hw_1) - smoothstep(1.4, 1.6, hw_1))));
+vec3 _e149 = o_2.from;
+float _e163 = o_2.near;
+o_2.at = mix(_e149, vec3((vec2(aside, 0.0) + adrift), ((hw_1 > 1.6) ? 0.8 : min(0.46, (hw_1 * 1.2)))), _e163);
+Now _e165 = o_2;
+return _e165;
+}
+vec3 seen(float s_1, Now w) {
+vec3 _e2 = place(s_1);
+return vec3((w.at.xy + ((_e2.xy - w.from.xy) * exp((w.near * 1.95)))), (_e2.z * exp((w.near * 0.8))));
+}
+float beside() {
+float _e3 = _group_0_binding_0_fs.bres.x;
+float _e9 = _group_0_binding_0_fs.bres.y;
+return smoothstep(0.3, 0.55, ((0.5 * _e3) / _e9));
+}
+float hush() {
+float _e0 = beside();
+return mix(0.62, 1.0, _e0);
+}
+vec3 skin(float d) {
+vec4 _e3 = _group_0_binding_0_fs.ink;
+vec3 W = mix(_e3.xyz, vec3(1.0), 0.6);
+vec4 _e11 = _group_0_binding_0_fs.c1_;
+vec4 _e27 = _group_0_binding_0_fs.c1_;
+float _e36 = beside();
+return mix((mix(_e11.xyz, W, 0.4) * (0.15 + (0.85 * exp((min(d, 0.0) / 0.0075))))), mix(mix(W, _e27.xyz, 0.22), W, smoothstep(0.0, 0.009, -(d))), _e36);
+}
+bool alone(float id, Now w_1) {
+bool local_7 = false;
+bool local_8 = false;
+if ((w_1.t >= 49.0)) {
+if (!((id == w_1.a))) {
+local_8 = (id == w_1.b);
+} else {
+local_8 = true;
+}
+bool _e15 = local_8;
+local_7 = _e15;
+} else {
+local_7 = false;
+}
+bool _e17 = local_7;
+return _e17;
+}
+float loose(vec2 b_3, float id_1) {
+float _e20 = n(((b_3 * 11.0) + vec2((id_1 * 7.3))));
+return ((2.68 - (0.52 * smoothstep(0.06, 0.5, length((b_3 - vec2(-0.2, 0.06)))))) + (0.34 * (_e20 - 0.5)));
+}
+vec2 sway(vec2 q_1, float id_2) {
+float T = _group_0_binding_0_fs.time;
+return (q_1 + vec2((0.004 * sin((((T * 0.5) + (id_2 * 1.9)) + (q_1.y * 5.0)))), (((0.0095 * sin((((T * 0.8) + (id_2 * 2.4)) + (q_1.x * 4.2)))) * smoothstep(-0.45, 0.5, q_1.x)) + (0.006 * sin(((T * 0.6) + id_2))))));
+}
+float told(vec2 at) {
+vec2 b_7 = floor((at - vec2(0.5)));
+vec2 f_5 = ((at - vec2(0.5)) - b_7);
+ivec2 bi = ivec2(b_7);
+ivec2 hi = ivec2(2047, 3855);
+vec4 _e20 = texelFetch(_group_0_binding_2_fs, min((bi + ivec2(0, 1)), hi), 0);
+vec4 _e29 = texelFetch(_group_0_binding_2_fs, min((bi + ivec2(1, 1)), hi), 0);
+vec4 _e38 = texelFetch(_group_0_binding_2_fs, min((bi + ivec2(1, 0)), hi), 0);
+vec4 _e43 = texelFetch(_group_0_binding_2_fs, min(bi, hi), 0);
+vec4 v_2 = ((vec4(_e20.x, _e29.x, _e38.x, _e43.x) * 2.0) - vec4(1.0));
+vec4 d_5 = ((v_2 * abs(v_2)) * 0.1);
+return mix(mix(d_5.w, d_5.z, f_5.x), mix(d_5.x, d_5.y, f_5.x), f_5.y);
+}
+float melt(vec2 q_2, float top, float f_2, float last) {
+vec2 at_2 = (clamp((((vec2(q_2.x, -(q_2.y)) / FRAME) + vec2(0.5)) * vec2(320.0, 200.0)), vec2(0.5), vec2(319.5, 199.5)) + vec2(0.0, top));
+float a_9 = min(floor(f_2), (last - 1.0));
+float c_1 = (a_9 + 1.0);
+float _e33 = fmod(a_9, 6.0);
+float _e43 = told((at_2 + vec2((_e33 * 320.0), (floor((a_9 / 6.0)) * 200.0))));
+float _e45 = fmod(c_1, 6.0);
+float _e55 = told((at_2 + vec2((_e45 * 320.0), (floor((c_1 / 6.0)) * 200.0))));
+return mix(_e43, _e55, (f_2 - a_9));
+}
+vec2 about(vec2 q_3, vec2 o_3, float a_3) {
+vec2 v_3 = (q_3 - o_3);
+return (o_3 + vec2(((v_3.x * cos(a_3)) + (v_3.y * sin(a_3))), ((v_3.y * cos(a_3)) - (v_3.x * sin(a_3)))));
+}
+vec2 curled(vec2 q_4, vec4 h_1, float grip, float a_4) {
+vec2 r = vec2(0.0);
+vec2 d_6 = vec2(cos(h_1.z), sin(h_1.z));
+vec2 n_2 = (vec2(-(d_6.y), d_6.x) * h_1.w);
+vec2 v_4 = (q_4 - h_1.xy);
+float along = dot(v_4, d_6);
+float across = dot(v_4, n_2);
+float fm = ((smoothstep(0.042, 0.036, -(across)) * smoothstep(0.02, 0.015, across)) * smoothstep(0.075, 0.065, along));
+float _e35 = _group_0_binding_0_fs.time;
+float c_2 = ((a_4 * ((grip * 0.42) + (0.1 * sin(((_e35 * 0.9) + (across * 110.0)))))) * fm);
+vec2 _e59 = about(q_4, (h_1.xy + (n_2 * across)), (((-(h_1.w) * c_2) * 0.55) * smoothstep(-0.004, 0.006, along)));
+r = _e59;
+vec2 _e61 = r;
+vec2 u_3 = (_e61 - h_1.xy);
+vec2 _e64 = r;
+vec2 _e82 = about(_e64, ((h_1.xy + (d_6 * 0.022)) + (n_2 * dot(u_3, n_2))), (((-(h_1.w) * c_2) * 0.7) * smoothstep(0.016, 0.026, dot(u_3, d_6))));
+r = _e82;
+vec2 _e83 = r;
+vec2 _e84 = r;
+r = (_e83 + (((d_6 * max(dot((_e84 - h_1.xy), d_6), 0.0)) * max(c_2, 0.0)) * 0.45));
+float _e101 = _group_0_binding_0_fs.time;
+float th = (((((a_4 * ((grip * 0.3) + (0.08 * sin(((_e101 * 0.7) + 1.9))))) * smoothstep(0.016, 0.021, across)) * smoothstep(0.012, 0.006, along)) * smoothstep(-0.045, -0.036, along)) * smoothstep(0.04, 0.03, across));
+vec2 _e127 = r;
+vec2 _e138 = about(_e127, ((h_1.xy - (d_6 * 0.026)) + (n_2 * 0.0188)), (-(h_1.w) * th));
+return _e138;
+}
+float flesh(vec2 q_5, float f_3, float a_5) {
+vec2 r_1 = vec2(0.0);
+int j = 0;
+r_1 = q_5;
+if ((a_5 > 0.0)) {
+int i_12 = (6 + (2 * int(min(floor(f_3), 22.0))));
+bool loop_init_1 = true;
+while(true) {
+if (!loop_init_1) {
+int _e49 = j;
+j = (_e49 + 1);
+}
+loop_init_1 = false;
+int _e16 = j;
+if ((_e16 < 2)) {
+} else {
+break;
+}
+{
+int _e20 = j;
+int _e26 = j;
+vec4 h_2 = mix(HANDS[(i_12 + _e20)], HANDS[((i_12 + 2) + _e26)], clamp((f_3 - floor(min(f_3, 22.0))), 0.0, 1.0));
+if ((length((q_5 - h_2.xy)) < 0.1)) {
+vec2 _e42 = r_1;
+vec2 _e47 = curled(_e42, h_2, (0.12 + (f_3 * 0.0057)), a_5);
+r_1 = _e47;
+}
+}
+}
+}
+vec2 _e51 = r_1;
+float _e54 = melt(_e51, 0.0, f_3, 23.0);
+return _e54;
+}
+vec4 pose(float m) {
+float j_1 = clamp(floor(m), 0.0, 2.0);
+float k_5 = (m - j_1);
+float turn = (1.5707964 * ((j_1 < 0.5) ? k_5 : ((j_1 < 1.5) ? 1.0 : (1.0 - k_5))));
+return vec4(cos(turn), sin(turn), ((j_1 * 24.0) + (k_5 * 23.0)), (((j_1 * 24.0) + min(floor((k_5 * 23.0)), 22.0)) + 1.0));
+}
+vec2 turned(vec2 q_6, vec4 o_4) {
+return vec2(((q_6.x * o_4.x) - (q_6.y * o_4.y)), ((q_6.x * o_4.y) + (q_6.y * o_4.x)));
+}
+float one(vec2 q_7, float m_1) {
+vec4 _e2 = pose(m_1);
+vec2 _e3 = turned(q_7, _e2);
+float _e7 = melt(_e3, 1456.0, _e2.z, _e2.w);
+return _e7;
+}
+float bones(vec2 q0_) {
+vec2 _e8 = curled(q0_, vec4(0.023, -0.0468, -0.1571, 1.0), 0.25, 1.0);
+vec2 _e16 = curled(_e8, vec4(-0.0399, -0.1379, -0.5585, 1.0), 0.25, 1.0);
+float _e40 = told((clamp((((vec2(_e16.x, -(_e16.y)) / FRAME) + vec2(0.5)) * vec2(1024.0, 640.0)), vec2(0.5), vec2(1023.5, 639.5)) + vec2(0.0, 800.0)));
+return _e40;
+}
+float bit(vec2 q_8, vec4 b_4, vec2 at_1) {
+vec2 c_3 = clamp(q_8, b_4.xy, b_4.zw);
+float _e16 = told(((vec2((c_3.x - b_4.x), (b_4.w - c_3.y)) * 500.0) + at_1));
+return (_e16 + length((q_8 - c_3)));
+}
+float melded(float a_6, float b_5, float k_2) {
+float m_4 = (max((k_2 - abs((a_6 - b_5))), 0.0) / k_2);
+return (min(a_6, b_5) - (((m_4 * m_4) * k_2) * 0.25));
+}
+vec4 part(int i_5, bool hung) {
+return (hung ? HUNG[i_5] : UP[i_5]);
+}
+float jointed(Held o_5, bool hung_1) {
+float d_1 = 0.0;
+float l = 9.0;
+int i_6 = 0;
+bool local_9 = false;
+vec2 a_7 = vec2(0.0);
+vec2 b_6 = vec2(0.0);
+vec2 q_13 = o_5.q;
+vec4 _e4 = part(0, hung_1);
+vec4 _e6 = part(10, hung_1);
+float _e8 = bit(q_13, _e4, _e6.xy);
+vec4 _e10 = part(19, hung_1);
+vec2 _e13 = about(q_13, _e10.xy, o_5.head);
+vec4 _e15 = part(1, hung_1);
+vec4 _e17 = part(10, hung_1);
+float _e19 = bit(_e13, _e15, _e17.zw);
+float _e21 = melded(_e8, _e19, 0.011);
+d_1 = _e21;
+bool loop_init_2 = true;
+while(true) {
+if (!loop_init_2) {
+int _e142 = i_6;
+i_6 = (_e142 + 1);
+}
+loop_init_2 = false;
+int _e27 = i_6;
+if ((_e27 < 4)) {
+} else {
+break;
+}
+{
+int _e30 = i_6;
+bool arm = (_e30 > 1);
+int _e33 = i_6;
+if (!((_e33 == 1))) {
+int _e39 = i_6;
+local_9 = (_e39 == 3);
+} else {
+local_9 = true;
+}
+bool far = local_9;
+int _e44 = i_6;
+int _e49 = i_6;
+int j_2 = (arm ? ((2 * _e49) - 2) : (6 + (2 * _e44)));
+vec4 _e56 = part(17, hung_1);
+vec4 _e58 = part(15, hung_1);
+vec4 root = (arm ? _e58 : _e56);
+vec4 _e61 = part(18, hung_1);
+vec4 _e63 = part(16, hung_1);
+vec4 bend = (arm ? _e63 : _e61);
+vec4 by = (arm ? o_5.arms : o_5.legs);
+vec2 from = (far ? root.zw : root.xy);
+vec2 turn_1 = (far ? by.zw : by.xy);
+vec2 _e75 = about(q_13, from, turn_1.x);
+a_7 = _e75;
+if (!(arm)) {
+float _e81 = a_7.y;
+a_7.y = (from.y + ((_e81 - from.y) * (1.0 + (far ? o_5.up.y : o_5.up.x))));
+}
+vec4 _e97 = part((10 + (j_2 / 2)), hung_1);
+vec2 _e98 = a_7;
+vec2 _e103 = about(_e98, (far ? bend.zw : bend.xy), turn_1.y);
+b_6 = _e103;
+if (arm) {
+vec2 _e105 = b_6;
+int _e107 = i_6;
+vec2 _e119 = curled(_e105, HANDS[((_e107 - 2) + (hung_1 ? 2 : 0))], o_5.grip.x, o_5.grip.y);
+b_6 = _e119;
+}
+vec2 _e120 = a_7;
+vec4 _e121 = part(j_2, hung_1);
+float _e123 = bit(_e120, _e121, _e97.xy);
+vec2 _e124 = b_6;
+vec4 _e127 = part((j_2 + 1), hung_1);
+float _e129 = bit(_e124, _e127, _e97.zw);
+float _e131 = melded(_e123, _e129, 0.006);
+if (arm) {
+float _e132 = d_1;
+float _e134 = melded(_e132, _e131, o_5.k);
+d_1 = _e134;
+continue;
+}
+float _e135 = l;
+l = min(_e135, _e131);
+if (far) {
+float _e137 = d_1;
+float _e138 = l;
+float _e140 = melded(_e137, _e138, 0.011);
+d_1 = _e140;
+}
+}
+}
+float _e144 = d_1;
+return _e144;
+}
+Held standing(vec2 q0_1, float t, float r_2) {
+vec2 q_9 = vec2(0.0);
+float _e5 = ease(61.6, 64.8, t);
+float _e8 = ease(70.2, 74.0, t);
+float w_3 = (_e5 * (1.0 - _e8));
+float _e14 = ease(61.8, 66.4, t);
+float _e17 = ease(68.4, 74.0, t);
+float open = (_e14 - _e17);
+float b_8 = (t * 1.3);
+vec2 _e28 = about(q0_1, vec2(0.0), (max(-(r_2), 0.0) * 0.87));
+q_9 = _e28;
+float _e31 = q_9.x;
+float _e39 = q_9.y;
+float _e44 = q_9.y;
+q_9.x = (_e31 / (1.0 + (((w_3 * 0.026) * sin((t * 1.7))) * exp(((-((_e39 - 0.2)) * (_e44 - 0.2)) * 70.0)))));
+float _e56 = q_9.x;
+float _e66 = q_9.y;
+float _e68 = q_9.y;
+q_9.x = (_e56 - (((w_3 * 0.13) * sin(((b_8 * 0.6) + 0.4))) * ((_e66 * _e68) - 0.06)));
+vec4 arms = vec4(((-0.58 * open) - ((w_3 * 0.12) * sin(b_8))), ((0.1 * open) - ((w_3 * 0.2) * sin((b_8 - 0.9)))), ((0.5 * open) + ((w_3 * 0.12) * sin((b_8 + 0.6)))), ((-0.04 * open) + ((w_3 * 0.2) * sin((b_8 - 0.4)))));
+vec4 tread = (vec4(0.5) + (0.5 * sin((vec4((b_8 * 0.85)) + vec4(0.6, 3.5, -0.1, 2.8)))));
+vec4 legs = (w_3 * vec4((-0.02 - (0.15 * tread.x)), (0.02 + (0.22 * tread.z)), (0.02 + (0.15 * tread.y)), (-0.02 - (0.22 * tread.w))));
+vec2 up = ((w_3 * 0.16) * tread.xy);
+vec2 _e150 = q_9;
+return Held(_e150, arms, legs, up, (((max(-(r_2), 0.0) * 1.7) + (max(r_2, 0.0) * 1.38)) + ((w_3 * 0.13) * sin(((b_8 * 0.7) + 2.0)))), 0.022, vec2((0.35 - open), w_3));
+}
+Held hanging(vec2 q0_2, float t_1, float r_3) {
+vec2 q_10 = vec2(0.0);
+float _e5 = ease(78.8, 81.6, t_1);
+float _e8 = ease(86.6, 89.6, t_1);
+float w_4 = (_e5 * (1.0 - _e8));
+float b_9 = (t_1 * 1.25);
+vec2 _e20 = about(q0_2, vec2(0.0), (max(r_3, 0.0) * 1.5));
+q_10 = _e20;
+float _e23 = q_10.x;
+float _e31 = q_10.y;
+float _e33 = q_10.y;
+q_10.x = (_e23 - (((w_4 * 0.09) * sin((b_9 * 0.6))) * ((_e31 * _e33) - 0.06)));
+float _e40 = q_10.x;
+float _e48 = q_10.y;
+float _e53 = q_10.y;
+q_10.x = (_e40 / (1.0 + (((w_4 * 0.03) * sin((t_1 * 1.7))) * exp(((-((_e48 - 0.2)) * (_e53 - 0.2)) * 70.0)))));
+vec4 arms_1 = (w_4 * vec4((0.12 * sin(b_9)), (0.15 * sin((b_9 - 0.9))), (0.11 * sin((b_9 - 0.4))), (0.15 * sin((b_9 - 1.3)))));
+vec4 legs_1 = (w_4 * vec4((0.08 * sin(((b_9 * 0.8) + 2.0))), (0.1 * sin(((b_9 * 0.8) + 1.1))), (0.07 * sin(((b_9 * 0.8) + 2.9))), (0.1 * sin(((b_9 * 0.8) + 1.9)))));
+vec2 _e114 = q_10;
+return Held(_e114, arms_1, legs_1, vec2(0.0), ((-(abs(r_3)) * 1.38) + ((w_4 * 0.1) * sin(((b_9 * 0.7) + 1.0)))), 0.009, vec2((0.3 - (0.9 * w_4)), w_4));
+}
+float halo(float d_2) {
+float x_3 = max(d_2, 0.0);
+return (((exp((-(x_3) / 0.01)) * 0.52) + (exp((-(x_3) / 0.034)) * 0.34)) * smoothstep(0.1, 0.06, x_3));
+}
+float specks(vec2 p_4, float cells, float r_4, float px, float seed) {
+vec2 c_4 = (p_4 * cells);
+vec2 i_13 = floor(c_4);
+float _e9 = hl((i_13 + vec2(seed)));
+float _e15 = hl(((i_13 + vec2(seed)) + vec2(40.0)));
+float _e21 = hl(((i_13 + vec2(seed)) + vec2(80.0)));
+vec2 o_7 = ((vec2(_e15, _e21) - vec2(0.5)) * 0.7);
+float d_7 = (length((((c_4 - i_13) - vec2(0.5)) - o_7)) / cells);
+float _e46 = _group_0_binding_0_fs.time;
+return ((step(0.72, _e9) * smoothstep(((r_4 * (_e9 - 0.4)) + px), 0.0, d_7)) * (0.6 + (0.4 * sin(((_e46 * (0.6 + _e9)) + (_e9 * 90.0))))));
+}
+vec3 stars(vec2 p_5, vec2 F, float px_1, float edge, float gone, float quick) {
+vec3 col_1 = vec3(0.0);
+int i_7 = 0;
+vec2 v_5 = (p_5 - F);
+float rho = length(v_5);
+float th_1 = atan(v_5.y, v_5.x);
+float z = (edge / rho);
+float span = ((rho * rho) / edge);
+float near = (1.0 / z);
+float _e21 = _group_0_binding_0_fs.qf;
+int many = int((2.5 + (_e21 * 0.75)));
+bool loop_init_3 = true;
+while(true) {
+if (!loop_init_3) {
+int _e254 = i_7;
+i_7 = (_e254 + 1);
+}
+loop_init_3 = false;
+int _e29 = i_7;
+if ((_e29 < 4)) {
+} else {
+break;
+}
+{
+int _e32 = i_7;
+if ((_e32 >= many)) {
+break;
+}
+int _e34 = i_7;
+float fi = float(_e34);
+float N = (13.0 * exp2((fi * 0.9)));
+float c_5 = ((th_1 * N) + (fi * 3.7));
+float id_3 = floor(c_5);
+float _e51 = hl(vec2(id_3, ((fi * 17.0) + 3.0)));
+float _e57 = hl(vec2(id_3, ((fi * 17.0) + 9.0)));
+float go = ((0.13 + (0.12 * _e57)) * exp2((-(fi) * 0.45)));
+float P = (0.42 * exp2((-(fi) * 0.5)));
+float u_4 = ((((gone * go) - z) / P) + (_e51 * 9.0));
+float k_6 = floor((u_4 + 0.5));
+float _e86 = hl(vec2(((id_3 * 7.0) + fi), k_6));
+float far_1 = mix(1.1, 4.6, (_e86 * _e86));
+if ((z > far_1)) {
+continue;
+}
+float _e100 = hl(vec2((id_3 + (91.0 * fi)), ((k_6 * 3.0) + 1.0)));
+float _e109 = hl(vec2(((id_3 * 3.0) + 5.0), (k_6 + (40.0 * fi))));
+float m_5 = pow(_e100, 7.0);
+float y_1 = ((((fract(c_5) - 0.5) - ((_e109 - 0.5) * 0.5)) / N) * rho);
+float x_4 = (((u_4 - k_6) * P) * span);
+float size = (((0.0006 + (0.001 * _e109)) + (0.0016 * m_5)) * (0.45 + near));
+float s_2 = max(size, (px_1 * 0.62));
+float long_ = sqrt((1.0 + pow(((((0.006 * go) * quick) * span) / s_2), 2.0)));
+float e_1 = length(vec2((x_4 / long_), y_1));
+float side = (smoothstep(0.5, 0.3, abs((fract(c_5) - 0.5))) * smoothstep(0.5, 0.3, abs((u_4 - k_6))));
+vec4 _e166 = _group_0_binding_0_fs.c1_;
+vec4 _e170 = _group_0_binding_0_fs.c2_;
+vec4 _e178 = _group_0_binding_0_fs.ink;
+vec3 hue = mix(mix(_e166.xyz, _e170.xyz, smoothstep(0.55, 0.95, _e109)), _e178.xyz, (0.45 + (0.4 * fract((_e86 * 7.0)))));
+float glow = (1.0 / (1.0 + ((e_1 * e_1) / ((s_2 * s_2) * 9.0))));
+float _e199 = _group_0_binding_0_fs.time;
+float alive = (1.0 + (0.22 * sin(((_e199 * (1.3 + (2.4 * _e109))) + (_e100 * 40.0)))));
+vec3 _e213 = col_1;
+col_1 = (_e213 + (((((hue * ((((exp(((-(e_1) * e_1) / (s_2 * s_2))) * (size * size)) / ((s_2 * s_2) * sqrt(long_))) * ((0.5 + (1.1 * m_5)) + (0.4 * _e109))) + ((glow * glow) * (0.03 + (0.55 * m_5))))) * side) * smoothstep(far_1, (far_1 * 0.78), z)) * alive) * (0.35 + (0.75 * near))));
+}
+}
+vec3 _e256 = col_1;
+return _e256;
+}
+vec3 comets(vec2 p_6, vec2 F_1, float px_2, float t_2, float edge_1, float quick_1) {
+vec3 col_2 = vec3(0.0);
+int i_8 = 0;
+vec3 light = vec3(0.0);
+bool local_10 = false;
+vec4 _e8 = _group_0_binding_0_fs.c1_;
+vec3 C1_ = _e8.xyz;
+vec4 _e12 = _group_0_binding_0_fs.c2_;
+vec3 C2_ = _e12.xyz;
+vec4 _e16 = _group_0_binding_0_fs.ink;
+vec3 INK = _e16.xyz;
+vec2 v_6 = (p_6 - F_1);
+float rho_1 = length(v_6);
+float th_2 = atan(v_6.y, v_6.x);
+float z_1 = (edge_1 / rho_1);
+float span_1 = ((rho_1 * rho_1) / edge_1);
+float near_1 = (1.0 / z_1);
+float _e33 = _group_0_binding_0_fs.qf;
+int many_1 = int((2.0 + _e33));
+bool loop_init_4 = true;
+while(true) {
+if (!loop_init_4) {
+int _e440 = i_8;
+i_8 = (_e440 + 1);
+}
+loop_init_4 = false;
+int _e39 = i_8;
+if ((_e39 < 5)) {
+} else {
+break;
+}
+{
+int _e42 = i_8;
+if ((_e42 >= many_1)) {
+break;
+}
+int _e44 = i_8;
+float fi_1 = float(_e44);
+float big = exp2((-(fi_1) * 0.55));
+float N_1 = (6.5 / big);
+float c_6 = ((th_2 * N_1) + (fi_1 * 5.37));
+float id_4 = floor(c_6);
+float _e60 = hl(vec2(id_4, (fi_1 * 31.0)));
+float _e66 = hl(vec2(id_4, ((fi_1 * 31.0) + 7.0)));
+float go_1 = ((0.34 + (0.26 * _e66)) * quick_1);
+float u_5 = ((((t_2 * go_1) - z_1) / 1.35) + (_e60 * 9.0));
+float k_7 = floor((u_5 + 0.05));
+float x_5 = ((u_5 - k_7) * 1.35);
+float came = ((1.0 + ((k_7 - (_e60 * 9.0)) * 1.35)) / go_1);
+float _e93 = ease(56.5, 62.0, came);
+float _e96 = ease(69.0, 74.5, came);
+float amt = (_e93 * (1.0 - _e96));
+float _e104 = hl(vec2(((id_4 * 7.0) + fi_1), k_7));
+float _e113 = hl(vec2((id_4 + (91.0 * fi_1)), ((k_7 * 3.0) + 1.0)));
+float _e122 = hl(vec2(((id_4 * 5.0) + 11.0), ((k_7 * 7.0) + fi_1)));
+if ((_e104 > (amt * mix(0.5, 0.72, smoothstep(0.0, 0.3, th_2))))) {
+continue;
+}
+float far_2 = (1.0 / max((z_1 + x_5), 0.2));
+float xs = (rho_1 - (edge_1 * far_2));
+float y_2 = ((((fract(c_6) - 0.5) - ((_e113 - 0.5) * 0.45)) / N_1) * rho_1);
+float w_5 = (((0.0062 * big) * (0.5 + (_e122 * 0.9))) * (0.25 + far_2));
+float a_10 = (x_5 / (0.16 + ((0.42 * _e113) * (0.5 + (0.5 * big)))));
+float side_1 = smoothstep(0.5, 0.34, abs((fract(c_6) - 0.5)));
+vec3 hue_1 = mix(C1_, C2_, smoothstep(0.6, 0.95, _e122));
+float _e181 = _group_0_binding_0_fs.time;
+float _e194 = _group_0_binding_0_fs.time;
+float alive_1 = ((1.0 + (0.12 * sin(((_e181 * 19.0) + (_e104 * 60.0))))) + (0.1 * sin(((_e194 * 31.0) + (_e113 * 40.0)))));
+float e_2 = length(vec2(((xs < 0.0) ? (-(xs) * 1.1) : (xs * 0.3)), y_2));
+light = (((((INK * exp(((-(e_2) * e_2) / (w_5 * w_5)))) * 1.7) * alive_1) + (((mix(hue_1, INK, 0.35) * exp((-(e_2) / (w_5 * 2.2)))) * 0.75) * alive_1)) + ((hue_1 * 0.1) / vec3((1.0 + ((e_2 * e_2) / ((w_5 * w_5) * 30.0))))));
+if ((a_10 > 0.0)) {
+local_10 = (a_10 < 1.35);
+} else {
+local_10 = false;
+}
+bool _e255 = local_10;
+if (_e255) {
+float _e268 = n(vec2((((y_2 / w_5) * 1.5) + (_e104 * 50.0)), ((x_5 * 4.0) + (_e113 * 70.0))));
+float _e281 = n(vec2((((y_2 / w_5) * 4.6) + (_e113 * 50.0)), ((x_5 * 13.0) + (_e104 * 30.0))));
+float left = max((1.0 - (a_10 * (0.75 + (0.9 * _e268)))), 0.0);
+float wide = (w_5 * (0.8 + (1.5 * a_10)));
+float in_ = exp(((-(y_2) * y_2) / (wide * wide)));
+vec3 _e301 = light;
+light = (_e301 + (((((mix(mix(hue_1, INK, ((left * left) * 0.75)), hue_1, a_10) * in_) * left) * left) * (0.16 + ((1.5 * _e268) * _e281))) * 1.15));
+vec3 _e319 = light;
+light = (_e319 + (((INK * exp(((-(y_2) * y_2) / (((w_5 * w_5) * 0.05) + (px_2 * px_2))))) * pow(left, 5.0)) * 0.5));
+vec2 cell = vec2((z_1 * 46.0), ((th_2 * 340.0) / big));
+float _e347 = hl((floor(cell) + vec2((fi_1 * 13.0))));
+float _e356 = hl((floor(cell) + vec2(3.0)));
+float _e361 = hl((floor(cell) + vec2(8.0)));
+vec2 at_3 = (((fract(cell) - vec2(0.5)) - ((vec2(_e356, _e361) - vec2(0.5)) * 0.5)) * vec2((span_1 / 46.0), ((rho_1 * big) / 340.0)));
+float grain = max((0.0011 * near_1), (px_2 * 0.6));
+vec3 _e381 = light;
+float _e414 = _group_0_binding_0_fs.time;
+light = (_e381 + (((((((mix(hue_1, INK, 0.6) * exp((-(dot(at_3, at_3)) / (grain * grain)))) * step(0.62, _e347)) * exp(((-(y_2) * y_2) / ((wide * wide) * 4.0)))) * max((1.0 - (a_10 / 1.35)), 0.0)) * smoothstep(0.0, 0.08, a_10)) * (0.5 + (0.5 * sin((((_e414 * 7.0) * _e347) + (_e347 * 90.0)))))) * 0.9));
+}
+vec3 _e430 = col_2;
+vec3 _e431 = light;
+col_2 = (_e430 + ((_e431 * side_1) * (0.3 + (0.8 * near_1))));
+}
+}
+vec3 _e442 = col_2;
+return _e442;
+}
+float shade(vec2 q_11, vec2 e, float m_2) {
+bool local_11 = false;
+float w_2 = 0.0;
+float way = 0.0;
+int i_9 = 0;
+float b_10 = -(dot(q_11, e));
+if (!((b_10 < -0.6))) {
+local_11 = (length((q_11 + (e * b_10))) > 0.68);
+} else {
+local_11 = true;
+}
+bool _e16 = local_11;
+if (_e16) {
+return 0.0;
+}
+vec4 _e18 = pose(m_2);
+vec2 _e19 = turned(q_11, _e18);
+vec2 _e20 = turned(e, _e18);
+float w0_ = (0.016 + (0.085 * max(0.02, (b_10 - 0.64))));
+float grow = exp((log(((0.016 + (0.085 * (b_10 + 0.64))) / w0_)) / 24.0));
+w_2 = (w0_ * sqrt(grow));
+bool loop_init_5 = true;
+while(true) {
+if (!loop_init_5) {
+int _e74 = i_9;
+i_9 = (_e74 + 1);
+}
+loop_init_5 = false;
+int _e47 = i_9;
+if ((_e47 < 24)) {
+} else {
+break;
+}
+{
+float _e50 = w_2;
+float _e61 = melt((_e19 + ((_e20 * (_e50 - 0.016)) / vec2(0.085))), 1456.0, _e18.z, _e18.w);
+float _e62 = w_2;
+float soft = min(_e62, 0.096);
+float _e65 = way;
+float _e67 = ease(soft, -(soft), _e61);
+float _e68 = w_2;
+way = (_e65 + (_e67 * _e68));
+float _e71 = w_2;
+w_2 = (_e71 * grow);
+}
+}
+float _e76 = way;
+return (1.0 - exp((((-(_e76) * log(grow)) / 0.085) / 0.024)));
+}
+vec3 scene(vec2 uv_1, float t_3, vec2 fc) {
+vec3 col_3 = vec3(0.0);
+float k_3 = -1.0;
+bool local_12 = false;
+bool local_13 = false;
+vec3 light_1 = vec3(0.0);
+bool local_14 = false;
+bool local_15 = false;
+vec2 c = vec2(0.0);
+float lit = 0.0;
+bool local_16 = false;
+bool local_17 = false;
+bool local_18 = false;
+float d_3 = 0.0;
+Held o_6 = Held(vec2(0.0), vec4(0.0), vec4(0.0), vec2(0.0), 0.0, 0.0, vec2(0.0));
+vec4 _e5 = _group_0_binding_0_fs.c1_;
+vec3 C1_1 = _e5.xyz;
+vec4 _e9 = _group_0_binding_0_fs.c2_;
+vec3 C2_1 = _e9.xyz;
+vec4 _e13 = _group_0_binding_0_fs.ink;
+vec3 INK_1 = _e13.xyz;
+vec3 W_1 = mix(INK_1, vec3(1.0), 0.6);
+float _e22 = _group_0_binding_0_fs.f.x;
+vec2 p_7 = (uv_1 / vec2(_e22));
+float _e28 = _group_0_binding_0_fs.bres.x;
+float _e34 = _group_0_binding_0_fs.bres.y;
+float hw_2 = ((0.5 * _e28) / _e34);
+float _e39 = _group_0_binding_0_fs.bres.y;
+float px_3 = (1.0 / _e39);
+float T_1 = _group_0_binding_0_fs.time;
+float beat = _group_0_binding_0_fs.bass;
+Now _e48 = moment();
+vec4 _e51 = _group_0_binding_0_fs.c0_;
+col_3 = (_e51.xyz * 0.55);
+float _e56 = rounds();
+float _e60 = ease(56.0, 84.0, _e48.t);
+float gone_1 = (1.5 * (_e56 + _e60));
+vec2 drift = vec2(((T_1 * 0.003) + gone_1), ((-(T_1) * 0.004) + (gone_1 * 0.2)));
+vec2 o_8 = (p_7 - (_e48.at.xy * _e48.near));
+vec3 _e79 = col_3;
+float _e91 = specks(((o_8 * exp((-0.22 * _e48.near))) + drift), 22.0, 0.002, px_3, 3.0);
+float _e105 = specks(((o_8 * exp((-0.5 * _e48.near))) + (drift * 1.8)), 13.0, 0.003, px_3, 9.0);
+col_3 = (_e79 + (mix(C1_1, INK_1, 0.5) * ((_e91 * 0.42) + (_e105 * 0.48))));
+if ((_e48.near < 0.98)) {
+bool loop_init_6 = true;
+while(true) {
+if (!loop_init_6) {
+float _e446 = k_3;
+k_3 = (_e446 + 1.0);
+}
+loop_init_6 = false;
+float _e116 = k_3;
+if ((_e116 < 5.5)) {
+} else {
+break;
+}
+{
+float _e119 = k_3;
+float _e120 = life(_e119);
+vec3 _e121 = seen(_e120, _e48);
+vec2 q0_3 = ((p_7 - _e121.xy) / vec2(_e121.z));
+float _e127 = k_3;
+float _e128 = who(_e127);
+if (!((abs(q0_3.x) > 0.74))) {
+local_12 = (abs(q0_3.y) > 0.5);
+} else {
+local_12 = true;
+}
+bool _e141 = local_12;
+if (!(_e141)) {
+bool _e145 = alone(_e128, _e48);
+local_13 = _e145;
+} else {
+local_13 = true;
+}
+bool _e147 = local_13;
+if (_e147) {
+continue;
+}
+vec2 _e148 = sway(q0_3, _e128);
+float ap = ((px_3 * 0.75) / _e121.z);
+light_1 = vec3(0.0);
+if ((_e120 < 2.05)) {
+float _e160 = ease(-0.62, -0.04, _e120);
+float _e163 = ease(0.04, 1.02, _e120);
+float _e167 = flesh(_e148, (23.0 * _e163), 1.0);
+float _e176 = n(((_e148 * 13.0) + vec2((_e128 * 3.0))));
+float d_8 = (_e167 + ((1.0 - _e160) * (0.052 + (0.05 * (_e176 - 0.5)))));
+float _e187 = ease(1.18, 1.62, _e120);
+float _e190 = ease(1.5, 2.02, _e120);
+float in_1 = smoothstep(ap, -(ap), d_8);
+float _e202 = n(((_e148 * 16.0) + vec2((T_1 * 0.3), (-(T_1) * 0.5))));
+float mist = (0.75 + (0.5 * _e202));
+vec3 _e207 = light_1;
+vec3 _e208 = skin(d_8);
+light_1 = (_e207 + ((((mix(_e208, ((mix(C1_1, W_1, 0.25) * 0.3) * mist), _e187) * in_1) * (1.0 - _e190)) * _e160) * _e160));
+vec3 _e222 = light_1;
+light_1 = (_e222 + (((((mix(C1_1, W_1, 0.45) * exp((-(abs(d_8)) / 0.006))) * _e187) * (1.0 - _e190)) * 0.8) * mist));
+vec3 _e239 = light_1;
+float _e249 = halo(d_8);
+light_1 = (_e239 + (((((mix(C1_1, W_1, (0.4 * exp((-(max(d_8, 0.0)) / 0.012)))) * _e249) * (1.0 - in_1)) * _e160) * (1.0 - _e190)) * (1.0 + (beat * 0.5))));
+}
+if ((_e120 > 1.1)) {
+local_14 = (_e120 < 3.4);
+} else {
+local_14 = false;
+}
+bool _e271 = local_14;
+if (_e271) {
+float _e272 = bones(_e148);
+float _e273 = loose(_e148, _e128);
+float _e277 = n((_e148 * 70.0));
+float left_1 = (1.0 - smoothstep(-0.07, 0.05, ((_e120 - _e273) + (0.1 * (_e277 - 0.5)))));
+float _e293 = ease(1.04, 1.32, _e120);
+float in_2 = ((smoothstep(ap, -(ap), _e272) * left_1) * _e293);
+vec3 _e295 = light_1;
+vec3 _e296 = light_1;
+light_1 = (_e295 + ((W_1 - _e296) * in_2));
+vec3 _e300 = light_1;
+float _e310 = halo(_e272);
+float _e312 = loose(_e148, _e128);
+float _e329 = ease(1.35, 2.0, _e120);
+light_1 = (_e300 + ((((((mix(C1_1, W_1, (0.4 * exp((-(max(_e272, 0.0)) / 0.012)))) * _e310) * (1.0 - smoothstep(-0.16, 0.1, (_e120 - _e312)))) * (1.0 - smoothstep(ap, -(ap), _e272))) * 0.8) * _e329) * (1.0 + (beat * 0.5))));
+}
+if ((_e120 > 2.9)) {
+float _e341 = ease(3.1, 4.9, _e120);
+float m_6 = (_e341 * (1.0 - smoothstep(5.2, 5.95, _e120)));
+float tip = (-0.2 * m_6);
+vec2 v_7 = vec2(((q0_3.x * cos(tip)) + (q0_3.y * sin(tip))), (((q0_3.y * cos(tip)) - (q0_3.x * sin(tip))) / mix(1.0, 0.4, m_6)));
+float r_6 = length(v_7);
+float a_11 = ((atan(v_7.y, v_7.x) - (log((0.56 / (r_6 + 0.02))) * 7.6)) - (0.95 * max((_e120 - 2.9), 0.0)));
+float arm_1 = (0.5 + (0.5 * cos((2.0 * a_11))));
+vec3 _e395 = light_1;
+light_1 = (_e395 + (((((((mix(C1_1, C2_1, smoothstep(0.1, 0.42, r_6)) * (0.1 + ((0.3 * arm_1) * arm_1))) * exp((-(r_6) * 4.2))) * smoothstep(0.62, 0.3, r_6)) + ((mix(C1_1, W_1, 0.75) * exp(((-(r_6) * r_6) * 150.0))) * 0.75)) + ((mix(C1_1, W_1, 0.3) * exp((-(r_6) * 13.0))) * 0.34)) * m_6) * (1.0 + (beat * 0.7))));
+}
+vec3 _e443 = col_3;
+vec3 _e444 = light_1;
+col_3 = (_e443 + _e444);
+}
+}
+}
+vec2 O = vec2((hw_2 * 0.5), 0.0);
+float calm = (1.0 - (0.5 * exp(-(dot((p_7 * vec2(2.1, 4.0)), (p_7 * vec2(2.1, 4.0)))))));
+float quick_2 = max((hw_2 / 0.9), 1.0);
+vec2 F_2 = vec2((-(hw_2) - 0.85), -0.2);
+float rushed = clamp(((_e48.t - 50.0) / 36.0), 0.0, 1.0);
+vec3 _e485 = col_3;
+float _e493 = clock();
+float _e496 = rounds();
+float _e500 = ease(50.0, 86.0, _e48.t);
+vec3 _e514 = stars(p_7, F_2, px_3, length(vec2(((2.0 * hw_2) + 0.85), 0.7)), (((_e493 * 0.07) + (22.0 * (_e496 + _e500))) * quick_2), ((0.07 + ((3.67 * rushed) * (1.0 - rushed))) * quick_2));
+col_3 = (_e485 + (_e514 * mix(calm, 1.0, 0.4)));
+if ((_e48.t > 56.0)) {
+local_15 = (_e48.t < 87.0);
+} else {
+local_15 = false;
+}
+bool _e529 = local_15;
+if (_e529) {
+vec2 v_8 = (p_7 - F_2);
+float rho_2 = length(v_8);
+float th_3 = atan(v_8.y, v_8.x);
+float edge_2 = length(vec2(((2.0 * hw_2) + 0.85), 0.7));
+float to = (edge_2 - rho_2);
+float _e552 = ease(0.0, 1.5, ((((_e48.t - 56.5) * 0.6) * quick_2) - to));
+float _e562 = ease(0.0, 1.5, ((((_e48.t - 71.0) * 0.5) * quick_2) - to));
+float there = (_e552 * (1.0 - _e562));
+if ((there > 0.0)) {
+c = vec2(((log(rho_2) * 3.4) + (T_1 * 0.05)), (th_3 * 3.4));
+vec2 _e578 = c;
+vec2 _e579 = c;
+float _e585 = n(((_e579 * 2.1) + vec2(3.0)));
+vec2 _e586 = c;
+float _e592 = n(((_e586 * 2.1) + vec2(17.0)));
+c = (_e578 + ((vec2(_e585, _e592) - vec2(0.5)) * 0.9));
+vec2 _e600 = c;
+float _e603 = fbm((_e600 * 1.5));
+vec2 _e604 = c;
+float _e610 = fbm(((_e604 * 3.7) + vec2(5.0)));
+float top_2 = smoothstep(0.02, 0.3, th_3);
+float bot_1 = (smoothstep(0.0, -0.14, th_3) * 0.7);
+float thread = (1.0 - abs(((2.0 * _e610) - 1.0)));
+float cloud = (((top_2 + bot_1) * smoothstep(0.3, 0.72, _e603)) * (0.3 + (((1.15 * thread) * thread) * _e610)));
+vec3 _e638 = col_3;
+vec2 _e639 = c;
+float _e645 = n(((_e639 * 1.1) + vec2(40.0)));
+col_3 = (_e638 + (((((mix(C1_1, C2_1, (smoothstep(0.4, 0.62, _e645) * 0.8)) * cloud) * 0.85) + ((((mix(C1_1, INK_1, 0.6) * cloud) * cloud) * cloud) * 0.5)) * there) * calm));
+}
+vec3 _e666 = col_3;
+vec3 _e668 = comets(p_7, F_2, px_3, _e48.t, edge_2, quick_2);
+col_3 = (_e666 + ((_e668 * mix(calm, 1.0, 0.4)) * (1.0 + (beat * 0.4))));
+}
+if ((_e48.t > 71.0)) {
+local_16 = (_e48.t < 98.0);
+} else {
+local_16 = false;
+}
+bool _e690 = local_16;
+if (_e690) {
+vec2 L = vec2((hw_2 + 0.16), 0.64);
+vec2 v_9 = (L - p_7);
+float rho_3 = length(v_9);
+float on = ((((_e48.t - 72.0) * 0.5) * quick_2) + 0.3);
+float off = ((((_e48.t - 86.5) * 0.5) * quick_2) + 0.3);
+float _e716 = ease(0.0, 1.5, (on - rho_3));
+float _e720 = ease(0.0, 1.5, (off - rho_3));
+float there_1 = (_e716 * (1.0 - _e720));
+float mid_1 = length((L - _e48.at.xy));
+float _e731 = ease(0.0, 1.5, (on - mid_1));
+float _e735 = ease(0.0, 1.5, (off - mid_1));
+lit = (_e731 * (1.0 - _e735));
+if ((there_1 > 0.0)) {
+vec2 e_3 = (v_9 / vec2(rho_3));
+vec2 o_9 = (L - O);
+float th_4 = (atan(v_9.y, v_9.x) - atan(o_9.y, o_9.x));
+float _e758 = n(vec2(((th_4 * 9.0) + 20.0), (T_1 * 0.11)));
+float _e768 = n(vec2(((th_4 * 24.0) + 50.0), ((T_1 * 0.17) + 5.0)));
+float _e778 = n(vec2(((th_4 * 70.0) + 90.0), ((T_1 * 0.23) + 9.0)));
+float shafts = (0.34 + ((1.05 * smoothstep(0.25, 0.8, ((_e758 * 0.5) + (_e768 * 0.5)))) * (0.75 + (0.45 * _e778))));
+float wide_1 = (exp(-(pow((abs((th_4 + 0.02)) / 0.4), 3.0))) * (0.72 + (0.5 * exp(((-(th_4) * th_4) * 45.0)))));
+float fall = ((1.5 * exp((-(rho_3) * 1.0))) + (0.3 * exp(((-(rho_3) * rho_3) * 6.0))));
+float _e838 = specks((p_7 - vec2((T_1 * 0.011), (T_1 * 0.016))), 30.0, 0.002, px_3, 51.0);
+float _e848 = specks((p_7 - vec2((T_1 * 0.02), (T_1 * 0.027))), 15.0, 0.0028, px_3, 61.0);
+float mote = (_e838 + _e848);
+vec2 P_1 = ((p_7 - _e48.at.xy) / vec2(_e48.at.z));
+vec2 _e860 = about(P_1, vec2(0.0), _e48.roll);
+vec2 _e864 = about(e_3, vec2(0.0), _e48.roll);
+float _e866 = shade(_e860, _e864, _e48.m);
+float dark = (_e866 * smoothstep(1.7, 0.3, length(P_1)));
+float I = (((((wide_1 * fall) * shafts) * (1.0 - (0.88 * dark))) * there_1) * (1.0 + (beat * 0.35)));
+float near_2 = exp((-(rho_3) * 1.7));
+vec3 _e889 = col_3;
+col_3 = (_e889 + ((((mix(mix(C1_1, C2_1, (smoothstep(0.3, 0.7, _e768) * 0.6)), INK_1, clamp(((near_2 * 1.1) + (I * 0.6)), 0.0, 1.0)) * I) * 1.15) + (((INK_1 * mote) * I) * 0.9)) * mix(1.0, calm, 0.5)));
+}
+}
+vec2 q0_4 = ((p_7 - _e48.at.xy) / vec2(_e48.at.z));
+if ((_e48.t >= 49.0)) {
+local_17 = (abs(q0_4.x) < 0.74);
+} else {
+local_17 = false;
+}
+bool _e935 = local_17;
+if (_e935) {
+local_18 = (abs(q0_4.y) < 0.74);
+} else {
+local_18 = false;
+}
+bool _e943 = local_18;
+if (_e943) {
+float _e949 = ease(58.0, 94.0, _e48.t);
+vec2 _e951 = sway(q0_4, mix(_e48.a, _e48.b, _e949));
+vec2 _e955 = about(_e951, vec2(0.0), _e48.roll);
+if ((_e48.t < 55.6)) {
+float _e969 = pace((((_e48.t - 56.0) + 7.0) / 7.0));
+float _e970 = ease(0.04, 1.02, _e969);
+float _e976 = ease(53.6, 55.6, _e48.t);
+float _e979 = flesh(_e955, (23.0 * _e970), (1.0 - _e976));
+d_3 = _e979;
+} else {
+float which = clamp(roundEven(_e48.m), 1.0, 2.0);
+float r_7 = (_e48.m - which);
+float its = smoothstep(0.1, 0.05, abs(r_7));
+if ((its < 1.0)) {
+float _e994 = one(_e955, _e48.m);
+d_3 = _e994;
+}
+if ((its > 0.0)) {
+if ((which < 1.5)) {
+Held _e1001 = standing(_e955, _e48.t, r_7);
+o_6 = _e1001;
+} else {
+Held _e1003 = hanging(_e955, _e48.t, r_7);
+o_6 = _e1003;
+}
+Held _e1004 = o_6;
+float _e1007 = jointed(_e1004, (which > 1.5));
+float _e1008 = d_3;
+d_3 = ((its >= 1.0) ? _e1007 : mix(_e1008, _e1007, its));
+}
+}
+float ap_1 = ((px_3 * 0.75) / _e48.at.z);
+float _e1019 = d_3;
+float in_3 = smoothstep(ap_1, -(ap_1), _e1019);
+vec3 _e1021 = col_3;
+float _e1022 = d_3;
+float _e1032 = d_3;
+float _e1033 = halo(_e1032);
+float _e1038 = lit;
+float _e1048 = hush();
+col_3 = (_e1021 + (((((mix(C1_1, W_1, (0.4 * exp((-(max(_e1022, 0.0)) / 0.012)))) * _e1033) * (1.0 - in_3)) * mix(1.0, 0.6, _e1038)) * (1.0 + (beat * 0.5))) * _e1048));
+vec3 _e1051 = col_3;
+float _e1052 = d_3;
+vec3 _e1053 = skin(_e1052);
+float _e1066 = lit;
+col_3 = mix(_e1051, (_e1053 * mix(1.0, clamp(((0.93 + (_e955.y * 0.25)) + (_e955.x * 0.1)), 0.78, 1.0), _e1066)), in_3);
+}
+vec3 _e1071 = col_3;
+return _e1071;
+}
+void main() {
+VO i_2 = VO(gl_FragCoord, _vs2fs_location0);
+vec2 uv = vec2(0.0);
+vec3 col = vec3(0.0);
+vec2 R = _group_0_binding_0_fs.bres;
+float _e8 = _group_0_binding_0_fs.p0_;
+float _e11 = _group_0_binding_0_fs.p1_;
+vec2 fc_1 = (i_2.pos.xy + vec2(_e8, _e11));
+float _e23 = _group_0_binding_0_fs.f.x;
+uv = (((fc_1 - (0.5 * R)) / vec2(R.y)) * _e23);
+vec2 _e26 = uv;
+float _e29 = _group_0_binding_0_fs.bass;
+uv = (_e26 * (1.0 - (_e29 * 0.05)));
+vec2 _e35 = uv;
+float _e38 = _group_0_binding_0_fs.time;
+vec3 _e41 = scene(_e35, (_e38 * 0.05), fc_1);
+col = _e41;
+if (VIG) {
+vec3 _e44 = col;
+vec2 _e45 = uv;
+float _e49 = _group_0_binding_0_fs.f.x;
+col = (_e44 * (((1.0 - smoothstep(0.1, 1.35, length(((_e45 / vec2(_e49)) * vec2(0.8, 1.0))))) * 0.85) + 0.15));
+vec3 _e67 = col;
+float _e70 = _group_0_binding_0_fs.bass;
+col = (_e67 * (1.0 + (_e70 * 0.45)));
+}
+vec3 _e76 = col;
+float _e79 = _group_0_binding_0_fs.time;
+float _e87 = h((fc_1 + vec2((fract((_e79 * 7.0)) * 91.0))));
+float _e92 = _group_0_binding_0_fs.dither;
+col = (_e76 + vec3(((_e87 - 0.5) * _e92)));
+vec3 _e96 = col;
+_fs2p_location0 = vec4(_e96, 1.0);
+return;
+}
+//==
+#version 300 es
+precision highp float;
+precision highp int;
+uniform uint first_instance;
+struct G {
+vec2 res;
+vec2 bres;
+vec4 c0_;
+vec4 c1_;
+vec4 c2_;
+vec4 f;
+vec4 ink;
+float time;
+float kick;
+float bass;
+float mid;
+float high;
+float dither;
+float oct;
+float qf;
+float light;
+float calm;
+float grain;
+float gy;
+float ppp;
+float gt;
+float drift;
+float pic;
+float vstep;
+float vgo;
+float since;
+float side;
+float win;
+float p0_;
+float p1_;
+float p2_;
+};
+struct VO {
+vec4 pos;
+vec2 uv;
+};
+struct Now {
+float t;
+float a;
+float b;
+float near;
+float m;
+float roll;
+vec3 from;
+vec3 at;
+};
+struct DO {
+vec4 pos;
+vec2 uv;
+vec3 col;
+vec3 r;
+};
+struct Held {
+vec2 q;
+vec4 arms;
+vec4 legs;
+vec2 up;
+float head;
+float k;
+vec2 grip;
+};
+const bool VIG = false;
+const uint DOTS = 8192u;
+const uint POINTS = 40960u;
+const vec2 FRAME = vec2(1.28, 0.8);
+const vec4 HANDS[54] = vec4[54](vec4(-0.1945, -0.0406, -1.8675, 1.0), vec4(0.1968, -0.0393, -1.2217, -1.0), vec4(-0.0583, -0.0352, -1.4661, 1.0), vec4(0.0551, -0.0209, -1.2217, 1.0), vec4(0.023, -0.0468, -0.1571, 1.0), vec4(-0.0399, -0.1379, -0.5585, 1.0), vec4(0.0757, -0.006, 0.0698, 1.0), vec4(0.0874, 0.0072, 0.0698, 1.0), vec4(0.0702, -0.0079, 0.0599, 1.0), vec4(0.082, -0.0004, 0.0425, 1.0), vec4(0.0625, -0.0099, 0.0501, 1.0), vec4(0.074, -0.008, 0.0152, 1.0), vec4(0.0576, -0.0118, 0.0402, 1.0), vec4(0.0686, -0.0156, -0.0121, 1.0), vec4(0.049, -0.0136, 0.0304, 1.0), vec4(0.059, -0.023, -0.0395, 1.0), vec4(0.0413, -0.0144, 0.0205, 1.0), vec4(0.0501, -0.0293, -0.0668, 1.0), vec4(0.043, -0.0168, 0.0106, 1.0), vec4(0.0502, -0.0371, -0.0941, 1.0), vec4(0.0405, -0.0175, 0.0008, 1.0), vec4(0.0459, -0.0432, -0.1214, 1.0), vec4(0.0356, -0.0182, -0.0091, 1.0), vec4(0.0388, -0.0493, -0.1487, 1.0), vec4(0.037, -0.0197, -0.019, 1.0), vec4(0.0376, -0.056, -0.1761, 1.0), vec4(0.0339, -0.0205, -0.0288, 1.0), vec4(0.0317, -0.0619, -0.2034, 1.0), vec4(0.032, -0.0219, -0.0387, 1.0), vec4(0.0267, -0.0683, -0.2307, 1.0), vec4(0.0345, -0.0237, -0.0486, 1.0), vec4(0.0258, -0.0749, -0.258, 1.0), vec4(0.032, -0.0249, -0.0584, 1.0), vec4(0.0196, -0.0808, -0.2853, 1.0), vec4(0.033, -0.0274, -0.0683, 1.0), vec4(0.0166, -0.0877, -0.3126, 1.0), vec4(0.0294, -0.0286, -0.0782, 1.0), vec4(0.0088, -0.0932, -0.34, 1.0), vec4(0.0287, -0.0305, -0.088, 1.0), vec4(0.0036, -0.0992, -0.3673, 1.0), vec4(0.0276, -0.0323, -0.0979, 1.0), vec4(-0.0022, -0.1049, -0.3946, 1.0), vec4(0.0304, -0.0351, -0.1078, 1.0), vec4(-0.0044, -0.1114, -0.4219, 1.0), vec4(0.0291, -0.0371, -0.1176, 1.0), vec4(-0.0109, -0.1168, -0.4492, 1.0), vec4(0.0274, -0.0391, -0.1275, 1.0), vec4(-0.0181, -0.1221, -0.4766, 1.0), vec4(0.027, -0.0418, -0.1373, 1.0), vec4(-0.0241, -0.1277, -0.5039, 1.0), vec4(0.0248, -0.044, -0.1472, 1.0), vec4(-0.0321, -0.1326, -0.5312, 1.0), vec4(0.023, -0.0468, -0.1571, 1.0), vec4(-0.0399, -0.1379, -0.5585, 1.0));
+const vec4 UP[20] = vec4[20](vec4(-0.135, -0.071, 0.135, 0.441), vec4(-0.083, 0.315, 0.081, 0.525), vec4(-0.213, 0.081, -0.021, 0.351), vec4(-0.279, -0.131, -0.077, 0.197), vec4(0.019, 0.081, 0.217, 0.351), vec4(0.077, -0.129, 0.283, 0.199), vec4(-0.131, -0.309, 0.041, 0.077), vec4(-0.135, -0.607, 0.015, -0.167), vec4(-0.039, -0.307, 0.139, 0.077), vec4(-0.013, -0.605, 0.139, -0.165), vec4(1024.5, 800.5, 1889.5, 1058.5), vec4(1690.5, 1058.5, 1322.5, 1058.5), vec4(1788.5, 1058.5, 1425.5, 1058.5), vec4(1662.5, 800.5, 1507.5, 800.5), vec4(1848.5, 800.5, 1584.5, 800.5), vec4(-0.0861, 0.2889, 0.0859, 0.2889), vec4(-0.1503, 0.139, 0.1508, 0.1395), vec4(-0.0431, 0.0069, 0.0429, 0.0069), vec4(-0.06, -0.2375, 0.0679, -0.2368), vec4(0.0019, 0.3709, 0.0, 0.0));
+const vec4 HUNG[20] = vec4[20](vec4(-0.165, -0.037, 0.107, 0.421), vec4(-0.257, 0.269, -0.025, 0.465), vec4(-0.127, 0.091, 0.035, 0.371), vec4(-0.131, -0.131, 0.015, 0.209), vec4(-0.083, 0.097, 0.067, 0.381), vec4(-0.065, -0.117, 0.127, 0.213), vec4(-0.085, -0.257, 0.107, 0.129), vec4(-0.103, -0.577, 0.107, -0.117), vec4(-0.071, -0.237, 0.175, 0.135), vec4(-0.023, -0.559, 0.175, -0.097), vec4(1369.5, 800.5, 1024.5, 1246.5), vec4(1607.5, 1058.5, 1149.5, 1058.5), vec4(1530.5, 1058.5, 1224.5, 1058.5), vec4(1750.5, 800.5, 1262.5, 800.5), vec4(1024.5, 1058.5, 1161.5, 800.5), vec4(-0.0311, 0.3084, -0.0149, 0.3173), vec4(-0.0681, 0.1496, -0.0039, 0.1545), vec4(0.01, 0.0575, 0.0193, 0.064), vec4(0.0374, -0.1864, 0.1043, -0.1664), vec4(-0.102, 0.3523, 0.0, 0.0));
+layout(std140) uniform G_block_0Vertex { G _group_0_binding_0_vs; };
+uniform highp sampler2D _group_0_binding_2_vs;
+smooth out vec2 _vs2fs_location0;
+flat out vec3 _vs2fs_location1;
+flat out vec3 _vs2fs_location2;
+float fmod(float a, float b_1) {
+return (a - (b_1 * floor((a / b_1))));
+}
+float h(vec2 p) {
+return fract((sin(dot(p, vec2(127.1, 311.7))) * 43758.547));
+}
+float hl(vec2 i_3) {
+uint x = 0u;
+uvec2 q_12 = uvec2(ivec2(i_3));
+x = ((q_12.x * 1597334677u) ^ (q_12.y * 3812015801u));
+uint _e11 = x;
+uint _e12 = x;
+x = ((_e11 ^ (_e12 >> 16u)) * 2246822519u);
+uint _e18 = x;
+uint _e19 = x;
+x = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+uint _e25 = x;
+uint _e26 = x;
+x = (_e25 ^ (_e26 >> 16u));
+uint _e30 = x;
+return (float((_e30 >> 8u)) * 5.9604645e-8);
+}
+float n(vec2 p_1) {
+vec2 f = vec2(0.0);
+vec2 i_10 = floor(p_1);
+f = fract(p_1);
+vec2 _e4 = f;
+vec2 _e5 = f;
+vec2 _e7 = f;
+f = ((_e4 * _e5) * (vec2(3.0) - (2.0 * _e7)));
+float _e14 = hl(i_10);
+float _e19 = hl((i_10 + vec2(1.0, 0.0)));
+float _e21 = f.x;
+float _e27 = hl((i_10 + vec2(0.0, 1.0)));
+float _e32 = hl((i_10 + vec2(1.0, 1.0)));
+float _e34 = f.x;
+float _e37 = f.y;
+return mix(mix(_e14, _e19, _e21), mix(_e27, _e32, _e34), _e37);
+}
+float fbm(vec2 p0_) {
+float v_1 = 0.0;
+float a_1 = 0.5;
+vec2 p_2 = vec2(0.0);
+int i_4 = 0;
+p_2 = p0_;
+mat2x2 m_3 = mat2x2(vec2(1.6, 1.2), vec2(-1.2, 1.6));
+bool loop_init = true;
+while(true) {
+if (!loop_init) {
+int _e36 = i_4;
+i_4 = (_e36 + 1);
+}
+loop_init = false;
+int _e15 = i_4;
+if ((_e15 < 7)) {
+} else {
+break;
+}
+{
+int _e18 = i_4;
+float _e22 = _group_0_binding_0_vs.oct;
+if ((float(_e18) >= _e22)) {
+break;
+}
+float _e24 = v_1;
+float _e25 = a_1;
+vec2 _e26 = p_2;
+float _e27 = n(_e26);
+v_1 = (_e24 + (_e25 * _e27));
+vec2 _e30 = p_2;
+p_2 = (m_3 * _e30);
+float _e32 = a_1;
+a_1 = (_e32 * 0.5);
+}
+}
+float _e38 = v_1;
+return _e38;
+}
+vec3 gnoise(vec2 p_3) {
+vec2 i_11 = floor(p_3);
+vec2 f_4 = (p_3 - i_11);
+vec2 u_1 = (((f_4 * f_4) * f_4) * ((f_4 * ((f_4 * 6.0) - vec2(15.0))) + vec2(10.0)));
+vec2 du = (((30.0 * f_4) * f_4) * ((f_4 * (f_4 - vec2(2.0))) + vec2(1.0)));
+ivec2 ii_1 = ivec2((i_11 - (512.0 * floor((i_11 / vec2(512.0))))));
+vec4 _e40 = texelFetch(_group_0_binding_2_vs, (ii_1 + ivec2(0, 1)), 0);
+vec4 _e48 = texelFetch(_group_0_binding_2_vs, (ii_1 + ivec2(1, 1)), 0);
+vec4 _e56 = texelFetch(_group_0_binding_2_vs, (ii_1 + ivec2(1, 0)), 0);
+vec4 _e60 = texelFetch(_group_0_binding_2_vs, ii_1, 0);
+vec4 n_1 = vec4(_e40.x, _e48.x, _e56.x, _e60.x);
+vec4 x_2 = ((n_1 * 2.0) - vec4(1.0));
+vec4 y = ((fract((n_1 * 157.5986)) * 2.0) - vec4(1.0));
+vec2 a_8 = vec2(x_2.w, y.w);
+vec2 r_5 = vec2(x_2.z, y.z);
+vec2 l_1 = vec2(x_2.x, y.x);
+vec2 d_4 = vec2(x_2.y, y.y);
+float va = dot(a_8, f_4);
+float vr = (dot(r_5, (f_4 - vec2(1.0, 0.0))) - va);
+float vl = (dot(l_1, (f_4 - vec2(0.0, 1.0))) - va);
+float k_4 = (((dot(d_4, (f_4 - vec2(1.0))) - va) - vr) - vl);
+return vec3((((va + (u_1.x * vr)) + (u_1.y * vl)) + ((u_1.x * u_1.y) * k_4)), ((((a_8 + (u_1.x * (r_5 - a_8))) + (u_1.y * (l_1 - a_8))) + ((u_1.x * u_1.y) * (((a_8 - r_5) - l_1) + d_4))) + (du * ((u_1.yx * k_4) + vec2(vr, vl)))));
+}
+float rounds() {
+float _e2 = _group_0_binding_0_vs.since;
+return floor((_e2 / 63.0));
+}
+float ease(float a_2, float b_2, float x_1) {
+float u_2 = clamp(((x_1 - a_2) / (b_2 - a_2)), 0.0, 1.0);
+return (((u_2 * u_2) * u_2) * ((u_2 * ((u_2 * 6.0) - 15.0)) + 10.0));
+}
+float clock() {
+float _e2 = _group_0_binding_0_vs.since;
+return (_e2 + 35.0);
+}
+float pace(float u) {
+return (u - (0.115 * sin((6.2831855 * u))));
+}
+float life(float k) {
+float _e1 = clock();
+float _e5 = pace(fract((_e1 / 7.0)));
+return (k + _e5);
+}
+float who(float k_1) {
+float _e1 = clock();
+return (k_1 - floor((_e1 / 7.0)));
+}
+vec3 place(float s) {
+float f_1 = 1.0;
+float mid = 0.086;
+float _e4 = _group_0_binding_0_vs.bres.x;
+float _e10 = _group_0_binding_0_vs.bres.y;
+float hw = ((0.5 * _e4) / _e10);
+if ((hw > 1.6)) {
+return vec3((((s - 2.5) * hw) * 0.325), 0.0, min(0.86, (hw * 0.3)));
+}
+float _e31 = _group_0_binding_0_vs.win;
+if ((_e31 > 0.5)) {
+float _e37 = _group_0_binding_0_vs.res.y;
+float _e40 = _group_0_binding_0_vs.ppp;
+float H = (_e37 / max(_e40, 0.001));
+float top_1 = (0.5 - (55.0 / H));
+float bot = (-0.5 + (165.0 / H));
+f_1 = min(1.0, ((top_1 - bot) / 0.8));
+float _e57 = f_1;
+float _e61 = f_1;
+mid = clamp(0.086, (bot + (0.42 * _e57)), (top_1 - (0.38 * _e61)));
+}
+float _e73 = mid;
+float _e82 = f_1;
+float _e89 = f_1;
+return vec3(((hw * 0.5) * smoothstep(0.3, 0.6, hw)), (_e73 + (((-0.398 + (0.1184 * s)) + ((0.0022 * s) * s)) * _e82)), (min(0.325, (hw * 1.7)) * _e89));
+}
+Now moment() {
+Now o_2 = Now(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, vec3(0.0), vec3(0.0));
+float _e1 = rounds();
+float _e4 = _group_0_binding_0_vs.since;
+float t_4 = ((_e4 - (_e1 * 63.0)) + 35.0);
+float _e13 = _group_0_binding_0_vs.bres.x;
+float _e19 = _group_0_binding_0_vs.bres.y;
+float hw_1 = ((0.5 * _e13) / _e19);
+o_2.t = t_4;
+o_2.a = (-7.0 - (9.0 * _e1));
+float _e29 = o_2.a;
+o_2.b = (_e29 - 7.0);
+float _e35 = ease(51.0, 63.0, t_4);
+float _e38 = ease(87.0, 98.0, t_4);
+o_2.near = (_e35 - _e38);
+float _e43 = ease(55.6, 63.6, t_4);
+float _e46 = ease(72.0, 81.0, t_4);
+float _e50 = ease(87.0, 98.0, t_4);
+o_2.m = ((_e43 + _e46) + _e50);
+float _e66 = pace(((t_4 < 75.0) ? (((t_4 - 56.0) + 7.0) / 7.0) : ((t_4 - 98.0) / 7.0)));
+vec3 _e67 = place(_e66);
+o_2.from = _e67;
+float _e70 = _group_0_binding_0_vs.time;
+float _e78 = _group_0_binding_0_vs.time;
+float _e89 = _group_0_binding_0_vs.time;
+float _e97 = _group_0_binding_0_vs.time;
+vec2 adrift = vec2(((sin((_e70 * 0.43)) * 0.02) + (sin(((_e78 * 0.19) + 1.0)) * 0.01)), ((sin((_e89 * 0.61)) * 0.02) + (sin(((_e97 * 0.27) + 2.0)) * 0.012)));
+float _e109 = o_2.near;
+float _e112 = _group_0_binding_0_vs.time;
+float _e122 = _group_0_binding_0_vs.time;
+o_2.roll = (_e109 * ((sin(((_e112 * 0.37) + 0.5)) * 0.06) + (sin((_e122 * 0.73)) * 0.028)));
+float _e132 = ease(73.0, 82.0, t_4);
+float aside = (hw_1 * mix(0.5, (0.585 + (0.045 * _e132)), (smoothstep(0.55, 0.85, hw_1) - smoothstep(1.4, 1.6, hw_1))));
+vec3 _e149 = o_2.from;
+float _e163 = o_2.near;
+o_2.at = mix(_e149, vec3((vec2(aside, 0.0) + adrift), ((hw_1 > 1.6) ? 0.8 : min(0.46, (hw_1 * 1.2)))), _e163);
+Now _e165 = o_2;
+return _e165;
+}
+vec3 seen(float s_1, Now w) {
+vec3 _e2 = place(s_1);
+return vec3((w.at.xy + ((_e2.xy - w.from.xy) * exp((w.near * 1.95)))), (_e2.z * exp((w.near * 0.8))));
+}
+float beside() {
+float _e3 = _group_0_binding_0_vs.bres.x;
+float _e9 = _group_0_binding_0_vs.bres.y;
+return smoothstep(0.3, 0.55, ((0.5 * _e3) / _e9));
+}
+float hush() {
+float _e0 = beside();
+return mix(0.62, 1.0, _e0);
+}
+vec3 skin(float d) {
+vec4 _e3 = _group_0_binding_0_vs.ink;
+vec3 W = mix(_e3.xyz, vec3(1.0), 0.6);
+vec4 _e11 = _group_0_binding_0_vs.c1_;
+vec4 _e27 = _group_0_binding_0_vs.c1_;
+float _e36 = beside();
+return mix((mix(_e11.xyz, W, 0.4) * (0.15 + (0.85 * exp((min(d, 0.0) / 0.0075))))), mix(mix(W, _e27.xyz, 0.22), W, smoothstep(0.0, 0.009, -(d))), _e36);
+}
+bool alone(float id, Now w_1) {
+bool local_7 = false;
+bool local_8 = false;
+if ((w_1.t >= 49.0)) {
+if (!((id == w_1.a))) {
+local_8 = (id == w_1.b);
+} else {
+local_8 = true;
+}
+bool _e15 = local_8;
+local_7 = _e15;
+} else {
+local_7 = false;
+}
+bool _e17 = local_7;
+return _e17;
+}
+float loose(vec2 b_3, float id_1) {
+float _e20 = n(((b_3 * 11.0) + vec2((id_1 * 7.3))));
+return ((2.68 - (0.52 * smoothstep(0.06, 0.5, length((b_3 - vec2(-0.2, 0.06)))))) + (0.34 * (_e20 - 0.5)));
+}
+vec2 sway(vec2 q_1, float id_2) {
+float T = _group_0_binding_0_vs.time;
+return (q_1 + vec2((0.004 * sin((((T * 0.5) + (id_2 * 1.9)) + (q_1.y * 5.0)))), (((0.0095 * sin((((T * 0.8) + (id_2 * 2.4)) + (q_1.x * 4.2)))) * smoothstep(-0.45, 0.5, q_1.x)) + (0.006 * sin(((T * 0.6) + id_2))))));
+}
+float told(vec2 at) {
+vec2 b_7 = floor((at - vec2(0.5)));
+vec2 f_5 = ((at - vec2(0.5)) - b_7);
+ivec2 bi = ivec2(b_7);
+ivec2 hi = ivec2(2047, 3855);
+vec4 _e20 = texelFetch(_group_0_binding_2_vs, min((bi + ivec2(0, 1)), hi), 0);
+vec4 _e29 = texelFetch(_group_0_binding_2_vs, min((bi + ivec2(1, 1)), hi), 0);
+vec4 _e38 = texelFetch(_group_0_binding_2_vs, min((bi + ivec2(1, 0)), hi), 0);
+vec4 _e43 = texelFetch(_group_0_binding_2_vs, min(bi, hi), 0);
+vec4 v_2 = ((vec4(_e20.x, _e29.x, _e38.x, _e43.x) * 2.0) - vec4(1.0));
+vec4 d_5 = ((v_2 * abs(v_2)) * 0.1);
+return mix(mix(d_5.w, d_5.z, f_5.x), mix(d_5.x, d_5.y, f_5.x), f_5.y);
+}
+float melt(vec2 q_2, float top, float f_2, float last) {
+vec2 at_2 = (clamp((((vec2(q_2.x, -(q_2.y)) / FRAME) + vec2(0.5)) * vec2(320.0, 200.0)), vec2(0.5), vec2(319.5, 199.5)) + vec2(0.0, top));
+float a_9 = min(floor(f_2), (last - 1.0));
+float c_1 = (a_9 + 1.0);
+float _e33 = fmod(a_9, 6.0);
+float _e43 = told((at_2 + vec2((_e33 * 320.0), (floor((a_9 / 6.0)) * 200.0))));
+float _e45 = fmod(c_1, 6.0);
+float _e55 = told((at_2 + vec2((_e45 * 320.0), (floor((c_1 / 6.0)) * 200.0))));
+return mix(_e43, _e55, (f_2 - a_9));
+}
+vec2 about(vec2 q_3, vec2 o_3, float a_3) {
+vec2 v_3 = (q_3 - o_3);
+return (o_3 + vec2(((v_3.x * cos(a_3)) + (v_3.y * sin(a_3))), ((v_3.y * cos(a_3)) - (v_3.x * sin(a_3)))));
+}
+vec2 curled(vec2 q_4, vec4 h_1, float grip, float a_4) {
+vec2 r = vec2(0.0);
+vec2 d_6 = vec2(cos(h_1.z), sin(h_1.z));
+vec2 n_2 = (vec2(-(d_6.y), d_6.x) * h_1.w);
+vec2 v_4 = (q_4 - h_1.xy);
+float along = dot(v_4, d_6);
+float across = dot(v_4, n_2);
+float fm = ((smoothstep(0.042, 0.036, -(across)) * smoothstep(0.02, 0.015, across)) * smoothstep(0.075, 0.065, along));
+float _e35 = _group_0_binding_0_vs.time;
+float c_2 = ((a_4 * ((grip * 0.42) + (0.1 * sin(((_e35 * 0.9) + (across * 110.0)))))) * fm);
+vec2 _e59 = about(q_4, (h_1.xy + (n_2 * across)), (((-(h_1.w) * c_2) * 0.55) * smoothstep(-0.004, 0.006, along)));
+r = _e59;
+vec2 _e61 = r;
+vec2 u_3 = (_e61 - h_1.xy);
+vec2 _e64 = r;
+vec2 _e82 = about(_e64, ((h_1.xy + (d_6 * 0.022)) + (n_2 * dot(u_3, n_2))), (((-(h_1.w) * c_2) * 0.7) * smoothstep(0.016, 0.026, dot(u_3, d_6))));
+r = _e82;
+vec2 _e83 = r;
+vec2 _e84 = r;
+r = (_e83 + (((d_6 * max(dot((_e84 - h_1.xy), d_6), 0.0)) * max(c_2, 0.0)) * 0.45));
+float _e101 = _group_0_binding_0_vs.time;
+float th = (((((a_4 * ((grip * 0.3) + (0.08 * sin(((_e101 * 0.7) + 1.9))))) * smoothstep(0.016, 0.021, across)) * smoothstep(0.012, 0.006, along)) * smoothstep(-0.045, -0.036, along)) * smoothstep(0.04, 0.03, across));
+vec2 _e127 = r;
+vec2 _e138 = about(_e127, ((h_1.xy - (d_6 * 0.026)) + (n_2 * 0.0188)), (-(h_1.w) * th));
+return _e138;
+}
+float flesh(vec2 q_5, float f_3, float a_5) {
+vec2 r_1 = vec2(0.0);
+int j = 0;
+r_1 = q_5;
+if ((a_5 > 0.0)) {
+int i_12 = (6 + (2 * int(min(floor(f_3), 22.0))));
+bool loop_init_1 = true;
+while(true) {
+if (!loop_init_1) {
+int _e49 = j;
+j = (_e49 + 1);
+}
+loop_init_1 = false;
+int _e16 = j;
+if ((_e16 < 2)) {
+} else {
+break;
+}
+{
+int _e20 = j;
+int _e26 = j;
+vec4 h_2 = mix(HANDS[(i_12 + _e20)], HANDS[((i_12 + 2) + _e26)], clamp((f_3 - floor(min(f_3, 22.0))), 0.0, 1.0));
+if ((length((q_5 - h_2.xy)) < 0.1)) {
+vec2 _e42 = r_1;
+vec2 _e47 = curled(_e42, h_2, (0.12 + (f_3 * 0.0057)), a_5);
+r_1 = _e47;
+}
+}
+}
+}
+vec2 _e51 = r_1;
+float _e54 = melt(_e51, 0.0, f_3, 23.0);
+return _e54;
+}
+vec4 pose(float m) {
+float j_1 = clamp(floor(m), 0.0, 2.0);
+float k_5 = (m - j_1);
+float turn = (1.5707964 * ((j_1 < 0.5) ? k_5 : ((j_1 < 1.5) ? 1.0 : (1.0 - k_5))));
+return vec4(cos(turn), sin(turn), ((j_1 * 24.0) + (k_5 * 23.0)), (((j_1 * 24.0) + min(floor((k_5 * 23.0)), 22.0)) + 1.0));
+}
+vec2 turned(vec2 q_6, vec4 o_4) {
+return vec2(((q_6.x * o_4.x) - (q_6.y * o_4.y)), ((q_6.x * o_4.y) + (q_6.y * o_4.x)));
+}
+float one(vec2 q_7, float m_1) {
+vec4 _e2 = pose(m_1);
+vec2 _e3 = turned(q_7, _e2);
+float _e7 = melt(_e3, 1456.0, _e2.z, _e2.w);
+return _e7;
+}
+float bones(vec2 q0_) {
+vec2 _e8 = curled(q0_, vec4(0.023, -0.0468, -0.1571, 1.0), 0.25, 1.0);
+vec2 _e16 = curled(_e8, vec4(-0.0399, -0.1379, -0.5585, 1.0), 0.25, 1.0);
+float _e40 = told((clamp((((vec2(_e16.x, -(_e16.y)) / FRAME) + vec2(0.5)) * vec2(1024.0, 640.0)), vec2(0.5), vec2(1023.5, 639.5)) + vec2(0.0, 800.0)));
+return _e40;
+}
+float bit(vec2 q_8, vec4 b_4, vec2 at_1) {
+vec2 c_3 = clamp(q_8, b_4.xy, b_4.zw);
+float _e16 = told(((vec2((c_3.x - b_4.x), (b_4.w - c_3.y)) * 500.0) + at_1));
+return (_e16 + length((q_8 - c_3)));
+}
+float melded(float a_6, float b_5, float k_2) {
+float m_4 = (max((k_2 - abs((a_6 - b_5))), 0.0) / k_2);
+return (min(a_6, b_5) - (((m_4 * m_4) * k_2) * 0.25));
+}
+vec4 part(int i_5, bool hung) {
+return (hung ? HUNG[i_5] : UP[i_5]);
+}
+float jointed(Held o_5, bool hung_1) {
+float d_1 = 0.0;
+float l = 9.0;
+int i_6 = 0;
+bool local_9 = false;
+vec2 a_7 = vec2(0.0);
+vec2 b_6 = vec2(0.0);
+vec2 q_13 = o_5.q;
+vec4 _e4 = part(0, hung_1);
+vec4 _e6 = part(10, hung_1);
+float _e8 = bit(q_13, _e4, _e6.xy);
+vec4 _e10 = part(19, hung_1);
+vec2 _e13 = about(q_13, _e10.xy, o_5.head);
+vec4 _e15 = part(1, hung_1);
+vec4 _e17 = part(10, hung_1);
+float _e19 = bit(_e13, _e15, _e17.zw);
+float _e21 = melded(_e8, _e19, 0.011);
+d_1 = _e21;
+bool loop_init_2 = true;
+while(true) {
+if (!loop_init_2) {
+int _e142 = i_6;
+i_6 = (_e142 + 1);
+}
+loop_init_2 = false;
+int _e27 = i_6;
+if ((_e27 < 4)) {
+} else {
+break;
+}
+{
+int _e30 = i_6;
+bool arm = (_e30 > 1);
+int _e33 = i_6;
+if (!((_e33 == 1))) {
+int _e39 = i_6;
+local_9 = (_e39 == 3);
+} else {
+local_9 = true;
+}
+bool far = local_9;
+int _e44 = i_6;
+int _e49 = i_6;
+int j_2 = (arm ? ((2 * _e49) - 2) : (6 + (2 * _e44)));
+vec4 _e56 = part(17, hung_1);
+vec4 _e58 = part(15, hung_1);
+vec4 root = (arm ? _e58 : _e56);
+vec4 _e61 = part(18, hung_1);
+vec4 _e63 = part(16, hung_1);
+vec4 bend = (arm ? _e63 : _e61);
+vec4 by = (arm ? o_5.arms : o_5.legs);
+vec2 from = (far ? root.zw : root.xy);
+vec2 turn_1 = (far ? by.zw : by.xy);
+vec2 _e75 = about(q_13, from, turn_1.x);
+a_7 = _e75;
+if (!(arm)) {
+float _e81 = a_7.y;
+a_7.y = (from.y + ((_e81 - from.y) * (1.0 + (far ? o_5.up.y : o_5.up.x))));
+}
+vec4 _e97 = part((10 + (j_2 / 2)), hung_1);
+vec2 _e98 = a_7;
+vec2 _e103 = about(_e98, (far ? bend.zw : bend.xy), turn_1.y);
+b_6 = _e103;
+if (arm) {
+vec2 _e105 = b_6;
+int _e107 = i_6;
+vec2 _e119 = curled(_e105, HANDS[((_e107 - 2) + (hung_1 ? 2 : 0))], o_5.grip.x, o_5.grip.y);
+b_6 = _e119;
+}
+vec2 _e120 = a_7;
+vec4 _e121 = part(j_2, hung_1);
+float _e123 = bit(_e120, _e121, _e97.xy);
+vec2 _e124 = b_6;
+vec4 _e127 = part((j_2 + 1), hung_1);
+float _e129 = bit(_e124, _e127, _e97.zw);
+float _e131 = melded(_e123, _e129, 0.006);
+if (arm) {
+float _e132 = d_1;
+float _e134 = melded(_e132, _e131, o_5.k);
+d_1 = _e134;
+continue;
+}
+float _e135 = l;
+l = min(_e135, _e131);
+if (far) {
+float _e137 = d_1;
+float _e138 = l;
+float _e140 = melded(_e137, _e138, 0.011);
+d_1 = _e140;
+}
+}
+}
+float _e144 = d_1;
+return _e144;
+}
+Held standing(vec2 q0_1, float t, float r_2) {
+vec2 q_9 = vec2(0.0);
+float _e5 = ease(61.6, 64.8, t);
+float _e8 = ease(70.2, 74.0, t);
+float w_3 = (_e5 * (1.0 - _e8));
+float _e14 = ease(61.8, 66.4, t);
+float _e17 = ease(68.4, 74.0, t);
+float open = (_e14 - _e17);
+float b_8 = (t * 1.3);
+vec2 _e28 = about(q0_1, vec2(0.0), (max(-(r_2), 0.0) * 0.87));
+q_9 = _e28;
+float _e31 = q_9.x;
+float _e39 = q_9.y;
+float _e44 = q_9.y;
+q_9.x = (_e31 / (1.0 + (((w_3 * 0.026) * sin((t * 1.7))) * exp(((-((_e39 - 0.2)) * (_e44 - 0.2)) * 70.0)))));
+float _e56 = q_9.x;
+float _e66 = q_9.y;
+float _e68 = q_9.y;
+q_9.x = (_e56 - (((w_3 * 0.13) * sin(((b_8 * 0.6) + 0.4))) * ((_e66 * _e68) - 0.06)));
+vec4 arms = vec4(((-0.58 * open) - ((w_3 * 0.12) * sin(b_8))), ((0.1 * open) - ((w_3 * 0.2) * sin((b_8 - 0.9)))), ((0.5 * open) + ((w_3 * 0.12) * sin((b_8 + 0.6)))), ((-0.04 * open) + ((w_3 * 0.2) * sin((b_8 - 0.4)))));
+vec4 tread = (vec4(0.5) + (0.5 * sin((vec4((b_8 * 0.85)) + vec4(0.6, 3.5, -0.1, 2.8)))));
+vec4 legs = (w_3 * vec4((-0.02 - (0.15 * tread.x)), (0.02 + (0.22 * tread.z)), (0.02 + (0.15 * tread.y)), (-0.02 - (0.22 * tread.w))));
+vec2 up = ((w_3 * 0.16) * tread.xy);
+vec2 _e150 = q_9;
+return Held(_e150, arms, legs, up, (((max(-(r_2), 0.0) * 1.7) + (max(r_2, 0.0) * 1.38)) + ((w_3 * 0.13) * sin(((b_8 * 0.7) + 2.0)))), 0.022, vec2((0.35 - open), w_3));
+}
+Held hanging(vec2 q0_2, float t_1, float r_3) {
+vec2 q_10 = vec2(0.0);
+float _e5 = ease(78.8, 81.6, t_1);
+float _e8 = ease(86.6, 89.6, t_1);
+float w_4 = (_e5 * (1.0 - _e8));
+float b_9 = (t_1 * 1.25);
+vec2 _e20 = about(q0_2, vec2(0.0), (max(r_3, 0.0) * 1.5));
+q_10 = _e20;
+float _e23 = q_10.x;
+float _e31 = q_10.y;
+float _e33 = q_10.y;
+q_10.x = (_e23 - (((w_4 * 0.09) * sin((b_9 * 0.6))) * ((_e31 * _e33) - 0.06)));
+float _e40 = q_10.x;
+float _e48 = q_10.y;
+float _e53 = q_10.y;
+q_10.x = (_e40 / (1.0 + (((w_4 * 0.03) * sin((t_1 * 1.7))) * exp(((-((_e48 - 0.2)) * (_e53 - 0.2)) * 70.0)))));
+vec4 arms_1 = (w_4 * vec4((0.12 * sin(b_9)), (0.15 * sin((b_9 - 0.9))), (0.11 * sin((b_9 - 0.4))), (0.15 * sin((b_9 - 1.3)))));
+vec4 legs_1 = (w_4 * vec4((0.08 * sin(((b_9 * 0.8) + 2.0))), (0.1 * sin(((b_9 * 0.8) + 1.1))), (0.07 * sin(((b_9 * 0.8) + 2.9))), (0.1 * sin(((b_9 * 0.8) + 1.9)))));
+vec2 _e114 = q_10;
+return Held(_e114, arms_1, legs_1, vec2(0.0), ((-(abs(r_3)) * 1.38) + ((w_4 * 0.1) * sin(((b_9 * 0.7) + 1.0)))), 0.009, vec2((0.3 - (0.9 * w_4)), w_4));
+}
+float halo(float d_2) {
+float x_3 = max(d_2, 0.0);
+return (((exp((-(x_3) / 0.01)) * 0.52) + (exp((-(x_3) / 0.034)) * 0.34)) * smoothstep(0.1, 0.06, x_3));
+}
+float specks(vec2 p_4, float cells, float r_4, float px, float seed) {
+vec2 c_4 = (p_4 * cells);
+vec2 i_13 = floor(c_4);
+float _e9 = hl((i_13 + vec2(seed)));
+float _e15 = hl(((i_13 + vec2(seed)) + vec2(40.0)));
+float _e21 = hl(((i_13 + vec2(seed)) + vec2(80.0)));
+vec2 o_7 = ((vec2(_e15, _e21) - vec2(0.5)) * 0.7);
+float d_7 = (length((((c_4 - i_13) - vec2(0.5)) - o_7)) / cells);
+float _e46 = _group_0_binding_0_vs.time;
+return ((step(0.72, _e9) * smoothstep(((r_4 * (_e9 - 0.4)) + px), 0.0, d_7)) * (0.6 + (0.4 * sin(((_e46 * (0.6 + _e9)) + (_e9 * 90.0))))));
+}
+vec3 stars(vec2 p_5, vec2 F, float px_1, float edge, float gone, float quick) {
+vec3 col_1 = vec3(0.0);
+int i_7 = 0;
+vec2 v_5 = (p_5 - F);
+float rho = length(v_5);
+float th_1 = atan(v_5.y, v_5.x);
+float z = (edge / rho);
+float span = ((rho * rho) / edge);
+float near = (1.0 / z);
+float _e21 = _group_0_binding_0_vs.qf;
+int many = int((2.5 + (_e21 * 0.75)));
+bool loop_init_3 = true;
+while(true) {
+if (!loop_init_3) {
+int _e254 = i_7;
+i_7 = (_e254 + 1);
+}
+loop_init_3 = false;
+int _e29 = i_7;
+if ((_e29 < 4)) {
+} else {
+break;
+}
+{
+int _e32 = i_7;
+if ((_e32 >= many)) {
+break;
+}
+int _e34 = i_7;
+float fi = float(_e34);
+float N = (13.0 * exp2((fi * 0.9)));
+float c_5 = ((th_1 * N) + (fi * 3.7));
+float id_3 = floor(c_5);
+float _e51 = hl(vec2(id_3, ((fi * 17.0) + 3.0)));
+float _e57 = hl(vec2(id_3, ((fi * 17.0) + 9.0)));
+float go = ((0.13 + (0.12 * _e57)) * exp2((-(fi) * 0.45)));
+float P = (0.42 * exp2((-(fi) * 0.5)));
+float u_4 = ((((gone * go) - z) / P) + (_e51 * 9.0));
+float k_6 = floor((u_4 + 0.5));
+float _e86 = hl(vec2(((id_3 * 7.0) + fi), k_6));
+float far_1 = mix(1.1, 4.6, (_e86 * _e86));
+if ((z > far_1)) {
+continue;
+}
+float _e100 = hl(vec2((id_3 + (91.0 * fi)), ((k_6 * 3.0) + 1.0)));
+float _e109 = hl(vec2(((id_3 * 3.0) + 5.0), (k_6 + (40.0 * fi))));
+float m_5 = pow(_e100, 7.0);
+float y_1 = ((((fract(c_5) - 0.5) - ((_e109 - 0.5) * 0.5)) / N) * rho);
+float x_4 = (((u_4 - k_6) * P) * span);
+float size = (((0.0006 + (0.001 * _e109)) + (0.0016 * m_5)) * (0.45 + near));
+float s_2 = max(size, (px_1 * 0.62));
+float long_ = sqrt((1.0 + pow(((((0.006 * go) * quick) * span) / s_2), 2.0)));
+float e_1 = length(vec2((x_4 / long_), y_1));
+float side = (smoothstep(0.5, 0.3, abs((fract(c_5) - 0.5))) * smoothstep(0.5, 0.3, abs((u_4 - k_6))));
+vec4 _e166 = _group_0_binding_0_vs.c1_;
+vec4 _e170 = _group_0_binding_0_vs.c2_;
+vec4 _e178 = _group_0_binding_0_vs.ink;
+vec3 hue = mix(mix(_e166.xyz, _e170.xyz, smoothstep(0.55, 0.95, _e109)), _e178.xyz, (0.45 + (0.4 * fract((_e86 * 7.0)))));
+float glow = (1.0 / (1.0 + ((e_1 * e_1) / ((s_2 * s_2) * 9.0))));
+float _e199 = _group_0_binding_0_vs.time;
+float alive = (1.0 + (0.22 * sin(((_e199 * (1.3 + (2.4 * _e109))) + (_e100 * 40.0)))));
+vec3 _e213 = col_1;
+col_1 = (_e213 + (((((hue * ((((exp(((-(e_1) * e_1) / (s_2 * s_2))) * (size * size)) / ((s_2 * s_2) * sqrt(long_))) * ((0.5 + (1.1 * m_5)) + (0.4 * _e109))) + ((glow * glow) * (0.03 + (0.55 * m_5))))) * side) * smoothstep(far_1, (far_1 * 0.78), z)) * alive) * (0.35 + (0.75 * near))));
+}
+}
+vec3 _e256 = col_1;
+return _e256;
+}
+vec3 comets(vec2 p_6, vec2 F_1, float px_2, float t_2, float edge_1, float quick_1) {
+vec3 col_2 = vec3(0.0);
+int i_8 = 0;
+vec3 light = vec3(0.0);
+bool local_10 = false;
+vec4 _e8 = _group_0_binding_0_vs.c1_;
+vec3 C1_ = _e8.xyz;
+vec4 _e12 = _group_0_binding_0_vs.c2_;
+vec3 C2_ = _e12.xyz;
+vec4 _e16 = _group_0_binding_0_vs.ink;
+vec3 INK = _e16.xyz;
+vec2 v_6 = (p_6 - F_1);
+float rho_1 = length(v_6);
+float th_2 = atan(v_6.y, v_6.x);
+float z_1 = (edge_1 / rho_1);
+float span_1 = ((rho_1 * rho_1) / edge_1);
+float near_1 = (1.0 / z_1);
+float _e33 = _group_0_binding_0_vs.qf;
+int many_1 = int((2.0 + _e33));
+bool loop_init_4 = true;
+while(true) {
+if (!loop_init_4) {
+int _e440 = i_8;
+i_8 = (_e440 + 1);
+}
+loop_init_4 = false;
+int _e39 = i_8;
+if ((_e39 < 5)) {
+} else {
+break;
+}
+{
+int _e42 = i_8;
+if ((_e42 >= many_1)) {
+break;
+}
+int _e44 = i_8;
+float fi_1 = float(_e44);
+float big = exp2((-(fi_1) * 0.55));
+float N_1 = (6.5 / big);
+float c_6 = ((th_2 * N_1) + (fi_1 * 5.37));
+float id_4 = floor(c_6);
+float _e60 = hl(vec2(id_4, (fi_1 * 31.0)));
+float _e66 = hl(vec2(id_4, ((fi_1 * 31.0) + 7.0)));
+float go_1 = ((0.34 + (0.26 * _e66)) * quick_1);
+float u_5 = ((((t_2 * go_1) - z_1) / 1.35) + (_e60 * 9.0));
+float k_7 = floor((u_5 + 0.05));
+float x_5 = ((u_5 - k_7) * 1.35);
+float came = ((1.0 + ((k_7 - (_e60 * 9.0)) * 1.35)) / go_1);
+float _e93 = ease(56.5, 62.0, came);
+float _e96 = ease(69.0, 74.5, came);
+float amt = (_e93 * (1.0 - _e96));
+float _e104 = hl(vec2(((id_4 * 7.0) + fi_1), k_7));
+float _e113 = hl(vec2((id_4 + (91.0 * fi_1)), ((k_7 * 3.0) + 1.0)));
+float _e122 = hl(vec2(((id_4 * 5.0) + 11.0), ((k_7 * 7.0) + fi_1)));
+if ((_e104 > (amt * mix(0.5, 0.72, smoothstep(0.0, 0.3, th_2))))) {
+continue;
+}
+float far_2 = (1.0 / max((z_1 + x_5), 0.2));
+float xs = (rho_1 - (edge_1 * far_2));
+float y_2 = ((((fract(c_6) - 0.5) - ((_e113 - 0.5) * 0.45)) / N_1) * rho_1);
+float w_5 = (((0.0062 * big) * (0.5 + (_e122 * 0.9))) * (0.25 + far_2));
+float a_10 = (x_5 / (0.16 + ((0.42 * _e113) * (0.5 + (0.5 * big)))));
+float side_1 = smoothstep(0.5, 0.34, abs((fract(c_6) - 0.5)));
+vec3 hue_1 = mix(C1_, C2_, smoothstep(0.6, 0.95, _e122));
+float _e181 = _group_0_binding_0_vs.time;
+float _e194 = _group_0_binding_0_vs.time;
+float alive_1 = ((1.0 + (0.12 * sin(((_e181 * 19.0) + (_e104 * 60.0))))) + (0.1 * sin(((_e194 * 31.0) + (_e113 * 40.0)))));
+float e_2 = length(vec2(((xs < 0.0) ? (-(xs) * 1.1) : (xs * 0.3)), y_2));
+light = (((((INK * exp(((-(e_2) * e_2) / (w_5 * w_5)))) * 1.7) * alive_1) + (((mix(hue_1, INK, 0.35) * exp((-(e_2) / (w_5 * 2.2)))) * 0.75) * alive_1)) + ((hue_1 * 0.1) / vec3((1.0 + ((e_2 * e_2) / ((w_5 * w_5) * 30.0))))));
+if ((a_10 > 0.0)) {
+local_10 = (a_10 < 1.35);
+} else {
+local_10 = false;
+}
+bool _e255 = local_10;
+if (_e255) {
+float _e268 = n(vec2((((y_2 / w_5) * 1.5) + (_e104 * 50.0)), ((x_5 * 4.0) + (_e113 * 70.0))));
+float _e281 = n(vec2((((y_2 / w_5) * 4.6) + (_e113 * 50.0)), ((x_5 * 13.0) + (_e104 * 30.0))));
+float left = max((1.0 - (a_10 * (0.75 + (0.9 * _e268)))), 0.0);
+float wide = (w_5 * (0.8 + (1.5 * a_10)));
+float in_ = exp(((-(y_2) * y_2) / (wide * wide)));
+vec3 _e301 = light;
+light = (_e301 + (((((mix(mix(hue_1, INK, ((left * left) * 0.75)), hue_1, a_10) * in_) * left) * left) * (0.16 + ((1.5 * _e268) * _e281))) * 1.15));
+vec3 _e319 = light;
+light = (_e319 + (((INK * exp(((-(y_2) * y_2) / (((w_5 * w_5) * 0.05) + (px_2 * px_2))))) * pow(left, 5.0)) * 0.5));
+vec2 cell = vec2((z_1 * 46.0), ((th_2 * 340.0) / big));
+float _e347 = hl((floor(cell) + vec2((fi_1 * 13.0))));
+float _e356 = hl((floor(cell) + vec2(3.0)));
+float _e361 = hl((floor(cell) + vec2(8.0)));
+vec2 at_3 = (((fract(cell) - vec2(0.5)) - ((vec2(_e356, _e361) - vec2(0.5)) * 0.5)) * vec2((span_1 / 46.0), ((rho_1 * big) / 340.0)));
+float grain = max((0.0011 * near_1), (px_2 * 0.6));
+vec3 _e381 = light;
+float _e414 = _group_0_binding_0_vs.time;
+light = (_e381 + (((((((mix(hue_1, INK, 0.6) * exp((-(dot(at_3, at_3)) / (grain * grain)))) * step(0.62, _e347)) * exp(((-(y_2) * y_2) / ((wide * wide) * 4.0)))) * max((1.0 - (a_10 / 1.35)), 0.0)) * smoothstep(0.0, 0.08, a_10)) * (0.5 + (0.5 * sin((((_e414 * 7.0) * _e347) + (_e347 * 90.0)))))) * 0.9));
+}
+vec3 _e430 = col_2;
+vec3 _e431 = light;
+col_2 = (_e430 + ((_e431 * side_1) * (0.3 + (0.8 * near_1))));
+}
+}
+vec3 _e442 = col_2;
+return _e442;
+}
+float shade(vec2 q_11, vec2 e, float m_2) {
+bool local_11 = false;
+float w_2 = 0.0;
+float way = 0.0;
+int i_9 = 0;
+float b_10 = -(dot(q_11, e));
+if (!((b_10 < -0.6))) {
+local_11 = (length((q_11 + (e * b_10))) > 0.68);
+} else {
+local_11 = true;
+}
+bool _e16 = local_11;
+if (_e16) {
+return 0.0;
+}
+vec4 _e18 = pose(m_2);
+vec2 _e19 = turned(q_11, _e18);
+vec2 _e20 = turned(e, _e18);
+float w0_ = (0.016 + (0.085 * max(0.02, (b_10 - 0.64))));
+float grow = exp((log(((0.016 + (0.085 * (b_10 + 0.64))) / w0_)) / 24.0));
+w_2 = (w0_ * sqrt(grow));
+bool loop_init_5 = true;
+while(true) {
+if (!loop_init_5) {
+int _e74 = i_9;
+i_9 = (_e74 + 1);
+}
+loop_init_5 = false;
+int _e47 = i_9;
+if ((_e47 < 24)) {
+} else {
+break;
+}
+{
+float _e50 = w_2;
+float _e61 = melt((_e19 + ((_e20 * (_e50 - 0.016)) / vec2(0.085))), 1456.0, _e18.z, _e18.w);
+float _e62 = w_2;
+float soft = min(_e62, 0.096);
+float _e65 = way;
+float _e67 = ease(soft, -(soft), _e61);
+float _e68 = w_2;
+way = (_e65 + (_e67 * _e68));
+float _e71 = w_2;
+w_2 = (_e71 * grow);
+}
+}
+float _e76 = way;
+return (1.0 - exp((((-(_e76) * log(grow)) / 0.085) / 0.024)));
+}
+vec3 scene(vec2 uv_1, float t_3, vec2 fc) {
+vec3 col_3 = vec3(0.0);
+float k_3 = -1.0;
+bool local_12 = false;
+bool local_13 = false;
+vec3 light_1 = vec3(0.0);
+bool local_14 = false;
+bool local_15 = false;
+vec2 c = vec2(0.0);
+float lit = 0.0;
+bool local_16 = false;
+bool local_17 = false;
+bool local_18 = false;
+float d_3 = 0.0;
+Held o_6 = Held(vec2(0.0), vec4(0.0), vec4(0.0), vec2(0.0), 0.0, 0.0, vec2(0.0));
+vec4 _e5 = _group_0_binding_0_vs.c1_;
+vec3 C1_1 = _e5.xyz;
+vec4 _e9 = _group_0_binding_0_vs.c2_;
+vec3 C2_1 = _e9.xyz;
+vec4 _e13 = _group_0_binding_0_vs.ink;
+vec3 INK_1 = _e13.xyz;
+vec3 W_1 = mix(INK_1, vec3(1.0), 0.6);
+float _e22 = _group_0_binding_0_vs.f.x;
+vec2 p_7 = (uv_1 / vec2(_e22));
+float _e28 = _group_0_binding_0_vs.bres.x;
+float _e34 = _group_0_binding_0_vs.bres.y;
+float hw_2 = ((0.5 * _e28) / _e34);
+float _e39 = _group_0_binding_0_vs.bres.y;
+float px_3 = (1.0 / _e39);
+float T_1 = _group_0_binding_0_vs.time;
+float beat = _group_0_binding_0_vs.bass;
+Now _e48 = moment();
+vec4 _e51 = _group_0_binding_0_vs.c0_;
+col_3 = (_e51.xyz * 0.55);
+float _e56 = rounds();
+float _e60 = ease(56.0, 84.0, _e48.t);
+float gone_1 = (1.5 * (_e56 + _e60));
+vec2 drift = vec2(((T_1 * 0.003) + gone_1), ((-(T_1) * 0.004) + (gone_1 * 0.2)));
+vec2 o_8 = (p_7 - (_e48.at.xy * _e48.near));
+vec3 _e79 = col_3;
+float _e91 = specks(((o_8 * exp((-0.22 * _e48.near))) + drift), 22.0, 0.002, px_3, 3.0);
+float _e105 = specks(((o_8 * exp((-0.5 * _e48.near))) + (drift * 1.8)), 13.0, 0.003, px_3, 9.0);
+col_3 = (_e79 + (mix(C1_1, INK_1, 0.5) * ((_e91 * 0.42) + (_e105 * 0.48))));
+if ((_e48.near < 0.98)) {
+bool loop_init_6 = true;
+while(true) {
+if (!loop_init_6) {
+float _e446 = k_3;
+k_3 = (_e446 + 1.0);
+}
+loop_init_6 = false;
+float _e116 = k_3;
+if ((_e116 < 5.5)) {
+} else {
+break;
+}
+{
+float _e119 = k_3;
+float _e120 = life(_e119);
+vec3 _e121 = seen(_e120, _e48);
+vec2 q0_3 = ((p_7 - _e121.xy) / vec2(_e121.z));
+float _e127 = k_3;
+float _e128 = who(_e127);
+if (!((abs(q0_3.x) > 0.74))) {
+local_12 = (abs(q0_3.y) > 0.5);
+} else {
+local_12 = true;
+}
+bool _e141 = local_12;
+if (!(_e141)) {
+bool _e145 = alone(_e128, _e48);
+local_13 = _e145;
+} else {
+local_13 = true;
+}
+bool _e147 = local_13;
+if (_e147) {
+continue;
+}
+vec2 _e148 = sway(q0_3, _e128);
+float ap = ((px_3 * 0.75) / _e121.z);
+light_1 = vec3(0.0);
+if ((_e120 < 2.05)) {
+float _e160 = ease(-0.62, -0.04, _e120);
+float _e163 = ease(0.04, 1.02, _e120);
+float _e167 = flesh(_e148, (23.0 * _e163), 1.0);
+float _e176 = n(((_e148 * 13.0) + vec2((_e128 * 3.0))));
+float d_8 = (_e167 + ((1.0 - _e160) * (0.052 + (0.05 * (_e176 - 0.5)))));
+float _e187 = ease(1.18, 1.62, _e120);
+float _e190 = ease(1.5, 2.02, _e120);
+float in_1 = smoothstep(ap, -(ap), d_8);
+float _e202 = n(((_e148 * 16.0) + vec2((T_1 * 0.3), (-(T_1) * 0.5))));
+float mist = (0.75 + (0.5 * _e202));
+vec3 _e207 = light_1;
+vec3 _e208 = skin(d_8);
+light_1 = (_e207 + ((((mix(_e208, ((mix(C1_1, W_1, 0.25) * 0.3) * mist), _e187) * in_1) * (1.0 - _e190)) * _e160) * _e160));
+vec3 _e222 = light_1;
+light_1 = (_e222 + (((((mix(C1_1, W_1, 0.45) * exp((-(abs(d_8)) / 0.006))) * _e187) * (1.0 - _e190)) * 0.8) * mist));
+vec3 _e239 = light_1;
+float _e249 = halo(d_8);
+light_1 = (_e239 + (((((mix(C1_1, W_1, (0.4 * exp((-(max(d_8, 0.0)) / 0.012)))) * _e249) * (1.0 - in_1)) * _e160) * (1.0 - _e190)) * (1.0 + (beat * 0.5))));
+}
+if ((_e120 > 1.1)) {
+local_14 = (_e120 < 3.4);
+} else {
+local_14 = false;
+}
+bool _e271 = local_14;
+if (_e271) {
+float _e272 = bones(_e148);
+float _e273 = loose(_e148, _e128);
+float _e277 = n((_e148 * 70.0));
+float left_1 = (1.0 - smoothstep(-0.07, 0.05, ((_e120 - _e273) + (0.1 * (_e277 - 0.5)))));
+float _e293 = ease(1.04, 1.32, _e120);
+float in_2 = ((smoothstep(ap, -(ap), _e272) * left_1) * _e293);
+vec3 _e295 = light_1;
+vec3 _e296 = light_1;
+light_1 = (_e295 + ((W_1 - _e296) * in_2));
+vec3 _e300 = light_1;
+float _e310 = halo(_e272);
+float _e312 = loose(_e148, _e128);
+float _e329 = ease(1.35, 2.0, _e120);
+light_1 = (_e300 + ((((((mix(C1_1, W_1, (0.4 * exp((-(max(_e272, 0.0)) / 0.012)))) * _e310) * (1.0 - smoothstep(-0.16, 0.1, (_e120 - _e312)))) * (1.0 - smoothstep(ap, -(ap), _e272))) * 0.8) * _e329) * (1.0 + (beat * 0.5))));
+}
+if ((_e120 > 2.9)) {
+float _e341 = ease(3.1, 4.9, _e120);
+float m_6 = (_e341 * (1.0 - smoothstep(5.2, 5.95, _e120)));
+float tip = (-0.2 * m_6);
+vec2 v_7 = vec2(((q0_3.x * cos(tip)) + (q0_3.y * sin(tip))), (((q0_3.y * cos(tip)) - (q0_3.x * sin(tip))) / mix(1.0, 0.4, m_6)));
+float r_6 = length(v_7);
+float a_11 = ((atan(v_7.y, v_7.x) - (log((0.56 / (r_6 + 0.02))) * 7.6)) - (0.95 * max((_e120 - 2.9), 0.0)));
+float arm_1 = (0.5 + (0.5 * cos((2.0 * a_11))));
+vec3 _e395 = light_1;
+light_1 = (_e395 + (((((((mix(C1_1, C2_1, smoothstep(0.1, 0.42, r_6)) * (0.1 + ((0.3 * arm_1) * arm_1))) * exp((-(r_6) * 4.2))) * smoothstep(0.62, 0.3, r_6)) + ((mix(C1_1, W_1, 0.75) * exp(((-(r_6) * r_6) * 150.0))) * 0.75)) + ((mix(C1_1, W_1, 0.3) * exp((-(r_6) * 13.0))) * 0.34)) * m_6) * (1.0 + (beat * 0.7))));
+}
+vec3 _e443 = col_3;
+vec3 _e444 = light_1;
+col_3 = (_e443 + _e444);
+}
+}
+}
+vec2 O = vec2((hw_2 * 0.5), 0.0);
+float calm = (1.0 - (0.5 * exp(-(dot((p_7 * vec2(2.1, 4.0)), (p_7 * vec2(2.1, 4.0)))))));
+float quick_2 = max((hw_2 / 0.9), 1.0);
+vec2 F_2 = vec2((-(hw_2) - 0.85), -0.2);
+float rushed = clamp(((_e48.t - 50.0) / 36.0), 0.0, 1.0);
+vec3 _e485 = col_3;
+float _e493 = clock();
+float _e496 = rounds();
+float _e500 = ease(50.0, 86.0, _e48.t);
+vec3 _e514 = stars(p_7, F_2, px_3, length(vec2(((2.0 * hw_2) + 0.85), 0.7)), (((_e493 * 0.07) + (22.0 * (_e496 + _e500))) * quick_2), ((0.07 + ((3.67 * rushed) * (1.0 - rushed))) * quick_2));
+col_3 = (_e485 + (_e514 * mix(calm, 1.0, 0.4)));
+if ((_e48.t > 56.0)) {
+local_15 = (_e48.t < 87.0);
+} else {
+local_15 = false;
+}
+bool _e529 = local_15;
+if (_e529) {
+vec2 v_8 = (p_7 - F_2);
+float rho_2 = length(v_8);
+float th_3 = atan(v_8.y, v_8.x);
+float edge_2 = length(vec2(((2.0 * hw_2) + 0.85), 0.7));
+float to = (edge_2 - rho_2);
+float _e552 = ease(0.0, 1.5, ((((_e48.t - 56.5) * 0.6) * quick_2) - to));
+float _e562 = ease(0.0, 1.5, ((((_e48.t - 71.0) * 0.5) * quick_2) - to));
+float there = (_e552 * (1.0 - _e562));
+if ((there > 0.0)) {
+c = vec2(((log(rho_2) * 3.4) + (T_1 * 0.05)), (th_3 * 3.4));
+vec2 _e578 = c;
+vec2 _e579 = c;
+float _e585 = n(((_e579 * 2.1) + vec2(3.0)));
+vec2 _e586 = c;
+float _e592 = n(((_e586 * 2.1) + vec2(17.0)));
+c = (_e578 + ((vec2(_e585, _e592) - vec2(0.5)) * 0.9));
+vec2 _e600 = c;
+float _e603 = fbm((_e600 * 1.5));
+vec2 _e604 = c;
+float _e610 = fbm(((_e604 * 3.7) + vec2(5.0)));
+float top_2 = smoothstep(0.02, 0.3, th_3);
+float bot_1 = (smoothstep(0.0, -0.14, th_3) * 0.7);
+float thread = (1.0 - abs(((2.0 * _e610) - 1.0)));
+float cloud = (((top_2 + bot_1) * smoothstep(0.3, 0.72, _e603)) * (0.3 + (((1.15 * thread) * thread) * _e610)));
+vec3 _e638 = col_3;
+vec2 _e639 = c;
+float _e645 = n(((_e639 * 1.1) + vec2(40.0)));
+col_3 = (_e638 + (((((mix(C1_1, C2_1, (smoothstep(0.4, 0.62, _e645) * 0.8)) * cloud) * 0.85) + ((((mix(C1_1, INK_1, 0.6) * cloud) * cloud) * cloud) * 0.5)) * there) * calm));
+}
+vec3 _e666 = col_3;
+vec3 _e668 = comets(p_7, F_2, px_3, _e48.t, edge_2, quick_2);
+col_3 = (_e666 + ((_e668 * mix(calm, 1.0, 0.4)) * (1.0 + (beat * 0.4))));
+}
+if ((_e48.t > 71.0)) {
+local_16 = (_e48.t < 98.0);
+} else {
+local_16 = false;
+}
+bool _e690 = local_16;
+if (_e690) {
+vec2 L = vec2((hw_2 + 0.16), 0.64);
+vec2 v_9 = (L - p_7);
+float rho_3 = length(v_9);
+float on = ((((_e48.t - 72.0) * 0.5) * quick_2) + 0.3);
+float off = ((((_e48.t - 86.5) * 0.5) * quick_2) + 0.3);
+float _e716 = ease(0.0, 1.5, (on - rho_3));
+float _e720 = ease(0.0, 1.5, (off - rho_3));
+float there_1 = (_e716 * (1.0 - _e720));
+float mid_1 = length((L - _e48.at.xy));
+float _e731 = ease(0.0, 1.5, (on - mid_1));
+float _e735 = ease(0.0, 1.5, (off - mid_1));
+lit = (_e731 * (1.0 - _e735));
+if ((there_1 > 0.0)) {
+vec2 e_3 = (v_9 / vec2(rho_3));
+vec2 o_9 = (L - O);
+float th_4 = (atan(v_9.y, v_9.x) - atan(o_9.y, o_9.x));
+float _e758 = n(vec2(((th_4 * 9.0) + 20.0), (T_1 * 0.11)));
+float _e768 = n(vec2(((th_4 * 24.0) + 50.0), ((T_1 * 0.17) + 5.0)));
+float _e778 = n(vec2(((th_4 * 70.0) + 90.0), ((T_1 * 0.23) + 9.0)));
+float shafts = (0.34 + ((1.05 * smoothstep(0.25, 0.8, ((_e758 * 0.5) + (_e768 * 0.5)))) * (0.75 + (0.45 * _e778))));
+float wide_1 = (exp(-(pow((abs((th_4 + 0.02)) / 0.4), 3.0))) * (0.72 + (0.5 * exp(((-(th_4) * th_4) * 45.0)))));
+float fall = ((1.5 * exp((-(rho_3) * 1.0))) + (0.3 * exp(((-(rho_3) * rho_3) * 6.0))));
+float _e838 = specks((p_7 - vec2((T_1 * 0.011), (T_1 * 0.016))), 30.0, 0.002, px_3, 51.0);
+float _e848 = specks((p_7 - vec2((T_1 * 0.02), (T_1 * 0.027))), 15.0, 0.0028, px_3, 61.0);
+float mote = (_e838 + _e848);
+vec2 P_1 = ((p_7 - _e48.at.xy) / vec2(_e48.at.z));
+vec2 _e860 = about(P_1, vec2(0.0), _e48.roll);
+vec2 _e864 = about(e_3, vec2(0.0), _e48.roll);
+float _e866 = shade(_e860, _e864, _e48.m);
+float dark = (_e866 * smoothstep(1.7, 0.3, length(P_1)));
+float I = (((((wide_1 * fall) * shafts) * (1.0 - (0.88 * dark))) * there_1) * (1.0 + (beat * 0.35)));
+float near_2 = exp((-(rho_3) * 1.7));
+vec3 _e889 = col_3;
+col_3 = (_e889 + ((((mix(mix(C1_1, C2_1, (smoothstep(0.3, 0.7, _e768) * 0.6)), INK_1, clamp(((near_2 * 1.1) + (I * 0.6)), 0.0, 1.0)) * I) * 1.15) + (((INK_1 * mote) * I) * 0.9)) * mix(1.0, calm, 0.5)));
+}
+}
+vec2 q0_4 = ((p_7 - _e48.at.xy) / vec2(_e48.at.z));
+if ((_e48.t >= 49.0)) {
+local_17 = (abs(q0_4.x) < 0.74);
+} else {
+local_17 = false;
+}
+bool _e935 = local_17;
+if (_e935) {
+local_18 = (abs(q0_4.y) < 0.74);
+} else {
+local_18 = false;
+}
+bool _e943 = local_18;
+if (_e943) {
+float _e949 = ease(58.0, 94.0, _e48.t);
+vec2 _e951 = sway(q0_4, mix(_e48.a, _e48.b, _e949));
+vec2 _e955 = about(_e951, vec2(0.0), _e48.roll);
+if ((_e48.t < 55.6)) {
+float _e969 = pace((((_e48.t - 56.0) + 7.0) / 7.0));
+float _e970 = ease(0.04, 1.02, _e969);
+float _e976 = ease(53.6, 55.6, _e48.t);
+float _e979 = flesh(_e955, (23.0 * _e970), (1.0 - _e976));
+d_3 = _e979;
+} else {
+float which = clamp(roundEven(_e48.m), 1.0, 2.0);
+float r_7 = (_e48.m - which);
+float its = smoothstep(0.1, 0.05, abs(r_7));
+if ((its < 1.0)) {
+float _e994 = one(_e955, _e48.m);
+d_3 = _e994;
+}
+if ((its > 0.0)) {
+if ((which < 1.5)) {
+Held _e1001 = standing(_e955, _e48.t, r_7);
+o_6 = _e1001;
+} else {
+Held _e1003 = hanging(_e955, _e48.t, r_7);
+o_6 = _e1003;
+}
+Held _e1004 = o_6;
+float _e1007 = jointed(_e1004, (which > 1.5));
+float _e1008 = d_3;
+d_3 = ((its >= 1.0) ? _e1007 : mix(_e1008, _e1007, its));
+}
+}
+float ap_1 = ((px_3 * 0.75) / _e48.at.z);
+float _e1019 = d_3;
+float in_3 = smoothstep(ap_1, -(ap_1), _e1019);
+vec3 _e1021 = col_3;
+float _e1022 = d_3;
+float _e1032 = d_3;
+float _e1033 = halo(_e1032);
+float _e1038 = lit;
+float _e1048 = hush();
+col_3 = (_e1021 + (((((mix(C1_1, W_1, (0.4 * exp((-(max(_e1022, 0.0)) / 0.012)))) * _e1033) * (1.0 - in_3)) * mix(1.0, 0.6, _e1038)) * (1.0 + (beat * 0.5))) * _e1048));
+vec3 _e1051 = col_3;
+float _e1052 = d_3;
+vec3 _e1053 = skin(_e1052);
+float _e1066 = lit;
+col_3 = mix(_e1051, (_e1053 * mix(1.0, clamp(((0.93 + (_e955.y * 0.25)) + (_e955.x * 0.1)), 0.78, 1.0), _e1066)), in_3);
+}
+vec3 _e1071 = col_3;
+return _e1071;
+}
+void main() {
+uint v = uint(gl_VertexID);
+uint ii = (uint(gl_InstanceID) + first_instance);
+DO o_1 = DO(vec4(0.0), vec2(0.0), vec3(0.0), vec3(0.0));
+bool local = false;
+bool local_1 = false;
+bool local_2 = false;
+bool local_3 = false;
+bool local_4 = false;
+bool local_5 = false;
+vec2 b = vec2(0.0);
+vec2 q = vec2(0.0);
+bool local_6 = false;
+o_1.pos = vec4(2.0, 2.0, 2.0, 1.0);
+Now _e9 = moment();
+uint k_8 = (ii % DOTS);
+float seat = (float((ii / DOTS)) + 1.0);
+float _e17 = life(seat);
+float _e18 = who(seat);
+if (!((_e9.near > 0.98))) {
+bool _e25 = alone(_e18, _e9);
+local = _e25;
+} else {
+local = true;
+}
+bool _e27 = local;
+if (!(_e27)) {
+local_1 = (_e17 > 5.98);
+} else {
+local_1 = true;
+}
+bool _e34 = local_1;
+if (!(_e34)) {
+local_2 = (_e17 < 1.1);
+} else {
+local_2 = true;
+}
+bool _e41 = local_2;
+if (!(_e41)) {
+if ((seat < 1.5)) {
+local_4 = ((k_8 % 3u) != 0u);
+} else {
+local_4 = false;
+}
+bool _e54 = local_4;
+local_3 = _e54;
+} else {
+local_3 = true;
+}
+bool _e56 = local_3;
+if (_e56) {
+DO _e57 = o_1;
+gl_Position = _e57.pos;
+_vs2fs_location0 = _e57.uv;
+_vs2fs_location1 = _e57.col;
+_vs2fs_location2 = _e57.r;
+return;
+}
+uvec2 at_4 = uvec2(((k_8 % 512u) * 4u), (1440u + (k_8 / 512u)));
+vec4 _e69 = texelFetch(_group_0_binding_2_vs, ivec2(at_4), 0);
+vec4 _e79 = texelFetch(_group_0_binding_2_vs, ivec2((at_4 + uvec2(1u, 0u))), 0);
+float x_6 = ((_e69.x * 65280.0) + (_e79.x * 255.0));
+vec4 _e90 = texelFetch(_group_0_binding_2_vs, ivec2((at_4 + uvec2(2u, 0u))), 0);
+vec4 _e100 = texelFetch(_group_0_binding_2_vs, ivec2((at_4 + uvec2(3u, 0u))), 0);
+float y_3 = ((_e90.x * 65280.0) + (_e100.x * 255.0));
+vec2 b0_ = (((vec2(x_6, y_3) / vec2(65535.0)) - vec2(0.5)) * FRAME);
+float _e114 = loose(b0_, _e18);
+float age = (_e17 - _e114);
+if ((age < -0.14)) {
+local_5 = (seat > 1.5);
+} else {
+local_5 = false;
+}
+bool _e123 = local_5;
+if (_e123) {
+DO _e124 = o_1;
+gl_Position = _e124.pos;
+_vs2fs_location0 = _e124.uv;
+_vs2fs_location1 = _e124.col;
+_vs2fs_location2 = _e124.r;
+return;
+}
+float fk = float(k_8);
+float _e129 = hl(vec2(fk, (3.0 + _e18)));
+float _e133 = hl(vec2(fk, (17.0 + _e18)));
+float _e137 = hl(vec2(fk, (41.0 + _e18)));
+float _e141 = hl(vec2(fk, (73.0 + _e18)));
+float gauss = ((((_e129 + _e133) + _e137) - 1.5) * 1.15);
+float T_2 = _group_0_binding_0_vs.time;
+float free = max(age, 0.0);
+float _e161 = ease((0.34 + (0.2 * _e129)), (2.12 + (0.2 * _e141)), free);
+vec2 _e162 = sway(b0_, _e18);
+b = _e162;
+float _e170 = n(((b0_ * 5.0) + vec2((T_2 * 0.16), _e18)));
+float _e179 = n(((b0_ * 5.0) + vec2((_e18 + 30.0), (T_2 * 0.16))));
+vec2 flow = (vec2(_e170, _e179) - vec2(0.5));
+vec2 scatter = (vec2((_e129 - 0.5), (_e133 - 0.5)) * (0.4 + ((1.6 * _e137) * _e137)));
+vec2 _e195 = b;
+b = (_e195 + (((((scatter * 0.034) + (flow * 0.13)) + (normalize((b0_ + vec2(0.16, 0.0))) * 0.05)) * smoothstep(0.0, 0.9, free)) + (((vec2(0.035, -0.05) * free) * smoothstep(0.0, 0.35, b0_.x)) * (1.0 - _e161))));
+vec2 _e227 = b;
+float r0_ = length(_e227);
+float _e230 = b.y;
+float _e232 = b.x;
+float a0_ = atan(_e230, _e232);
+float side_2 = ((b0_.x < -0.02) ? ((a0_ > 0.0) ? 3.1415927 : -3.1415927) : 0.0);
+float rank = ((fk + 0.5) / 8192.0);
+float core = step(_e141, 0.24);
+float R = mix((0.035 + ((0.495 * pow(rank, 0.66)) * (1.0 + (0.075 * gauss)))), ((0.12 * abs(gauss)) * (0.3 + _e133)), core);
+float wind = (log((0.56 / (R + 0.02))) * 7.6);
+float spread = ((gauss * mix(0.3, 0.7, smoothstep(0.2, 0.03, R))) + (((_e133 - 0.5) * step(0.86, _e129)) * 3.0));
+float spin = ((0.95 * max((_e17 - 2.9), 0.0)) * _e161);
+float a_12 = (mix(a0_, (side_2 + spread), _e161) + ((wind + (spin * (1.0 + (0.25 * smoothstep(0.3, 0.0, R))))) * _e161));
+float out_ = (max((_e17 - 5.2), 0.0) / 0.75);
+float _e325 = _group_0_binding_0_vs.bass;
+float r_8 = ((mix(r0_, R, _e161) * (1.0 + ((0.5 * out_) * out_))) * (1.0 + ((0.05 * _e325) * sin(((a_12 * 2.0) + (r0_ * 20.0))))));
+float flat_ = mix(1.0, 0.4, smoothstep(0.0, 0.62, _e161));
+q = vec2((cos(a_12) * r_8), (((sin(a_12) * r_8) * flat_) + (((((_e137 + _e133) - 1.0) * 0.05) * exp((-(R) * 9.0))) * _e161)));
+float tip_1 = (-0.2 * _e161);
+float _e366 = q.x;
+float _e370 = q.y;
+float _e375 = q.x;
+float _e379 = q.y;
+q = vec2(((_e366 * cos(tip_1)) - (_e370 * sin(tip_1))), ((_e375 * sin(tip_1)) + (_e379 * cos(tip_1))));
+vec3 _e384 = seen(_e17, _e9);
+float off_1 = (((_e17 - 1.14) - (0.42 * _e141)) * 1.36);
+if ((seat < 1.5)) {
+if (!((off_1 < 0.0))) {
+local_6 = (off_1 > 0.6);
+} else {
+local_6 = true;
+}
+bool _e402 = local_6;
+if (_e402) {
+DO _e403 = o_1;
+gl_Position = _e403.pos;
+_vs2fs_location0 = _e403.uv;
+_vs2fs_location1 = _e403.col;
+_vs2fs_location2 = _e403.r;
+return;
+}
+vec2 _e404 = sway(b0_, _e18);
+q = (((_e404 + (vec2((_e129 - 0.5), (_e133 - 0.5)) * 0.07)) + ((flow * 0.25) * off_1)) + ((vec2(0.0, (0.16 + (0.22 * _e137))) * off_1) * (1.0 + off_1)));
+}
+vec2 _e429 = q;
+vec2 p_8 = (_e384.xy + (_e429 * _e384.z));
+float _e436 = _group_0_binding_0_vs.bres.y;
+float px_4 = (1.0 / _e436);
+float z_2 = ((_e141 * _e141) * _e141);
+float _e459 = _group_0_binding_0_vs.bass;
+float size_1 = (((((0.00056 + ((0.0015 * z_2) * z_2)) + (0.00032 * _e137)) * mix(1.0, 0.82, _e161)) * (_e384.z / 0.36)) * (1.0 + (0.35 * _e459)));
+float rad = max(size_1, (px_4 * 0.62));
+float glow_1 = ((fract((_e129 * 37.0)) > 0.8) ? 0.16 : 0.0);
+float far_3 = max((rad + px_4), (rad * ((glow_1 > 0.0) ? 5.5 : 1.0)));
+vec2 corner = ((vec2(float((v & 1u)), float((v >> 1u))) * 2.0) - vec2(1.0));
+vec2 w_6 = (p_8 + (corner * far_3));
+float _e502 = _group_0_binding_0_vs.bass;
+float _e512 = _group_0_binding_0_vs.bres.y;
+float _e516 = _group_0_binding_0_vs.bres.x;
+vec2 fcl = (((2.0 * w_6) / vec2((1.0 - (_e502 * 0.05)))) * vec2((_e512 / _e516), 1.0));
+vec2 _e529 = _group_0_binding_0_vs.bres;
+float _e533 = _group_0_binding_0_vs.p0_;
+float _e536 = _group_0_binding_0_vs.p1_;
+vec2 _e541 = _group_0_binding_0_vs.res;
+o_1.pos = vec4((((((((fcl * 0.5) + vec2(0.5)) * _e529) - vec2(_e533, _e536)) / _e541) * 2.0) - vec2(1.0)), 0.0, 1.0);
+o_1.uv = (corner * far_3);
+o_1.r = vec3(rad, glow_1, px_4);
+vec4 _e557 = _group_0_binding_0_vs.ink;
+vec3 W_2 = mix(_e557.xyz, vec3(1.0), 0.6);
+vec4 _e565 = _group_0_binding_0_vs.c1_;
+vec4 _e569 = _group_0_binding_0_vs.c2_;
+vec3 tint = mix(_e565.xyz, _e569.xyz, (smoothstep(0.12, 0.5, r_8) * step(0.35, _e133)));
+float white = mix(1.0, (0.3 + ((0.7 * _e137) * smoothstep(0.55, 0.05, r_8))), smoothstep(2.6, 4.4, _e17));
+float here = ((seat < 1.5) ? (smoothstep(0.0, 0.08, off_1) * smoothstep(0.6, 0.15, off_1)) : smoothstep(-0.14, 0.02, age));
+float lit_1 = (((here * (1.0 - smoothstep(0.0, 1.0, out_))) * min(1.0, ((size_1 / rad) * 1.35))) * (0.62 + (0.38 * sin(((T_2 * (0.7 + (_e129 * 1.6))) + (_e133 * 40.0))))));
+float _e633 = hush();
+o_1.col = (((mix(tint, W_2, white) * lit_1) * _e633) * mix(0.95, (0.62 + (0.5 * z_2)), _e161));
+DO _e642 = o_1;
+gl_Position = _e642.pos;
+_vs2fs_location0 = _e642.uv;
+_vs2fs_location1 = _e642.col;
+_vs2fs_location2 = _e642.r;
+return;
+}
+//==
+#version 300 es
+precision highp float;
+precision highp int;
+struct G {
+vec2 res;
+vec2 bres;
+vec4 c0_;
+vec4 c1_;
+vec4 c2_;
+vec4 f;
+vec4 ink;
+float time;
+float kick;
+float bass;
+float mid;
+float high;
+float dither;
+float oct;
+float qf;
+float light;
+float calm;
+float grain;
+float gy;
+float ppp;
+float gt;
+float drift;
+float pic;
+float vstep;
+float vgo;
+float since;
+float side;
+float win;
+float p0_;
+float p1_;
+float p2_;
+};
+struct VO {
+vec4 pos;
+vec2 uv;
+};
+struct Now {
+float t;
+float a;
+float b;
+float near;
+float m;
+float roll;
+vec3 from;
+vec3 at;
+};
+struct DO {
+vec4 pos;
+vec2 uv;
+vec3 col;
+vec3 r;
+};
+struct Held {
+vec2 q;
+vec4 arms;
+vec4 legs;
+vec2 up;
+float head;
+float k;
+vec2 grip;
+};
+const bool VIG = false;
+const uint DOTS = 8192u;
+const uint POINTS = 40960u;
+const vec2 FRAME = vec2(1.28, 0.8);
+const vec4 HANDS[54] = vec4[54](vec4(-0.1945, -0.0406, -1.8675, 1.0), vec4(0.1968, -0.0393, -1.2217, -1.0), vec4(-0.0583, -0.0352, -1.4661, 1.0), vec4(0.0551, -0.0209, -1.2217, 1.0), vec4(0.023, -0.0468, -0.1571, 1.0), vec4(-0.0399, -0.1379, -0.5585, 1.0), vec4(0.0757, -0.006, 0.0698, 1.0), vec4(0.0874, 0.0072, 0.0698, 1.0), vec4(0.0702, -0.0079, 0.0599, 1.0), vec4(0.082, -0.0004, 0.0425, 1.0), vec4(0.0625, -0.0099, 0.0501, 1.0), vec4(0.074, -0.008, 0.0152, 1.0), vec4(0.0576, -0.0118, 0.0402, 1.0), vec4(0.0686, -0.0156, -0.0121, 1.0), vec4(0.049, -0.0136, 0.0304, 1.0), vec4(0.059, -0.023, -0.0395, 1.0), vec4(0.0413, -0.0144, 0.0205, 1.0), vec4(0.0501, -0.0293, -0.0668, 1.0), vec4(0.043, -0.0168, 0.0106, 1.0), vec4(0.0502, -0.0371, -0.0941, 1.0), vec4(0.0405, -0.0175, 0.0008, 1.0), vec4(0.0459, -0.0432, -0.1214, 1.0), vec4(0.0356, -0.0182, -0.0091, 1.0), vec4(0.0388, -0.0493, -0.1487, 1.0), vec4(0.037, -0.0197, -0.019, 1.0), vec4(0.0376, -0.056, -0.1761, 1.0), vec4(0.0339, -0.0205, -0.0288, 1.0), vec4(0.0317, -0.0619, -0.2034, 1.0), vec4(0.032, -0.0219, -0.0387, 1.0), vec4(0.0267, -0.0683, -0.2307, 1.0), vec4(0.0345, -0.0237, -0.0486, 1.0), vec4(0.0258, -0.0749, -0.258, 1.0), vec4(0.032, -0.0249, -0.0584, 1.0), vec4(0.0196, -0.0808, -0.2853, 1.0), vec4(0.033, -0.0274, -0.0683, 1.0), vec4(0.0166, -0.0877, -0.3126, 1.0), vec4(0.0294, -0.0286, -0.0782, 1.0), vec4(0.0088, -0.0932, -0.34, 1.0), vec4(0.0287, -0.0305, -0.088, 1.0), vec4(0.0036, -0.0992, -0.3673, 1.0), vec4(0.0276, -0.0323, -0.0979, 1.0), vec4(-0.0022, -0.1049, -0.3946, 1.0), vec4(0.0304, -0.0351, -0.1078, 1.0), vec4(-0.0044, -0.1114, -0.4219, 1.0), vec4(0.0291, -0.0371, -0.1176, 1.0), vec4(-0.0109, -0.1168, -0.4492, 1.0), vec4(0.0274, -0.0391, -0.1275, 1.0), vec4(-0.0181, -0.1221, -0.4766, 1.0), vec4(0.027, -0.0418, -0.1373, 1.0), vec4(-0.0241, -0.1277, -0.5039, 1.0), vec4(0.0248, -0.044, -0.1472, 1.0), vec4(-0.0321, -0.1326, -0.5312, 1.0), vec4(0.023, -0.0468, -0.1571, 1.0), vec4(-0.0399, -0.1379, -0.5585, 1.0));
+const vec4 UP[20] = vec4[20](vec4(-0.135, -0.071, 0.135, 0.441), vec4(-0.083, 0.315, 0.081, 0.525), vec4(-0.213, 0.081, -0.021, 0.351), vec4(-0.279, -0.131, -0.077, 0.197), vec4(0.019, 0.081, 0.217, 0.351), vec4(0.077, -0.129, 0.283, 0.199), vec4(-0.131, -0.309, 0.041, 0.077), vec4(-0.135, -0.607, 0.015, -0.167), vec4(-0.039, -0.307, 0.139, 0.077), vec4(-0.013, -0.605, 0.139, -0.165), vec4(1024.5, 800.5, 1889.5, 1058.5), vec4(1690.5, 1058.5, 1322.5, 1058.5), vec4(1788.5, 1058.5, 1425.5, 1058.5), vec4(1662.5, 800.5, 1507.5, 800.5), vec4(1848.5, 800.5, 1584.5, 800.5), vec4(-0.0861, 0.2889, 0.0859, 0.2889), vec4(-0.1503, 0.139, 0.1508, 0.1395), vec4(-0.0431, 0.0069, 0.0429, 0.0069), vec4(-0.06, -0.2375, 0.0679, -0.2368), vec4(0.0019, 0.3709, 0.0, 0.0));
+const vec4 HUNG[20] = vec4[20](vec4(-0.165, -0.037, 0.107, 0.421), vec4(-0.257, 0.269, -0.025, 0.465), vec4(-0.127, 0.091, 0.035, 0.371), vec4(-0.131, -0.131, 0.015, 0.209), vec4(-0.083, 0.097, 0.067, 0.381), vec4(-0.065, -0.117, 0.127, 0.213), vec4(-0.085, -0.257, 0.107, 0.129), vec4(-0.103, -0.577, 0.107, -0.117), vec4(-0.071, -0.237, 0.175, 0.135), vec4(-0.023, -0.559, 0.175, -0.097), vec4(1369.5, 800.5, 1024.5, 1246.5), vec4(1607.5, 1058.5, 1149.5, 1058.5), vec4(1530.5, 1058.5, 1224.5, 1058.5), vec4(1750.5, 800.5, 1262.5, 800.5), vec4(1024.5, 1058.5, 1161.5, 800.5), vec4(-0.0311, 0.3084, -0.0149, 0.3173), vec4(-0.0681, 0.1496, -0.0039, 0.1545), vec4(0.01, 0.0575, 0.0193, 0.064), vec4(0.0374, -0.1864, 0.1043, -0.1664), vec4(-0.102, 0.3523, 0.0, 0.0));
+smooth in vec2 _vs2fs_location0;
+flat in vec3 _vs2fs_location1;
+flat in vec3 _vs2fs_location2;
+layout(location = 0) out vec4 _fs2p_location0;
+float fmod(float a, float b_1) {
+return (a - (b_1 * floor((a / b_1))));
+}
+float h(vec2 p) {
+return fract((sin(dot(p, vec2(127.1, 311.7))) * 43758.547));
+}
+float hl(vec2 i_3) {
+uint x = 0u;
+uvec2 q_12 = uvec2(ivec2(i_3));
+x = ((q_12.x * 1597334677u) ^ (q_12.y * 3812015801u));
+uint _e11 = x;
+uint _e12 = x;
+x = ((_e11 ^ (_e12 >> 16u)) * 2246822519u);
+uint _e18 = x;
+uint _e19 = x;
+x = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+uint _e25 = x;
+uint _e26 = x;
+x = (_e25 ^ (_e26 >> 16u));
+uint _e30 = x;
+return (float((_e30 >> 8u)) * 5.9604645e-8);
+}
+float n(vec2 p_1) {
+vec2 f = vec2(0.0);
+vec2 i_10 = floor(p_1);
+f = fract(p_1);
+vec2 _e4 = f;
+vec2 _e5 = f;
+vec2 _e7 = f;
+f = ((_e4 * _e5) * (vec2(3.0) - (2.0 * _e7)));
+float _e14 = hl(i_10);
+float _e19 = hl((i_10 + vec2(1.0, 0.0)));
+float _e21 = f.x;
+float _e27 = hl((i_10 + vec2(0.0, 1.0)));
+float _e32 = hl((i_10 + vec2(1.0, 1.0)));
+float _e34 = f.x;
+float _e37 = f.y;
+return mix(mix(_e14, _e19, _e21), mix(_e27, _e32, _e34), _e37);
+}
+float ease(float a_2, float b_2, float x_1) {
+float u_1 = clamp(((x_1 - a_2) / (b_2 - a_2)), 0.0, 1.0);
+return (((u_1 * u_1) * u_1) * ((u_1 * ((u_1 * 6.0) - 15.0)) + 10.0));
+}
+float pace(float u) {
+return (u - (0.115 * sin((6.2831855 * u))));
+}
+bool alone(float id, Now w_1) {
+bool local_7 = false;
+bool local_8 = false;
+if ((w_1.t >= 49.0)) {
+if (!((id == w_1.a))) {
+local_8 = (id == w_1.b);
+} else {
+local_8 = true;
+}
+bool _e15 = local_8;
+local_7 = _e15;
+} else {
+local_7 = false;
+}
+bool _e17 = local_7;
+return _e17;
+}
+float loose(vec2 b_3, float id_1) {
+float _e20 = n(((b_3 * 11.0) + vec2((id_1 * 7.3))));
+return ((2.68 - (0.52 * smoothstep(0.06, 0.5, length((b_3 - vec2(-0.2, 0.06)))))) + (0.34 * (_e20 - 0.5)));
+}
+vec2 about(vec2 q_3, vec2 o_3, float a_3) {
+vec2 v_2 = (q_3 - o_3);
+return (o_3 + vec2(((v_2.x * cos(a_3)) + (v_2.y * sin(a_3))), ((v_2.y * cos(a_3)) - (v_2.x * sin(a_3)))));
+}
+vec4 pose(float m) {
+float j_1 = clamp(floor(m), 0.0, 2.0);
+float k_4 = (m - j_1);
+float turn = (1.5707964 * ((j_1 < 0.5) ? k_4 : ((j_1 < 1.5) ? 1.0 : (1.0 - k_4))));
+return vec4(cos(turn), sin(turn), ((j_1 * 24.0) + (k_4 * 23.0)), (((j_1 * 24.0) + min(floor((k_4 * 23.0)), 22.0)) + 1.0));
+}
+vec2 turned(vec2 q_6, vec4 o_4) {
+return vec2(((q_6.x * o_4.x) - (q_6.y * o_4.y)), ((q_6.x * o_4.y) + (q_6.y * o_4.x)));
+}
+float melded(float a_6, float b_5, float k_2) {
+float m_3 = (max((k_2 - abs((a_6 - b_5))), 0.0) / k_2);
+return (min(a_6, b_5) - (((m_3 * m_3) * k_2) * 0.25));
+}
+vec4 part(int i_5, bool hung) {
+return (hung ? HUNG[i_5] : UP[i_5]);
+}
+Held standing(vec2 q0_1, float t, float r_2) {
+vec2 q_9 = vec2(0.0);
+float _e5 = ease(61.6, 64.8, t);
+float _e8 = ease(70.2, 74.0, t);
+float w_3 = (_e5 * (1.0 - _e8));
+float _e14 = ease(61.8, 66.4, t);
+float _e17 = ease(68.4, 74.0, t);
+float open = (_e14 - _e17);
+float b_7 = (t * 1.3);
+vec2 _e28 = about(q0_1, vec2(0.0), (max(-(r_2), 0.0) * 0.87));
+q_9 = _e28;
+float _e31 = q_9.x;
+float _e39 = q_9.y;
+float _e44 = q_9.y;
+q_9.x = (_e31 / (1.0 + (((w_3 * 0.026) * sin((t * 1.7))) * exp(((-((_e39 - 0.2)) * (_e44 - 0.2)) * 70.0)))));
+float _e56 = q_9.x;
+float _e66 = q_9.y;
+float _e68 = q_9.y;
+q_9.x = (_e56 - (((w_3 * 0.13) * sin(((b_7 * 0.6) + 0.4))) * ((_e66 * _e68) - 0.06)));
+vec4 arms = vec4(((-0.58 * open) - ((w_3 * 0.12) * sin(b_7))), ((0.1 * open) - ((w_3 * 0.2) * sin((b_7 - 0.9)))), ((0.5 * open) + ((w_3 * 0.12) * sin((b_7 + 0.6)))), ((-0.04 * open) + ((w_3 * 0.2) * sin((b_7 - 0.4)))));
+vec4 tread = (vec4(0.5) + (0.5 * sin((vec4((b_7 * 0.85)) + vec4(0.6, 3.5, -0.1, 2.8)))));
+vec4 legs = (w_3 * vec4((-0.02 - (0.15 * tread.x)), (0.02 + (0.22 * tread.z)), (0.02 + (0.15 * tread.y)), (-0.02 - (0.22 * tread.w))));
+vec2 up = ((w_3 * 0.16) * tread.xy);
+vec2 _e150 = q_9;
+return Held(_e150, arms, legs, up, (((max(-(r_2), 0.0) * 1.7) + (max(r_2, 0.0) * 1.38)) + ((w_3 * 0.13) * sin(((b_7 * 0.7) + 2.0)))), 0.022, vec2((0.35 - open), w_3));
+}
+Held hanging(vec2 q0_2, float t_1, float r_3) {
+vec2 q_10 = vec2(0.0);
+float _e5 = ease(78.8, 81.6, t_1);
+float _e8 = ease(86.6, 89.6, t_1);
+float w_4 = (_e5 * (1.0 - _e8));
+float b_8 = (t_1 * 1.25);
+vec2 _e20 = about(q0_2, vec2(0.0), (max(r_3, 0.0) * 1.5));
+q_10 = _e20;
+float _e23 = q_10.x;
+float _e31 = q_10.y;
+float _e33 = q_10.y;
+q_10.x = (_e23 - (((w_4 * 0.09) * sin((b_8 * 0.6))) * ((_e31 * _e33) - 0.06)));
+float _e40 = q_10.x;
+float _e48 = q_10.y;
+float _e53 = q_10.y;
+q_10.x = (_e40 / (1.0 + (((w_4 * 0.03) * sin((t_1 * 1.7))) * exp(((-((_e48 - 0.2)) * (_e53 - 0.2)) * 70.0)))));
+vec4 arms_1 = (w_4 * vec4((0.12 * sin(b_8)), (0.15 * sin((b_8 - 0.9))), (0.11 * sin((b_8 - 0.4))), (0.15 * sin((b_8 - 1.3)))));
+vec4 legs_1 = (w_4 * vec4((0.08 * sin(((b_8 * 0.8) + 2.0))), (0.1 * sin(((b_8 * 0.8) + 1.1))), (0.07 * sin(((b_8 * 0.8) + 2.9))), (0.1 * sin(((b_8 * 0.8) + 1.9)))));
+vec2 _e114 = q_10;
+return Held(_e114, arms_1, legs_1, vec2(0.0), ((-(abs(r_3)) * 1.38) + ((w_4 * 0.1) * sin(((b_8 * 0.7) + 1.0)))), 0.009, vec2((0.3 - (0.9 * w_4)), w_4));
+}
+float halo(float d_2) {
+float x_2 = max(d_2, 0.0);
+return (((exp((-(x_2) / 0.01)) * 0.52) + (exp((-(x_2) / 0.034)) * 0.34)) * smoothstep(0.1, 0.06, x_2));
+}
+void main() {
+DO i_1 = DO(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2);
+float l_1 = length(i_1.uv);
+float k_5 = (smoothstep((i_1.r.x + (i_1.r.z * 0.5)), max((i_1.r.x - (i_1.r.z * 0.7)), 0.0), l_1) + (((i_1.r.y * smoothstep(5.5, 1.0, (l_1 / i_1.r.x))) * exp(((-0.55 * l_1) / i_1.r.x))) * 1.4));
+_fs2p_location0 = vec4((i_1.col * k_5), 0.0);
+return;
+}

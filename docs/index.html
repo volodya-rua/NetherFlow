@@ -53,7 +53,7 @@
 }
 </script>
 <link rel="preload" href="fonts/MonaSans-VF-wdth-opsz-wght.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="media/site/hero.webp" as="image" imagesrcset="media/site/hero-760.webp 760w, media/site/hero.webp 1400w" imagesizes="(max-width: 900px) 90vw, 46vw">
+<link rel="preload" href="media/site/soul.webp" as="image">
 <style>
 @font-face { font-family: Mona; src: url(fonts/MonaSans-VF-wdth-opsz-wght.woff2) format('woff2'); font-weight: 200 900; font-stretch: 75% 125%; font-display: swap; }
 /* only for the real file names in Download */
@@ -121,8 +121,6 @@ code { font: 400 13px/1.35 var(--mono); letter-spacing: 0; }
 .w { display: inline-block; white-space: nowrap; }
 .lede { margin-top: 36px; max-width: 34ch; font-size: clamp(19px, 1.35vw, 22px); line-height: 1.45; letter-spacing: -.014em; }
 .acts { margin-top: 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 18px 30px; }
-.hero-pic { grid-column: 7 / 13; justify-self: center; }
-.hero-pic img { height: min(calc(100svh - 116px), 900px); width: auto; object-fit: contain; }
 
 /* words and pictures that fly in from the sides never widen the page */
 main > section { overflow-x: clip; }
@@ -137,16 +135,6 @@ main > section { overflow-x: clip; }
 .bleed { margin-top: 56px; overflow: clip; }
 .bleed img { width: 100%; height: auto; }
 
-/* ---- backgrounds: the app's own shaders, live ---- */
-.bgs { margin-top: var(--gap); }
-.band { position: relative; height: clamp(380px, 72vh, 820px); margin-top: 40px; }
-.band canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.band .fb { position: absolute; inset: 0; display: grid; place-items: center; }
-.band .fb img { width: min(80%, 720px); }
-.gl .band .fb { display: none; }
-.picks { margin-top: 32px; row-gap: 16px; align-items: baseline; }
-.picks .set { grid-column: 1 / 8; display: flex; flex-wrap: wrap; gap: 4px 30px; }
-.picks > p { grid-column: 8 / 13; max-width: 46ch; }
 
 /* ---- themes: one big picture, the names beside it ---- */
 .th { margin-top: var(--gap); }
@@ -213,6 +201,99 @@ main > section { overflow-x: clip; }
 .legal { grid-column: 7 / 13; color: var(--soft); font-size: var(--small); line-height: 1.55; }
 .credit { margin-top: 36px; padding: 0 var(--m); color: var(--soft); font-size: var(--small); }
 
+/* ================= the show: the app's backgrounds, live, behind the first screens =================
+   One canvas stays in place (sticky) while the first screen and the reel of names pass over it; the script draws on it
+   only where it shows. Words never sit on a picture: on the first screen it has the half beside them (under them on a
+   phone), and it takes the whole screen once they have gone; after that the names sit in a black strip under it. */
+.show { position: relative; background: #000; }
+.stagebox { position: sticky; top: 0; z-index: 0; height: 100svh; overflow: clip; }
+#stage { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.live #stage { opacity: 1; transition: opacity .7s ease; }
+/* (where the page was scrolled before the live picture came: it takes over from the still at once) */
+.quick #stage { transition-duration: .25s; }
+.quick .poster { opacity: 0; transition: opacity .25s ease; }
+/* Soul's still, where the live one will be: the right half, as high as the screen (on a phone: what's under the words).
+   Its left edge and its top under the bar go to the page's black, so no box shows on it (the live one does the same) */
+.poster { --melt: clamp(90px, 11vw, 200px); position: absolute; top: 0; bottom: var(--pb, 0px); left: 50%; right: 0; overflow: clip;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--melt)), linear-gradient(transparent 64px, #000 184px); mask-image: linear-gradient(90deg, transparent, #000 var(--melt)), linear-gradient(transparent 64px, #000 184px);
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+.poster img { position: absolute; top: 0; left: 50%; height: 100%; width: auto; min-width: 100%; max-width: none; object-fit: cover; transform: translateX(-50%); }
+/* (it rises into place as it comes in, like the words beside it) */
+.js .poster img { opacity: 0; transform: translate(-50%, 90px); }
+.js .poster img.in { opacity: 1; transform: translateX(-50%); transition: opacity 1.6s ease .3s, transform 2s var(--ease) .3s; }
+/* (four screens of scroll for Soul's film) */
+.show .hero { position: relative; z-index: 1; margin-top: -100svh; min-height: 400svh; display: block; padding: 0; }
+.hero-in { min-height: 100svh; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; align-items: center; padding: 84px var(--m) 32px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.reelwrap { position: relative; z-index: 1; height: calc(100svh + var(--run, 300vh)); scroll-margin-top: 0; }
+.pin { position: sticky; top: 0; height: 100svh; display: flex; flex-direction: column; justify-content: flex-end; }
+.strip { --R: clamp(44px, 6.4vw, 104px); --line: calc(var(--R) * 1.14); position: relative; height: clamp(230px, 30svh, 320px); background: #000; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; padding: 0 var(--m); align-items: center; }
+.strip-copy { grid-column: 1 / 5; grid-row: 1; display: grid; gap: 14px; }
+.bh { font: 650 clamp(26px, 2.6vw, 42px)/1.04 var(--sans); letter-spacing: -.04em; text-wrap: balance; }
+.strip-copy p { color: #c7c7cc; font-size: 15px; line-height: 1.5; max-width: 44ch; }
+.plain-only { display: none; }
+/* (the words under the heading come in with it: down in the strip they're under the line the others are watched from) */
+.js .strip-copy p { opacity: 0; transform: translateY(26px); }
+.js .bh.in + p { opacity: 1; transform: none; transition: opacity .9s ease .35s, transform 1.2s var(--ease) .35s; }
+.reel-box { grid-column: 6 / 13; grid-row: 1; align-self: stretch; position: relative; overflow: clip; }
+.reel { position: absolute; inset: 0 0 auto; margin: 0; padding: 0; list-style: none; will-change: transform; }
+.reel li { height: var(--line); display: flex; align-items: center; font: 650 var(--R)/1 var(--sans); letter-spacing: -.05em; color: #2f2f33; white-space: nowrap; transition: color .45s ease; cursor: pointer; }
+.reel li:hover { color: #6e6e73; }
+/* a mood's own two colours, before its name: one round mark, lit with its name */
+.reel li i { flex: none; width: 0; height: 0; border: .2em solid; border-color: var(--a) var(--a) var(--b) var(--b); border-radius: 50%; margin-right: .3em; opacity: .28; transition: opacity .45s ease; }
+/* (the mood of the one on the line: beside it, at the right) */
+.mood-now { grid-column: 6 / 13; grid-row: 1; justify-self: end; align-self: center; position: relative; z-index: 1; color: var(--soft); font-size: 15px; text-align: right; pointer-events: none; transition: opacity .25s ease; }
+.mood-now.out { opacity: 0; }
+/* with scripts off, or without WebGL 2, there is nothing to draw them with: the still, the words and the names, plainly */
+:is(.nogl, html:not(.js)) #stage { display: none; }
+:is(.nogl, html:not(.js)) .live-only { display: none; }
+:is(.nogl, html:not(.js)) .plain-only { display: inline; }
+:is(.nogl, html:not(.js)) .stagebox { position: relative; }
+:is(.nogl, html:not(.js)) .show .hero { min-height: 100svh; }
+:is(.nogl, html:not(.js)) .reelwrap { height: auto; margin-top: var(--gap); }
+:is(.nogl, html:not(.js)) .pin { position: static; height: auto; }
+:is(.nogl, html:not(.js)) .strip { height: auto; align-items: start; }
+:is(.nogl, html:not(.js)) :is(.reel-box, .mood-now) { display: none; }
+:is(.nogl, html:not(.js)) #reelList { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; grid-column: 6 / 13; margin: 0; padding: 0; list-style: none; color: #c7c7cc; }
+#reelList li { display: inline; }
+#reelList li + li::before { content: ' | '; content: ' | ' / ''; }
+@media (max-width: 900px) {
+  .hero-in { display: block; min-height: 0; padding: 0; }
+  .poster { left: 0; top: var(--pt, 58svh); -webkit-mask-image: linear-gradient(transparent, #000 80px); mask-image: linear-gradient(transparent, #000 80px); }
+  .show .hero-copy { background: #000; padding: 92px var(--m) 30px; animation: none; }
+  .strip { --R: clamp(40px, 12vw, 72px); height: auto; grid-template-columns: minmax(0, 1fr); padding: 20px var(--m) 0; row-gap: 10px; align-items: start; }
+  .strip-copy, .reel-box, .mood-now { grid-column: 1; grid-row: auto; }
+  .strip-copy { gap: 8px; }
+  .strip-copy p { font-size: 13px; line-height: 1.45; }
+  .reel-box { height: calc(var(--line) * 2.5); }
+  /* (the mood: a line of its own over the names, where no name can run into it) */
+  .mood-now { justify-self: start; text-align: left; font-size: 13px; line-height: 1.3; min-height: 1.3em; }
+  :is(.nogl, html:not(.js)) #reelList { grid-column: 1; padding-bottom: 20px; }
+}
+/* a short phone screen: the words smaller and closer, so Soul keeps a third of the first screen or more */
+@media (max-width: 900px) and (max-height: 760px) {
+  .show .hero-copy { padding: 76px var(--m) 20px; }
+  .show .hero h1 { font-size: clamp(34px, min(15.5vw, 8.2svh), 120px); }
+  .show .lede { margin-top: 18px; max-width: none; font-size: 16px; line-height: 1.4; }
+  .show .acts { margin-top: 20px; gap: 12px 16px; }
+  .show .acts .btn { height: 44px; padding: 0 18px; font-size: 15px; }
+}
+/* a phone held sideways: the strip small, so the picture keeps most of the screen */
+@media (max-width: 900px) and (max-height: 500px) {
+  .strip { --R: 38px; padding-top: 12px; row-gap: 6px; }
+  .strip-copy p { display: none; }
+  .reel-box { height: calc(var(--line) * 1.5); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .js .strip-copy p { transform: none !important; opacity: 1 !important; }
+  .js .poster img { opacity: 1 !important; transform: translateX(-50%) !important; transition: none; }
+  .live #stage, .reel li, .reel li i, .mood-now { transition: none; }
+  /* (no film to play down the first screens: one screen of them, and the pictures stand still) */
+  .show .hero { min-height: 100svh; }
+  .live-only { display: none; }
+  .plain-only { display: inline; }
+}
+
 /* ================= motion =================
    Everything here moves only transform and opacity, so the graphics chip does the work, never the page.
    The page script splits the headings into words (and the title into letters); without it, nothing here applies. */
@@ -226,8 +307,6 @@ main > section { overflow-x: clip; }
 .js .hero .lede, .js .hero .acts { opacity: 0; transform: translateY(18px); }
 .js .ready .lede, .js .ready .acts { opacity: 1; transform: none; transition: opacity 1s ease .95s, transform 1.2s var(--ease) .95s; }
 .js .ready .acts { transition-delay: 1.15s; }
-.js .hero-pic img { opacity: 0; transform: translateY(90px) rotate(7deg) scale(.88); }
-.js .ready .hero-pic img { opacity: 1; transform: none; transition: opacity 1.4s ease .35s, transform 2s cubic-bezier(.22, 1.2, .36, 1) .35s; }
 
 /* section headings: each word rises from its own edge, a beat after the one before */
 .js .mh { visibility: hidden; }
@@ -245,14 +324,9 @@ main > section { overflow-x: clip; }
 /* moves tied to the scroll itself: run by the browser off the page's thread, where it can */
 @supports (animation-timeline: view()) {
   @media (prefers-reduced-motion: no-preference) {
-    .hero-pic { animation: heroOut linear both; animation-timeline: scroll(root); animation-range: 0 100vh; }
     .hero-copy { animation: copyOut linear both; animation-timeline: scroll(root); animation-range: 0 85vh; }
     .bleed { view-timeline: --lyr; }
     .bleed img { transform-origin: 50% 100%; animation: tiltIn linear both; animation-timeline: --lyr; animation-range: entry 0% cover 50%; }
-    .band { view-timeline: --band; }
-    .band::before, .band::after { content: ''; position: absolute; left: 0; right: 0; height: 49.7%; background: #000; z-index: 1; animation: shut linear both; animation-timeline: --band; animation-range: entry 35% cover 52%; }
-    .band::before { top: 0; transform-origin: 50% 0; }
-    .band::after { bottom: 0; transform-origin: 50% 100%; }
     .th-pic { animation: grow linear both; animation-timeline: view(); animation-range: entry 0% cover 32%; }
     .tog-fig { view-timeline: --tog; }
     .tog-media { animation: deep linear both; animation-timeline: --tog; animation-range: entry 0% cover 50%; }
@@ -265,10 +339,8 @@ main > section { overflow-x: clip; }
     .me .kw { animation: lit linear both; animation-timeline: --me; animation-range: cover calc(8% + var(--i) * 1.2%) cover calc(12% + var(--i) * 1.2%); }
   }
 }
-@keyframes heroOut { to { transform: translateY(-12vh) scale(1.1) rotate(-5deg); opacity: .15; } }
 @keyframes copyOut { to { transform: translateY(-10vh); opacity: 0; } }
 @keyframes tiltIn { from { transform: perspective(1400px) rotateX(38deg) scale(1.12); } }
-@keyframes shut { to { transform: scaleY(0); } }
 @keyframes grow { from { transform: scale(.86); opacity: .25; } }
 @keyframes deep { from { transform: scale(1.35) translateY(8%); } }
 @keyframes burns { from { transform: scale(1.2) translateX(-3%); } to { transform: scale(1.04) translateX(1.5%); } }
@@ -285,11 +357,9 @@ main > section { overflow-x: clip; }
 @media (max-width: 900px) {
   .links { display: none; }
   .hero { grid-template-columns: minmax(0, 1fr); padding-top: 112px; row-gap: 40px; }
-  .hero-copy, .hero-pic { grid-column: 1; }
+  .hero-copy { grid-column: 1; }
   .hero h1 { font-size: clamp(56px, 15.5vw, 120px); }
-  .hero-pic img { height: auto; width: min(100%, 480px); }
-  .head .h2, .head > p, .picks .set, .picks > p, .th-side, .th-pic, .more .h2, .feats, .me p, .foot-nav, .legal { grid-column: 1 / -1; }
-  .band { height: 60svh; }
+  .head .h2, .head > p, .th-side, .th-pic, .more .h2, .feats, .me p, .foot-nav, .legal { grid-column: 1 / -1; }
   .th-body { row-gap: 28px; }
   .th-pic { grid-row: 1; }
   .th-side { position: static; }
@@ -303,7 +373,7 @@ main > section { overflow-x: clip; }
   .bleed img, .tog-media img { aspect-ratio: 1; object-fit: cover; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .js .hero .ch, .js .mh .wd, .js .rv, .js .hero-pic img, .js .word-wrap .lt, .js .hero .lede, .js .hero .acts { transform: none !important; opacity: 1 !important; animation: none !important; }
+  .js .hero .ch, .js .mh .wd, .js .rv, .js .word-wrap .lt, .js .hero .lede, .js .hero .acts { transform: none !important; opacity: 1 !important; animation: none !important; }
 }
 </style>
 <script>
@@ -316,19 +386,39 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
 <body>
 <header class="bar">
   <a class="mark" href="#top" aria-label="NetherFlow, back to the top"><img src="logo/netherflow-record.webp" width="20" height="36" alt="">NetherFlow</a>
-  <nav class="links" aria-label="On this page"><a href="#lyrics">Lyrics</a><a href="#backgrounds">Backgrounds</a><a href="#themes">Themes</a><a href="#together">Together</a></nav>
+  <nav class="links" aria-label="On this page"><a href="#backgrounds">Backgrounds</a><a href="#lyrics">Lyrics</a><a href="#themes">Themes</a><a href="#together">Together</a></nav>
   <a class="btn" href="#download">Download</a>
 </header>
 
 <main>
-  <section class="hero" id="top" aria-labelledby="h1">
-    <div class="hero-copy">
-      <h1 id="h1"><span class="hl">Turn silence</span> <span class="hl">into song.</span></h1>
-      <p class="lede">A free, open-source music player for Windows, Linux, Android and Android TV. Full songs, synced lyrics and backgrounds that move with the music.</p>
-      <div class="acts"><a class="btn" id="heroDl" href="#download">Download</a><a class="go" href="#download">Every platform</a></div>
+  <div class="show" id="show">
+    <div class="stagebox" aria-hidden="true">
+      <div class="poster"><img src="media/site/soul.webp" width="1440" height="900" alt="" fetchpriority="high"></div>
+      <canvas id="stage"></canvas>
     </div>
-    <figure class="hero-pic"><div class="tilt"><img src="media/site/hero.webp" srcset="media/site/hero-760.webp 760w, media/site/hero.webp 1400w" sizes="(max-width: 900px) 90vw, 46vw" width="1400" height="1800" alt="NetherFlow on a phone: Retro Synths playing in the Plasma Core mood, the words lighting up one by one over a purple fractal" fetchpriority="high"></div></figure>
-  </section>
+    <section class="hero" id="top" aria-labelledby="h1">
+      <div class="hero-in">
+        <div class="hero-copy">
+          <h1 id="h1"><span class="hl">Turn silence</span> <span class="hl">into song.</span></h1>
+          <p class="lede">A free, open-source music player for Windows, Linux, Android and Android TV. Full songs, synced lyrics and backgrounds that move with the music.</p>
+          <div class="acts"><a class="btn" id="heroDl" href="#download">Download</a><a class="go" href="#download">Every platform</a></div>
+        </div>
+      </div>
+    </section>
+    <section class="reelwrap" id="backgrounds" aria-labelledby="bgs-h">
+      <div class="pin">
+        <div class="strip">
+          <div class="strip-copy">
+            <h2 class="bh mh" id="bgs-h">Backgrounds that move with the music.</h2>
+            <p><span class="live-only">Live in your browser, as they look in the next version. </span><span class="plain-only">These are the backgrounds of the next version. </span>In the app they take their colours from the album cover, or from a mood you pick.</p>
+          </div>
+          <p class="mood-now" id="moodNow" aria-hidden="true"></p>
+          <div class="reel-box" aria-hidden="true"><ol class="reel" id="reel"></ol></div>
+          <ul class="sr" id="reelList"><li>Soul</li><li>Black&nbsp;Hole</li><li>Galaxy</li><li>Nebula</li><li>Deep&nbsp;Field</li><li>Cosmos</li><li>Horizon</li><li>Rise</li><li>Tide</li><li>Liquid</li><li>ASCII&nbsp;Koi</li><li>Bloom</li><li>Lava</li><li>Mandala</li><li>Julia</li><li>Fractal</li><li>Kaleido</li><li>Carving</li><li>Rosette</li><li>Rings</li><li>Aurora</li><li>Prism</li><li>Satin</li><li>Silk</li><li>Beams</li><li>Folds</li><li>Glyph</li><li>Flare</li><li>Afterglow</li><li>Ribbons</li><li>Gyroid</li><li>Glass&nbsp;Tiles</li><li>LED&nbsp;Stars</li><li>Halftone</li><li>ASCII&nbsp;Hands</li><li>Synapse</li><li>Ridges</li><li>Coral</li><li>Smoke</li><li>Gradient</li><li>Tunnel</li></ul>
+        </div>
+      </div>
+    </section>
+  </div>
 
   <section class="lyr" id="lyrics" aria-labelledby="lyr-h">
     <div class="grid head">
@@ -336,21 +426,6 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
       <p class="rv">Synced lyrics, word by word where the song has them, lined up to the exact recording that's playing. And in Sing, the voice turns down as far as you like and the lyrics go big.</p>
     </div>
     <figure class="bleed"><img src="media/site/words.webp" srcset="media/site/words-1200.webp 1200w, media/site/words.webp 2400w" sizes="100vw" width="2400" height="1350" alt="Close up on a phone: the line Hold on, the night is young, with night lit in orange over the Black Hole background" loading="lazy"></figure>
-  </section>
-
-  <section class="bgs" id="backgrounds" aria-labelledby="bgs-h">
-    <div class="grid head">
-      <h2 class="h2 mh" id="bgs-h">Backgrounds that move to the beat.</h2>
-      <p class="rv">These five run live in your browser, on the same shader code the app uses. In the app they take their colours from the album cover, or from a mood you pick, and with Background beat on they swell and brighten with the bass.</p>
-    </div>
-    <div class="band">
-      <canvas id="bandC" aria-label="The Fractal background, running live"></canvas>
-      <div class="fb"><img src="media/backgrounds/cosmos.webp" alt="The Cosmos background" width="480" height="309" loading="lazy"></div>
-    </div>
-    <div class="grid picks rv">
-      <div class="set" role="group" aria-label="Backgrounds" id="picks"></div>
-      <p id="pickT">A kaleidoscopic fractal, six-fold mirrored, folding in on itself forever. Here in the Ember mood.</p>
-    </div>
   </section>
 
   <section class="th" id="themes" aria-labelledby="th-h">
@@ -427,6 +502,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
 </footer>
 
 <script src="vendor/lenis/lenis.min.js"></script>
+<script src="nfbg.js"></script>
 <script>
 (() => {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -549,121 +625,17 @@ if (!still && !lite) {
   }), { rootMargin: '200px 0px' }).observe(vid);
 }
 
-// ============ the app's backgrounds, live (the shaders from the app's index.html), each in one of its moods ============
-const lin = h => [1, 3, 5].map(i => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2);
-const HELP = `float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
-float fbm(vec2 p){ float v = 0., a = .5; mat2 m = mat2(1.6, 1.2, -1.2, 1.6); for (int i = 0; i < 5; i++) { v += a * n(p); p = m * p; a *= .5; } return v; }`;
-const SCENES = [
-  { name: 'Fractal', mood: 'Ember', a: '#ff4a1c', b: '#ffb21e', e: 2.7, text: 'A kaleidoscopic fractal, six-fold mirrored, folding in on itself forever.', body: `
-  vec2 p = uv;
-  float r = length(p), a = atan(p.y, p.x) + t * .3, seg = 6.2832 / 6.;
-  a = abs(mod(a, seg) - seg * .5);
-  vec2 z = vec2(cos(a), sin(a)) * r * (1.6 + .3 * sin(t * .5));
-  float acc = 0., last = 0., trap = 9.;
-  for (int i = 0; i < 9; i++) { z = abs(z) / max(dot(z, z), .03) - vec2(.92 + .06 * sin(t * .7), .48 + .05 * cos(t * .5)); float m = length(z); acc += exp(-abs(m - last) * 3.); trap = min(trap, abs(z.y)); last = m; }
-  acc /= 9.;
-  col = C0 + mix(C2, C1, acc) * pow(acc, 2.5) * .62 + mix(C1, vec3(1., .85, .6), .14) * exp(-trap * 18.) * .6;
-  col *= smoothstep(1.3, .1, r) * .8 + .2;` },
-  { name: 'Black Hole', mood: 'Plasma Core', a: '#ff00e5', b: '#00b3ff', e: 2.6, text: 'A blazing disk round a dark sphere, its far side bent over the top by gravity, the stars behind pulled into arcs.', body: `
-  vec2 p = uv * 1.15; float r = length(p), a = atan(p.y, p.x);
-  vec2 q = p * (1. + .1 / max(r * r, .03)); vec2 g = q * 38. + vec2(t * .6, 0.);
-  col = C0 * .7 + vec3(.85) * step(.985, h(floor(g))) * smoothstep(.13, 0., length(fract(g) - .5)) * smoothstep(.22, .5, r);
-  vec2 dp = vec2(p.x, p.y * 3.4); float dr = length(dp), da = atan(dp.y, dp.x);
-  float swirl = fbm(vec2(da * 3. - t * 7. + dr * 5., dr * 7.));
-  float disk = smoothstep(1., .5, dr) * smoothstep(.2, .32, dr) * (.45 + .9 * swirl);
-  vec3 hot = mix(C1, vec3(1.), .35); float hole = smoothstep(.2, .25, r);
-  float bent = smoothstep(.035, 0., abs(r - .31 - .015 * sin(a * 3. + t * 5.))) * .55 + smoothstep(.1, 0., abs(r - .31)) * .3;
-  col *= hole; col += hot * bent * .65 * hole;
-  col += mix(C2, hot, swirl) * disk * .75 * mix(hole * .8, 1.15, smoothstep(.03, -.03, p.y));
-  col += C1 * exp(-abs(r - .25) * 32.) * .35;` },
-  { name: 'Cosmos', mood: 'Electric Blue', a: '#2f6bff', b: '#00d4ff', e: 2.4, text: 'Flying through a nebula grown from a folding fractal: glowing gas and stars at every depth.', body: `
-  vec3 dir = normalize(vec3(uv * .8, 1.)), from = vec3(1. + t * .1, .5 + t * .06, -1.5 + t * .25);
-  float a1 = t * .05, a2 = .5 + t * .03;
-  dir.xz = mat2(cos(a1), -sin(a1), sin(a1), cos(a1)) * dir.xz; dir.xy = mat2(cos(a2), -sin(a2), sin(a2), cos(a2)) * dir.xy;
-  float st = .1, fade = 1.; vec3 v = vec3(0.);
-  for (int r = 0; r < STEPS; r++) { vec3 q = from + st * dir * .5; q = abs(vec3(.85) - mod(q, vec3(1.7))); float pa = 0., a = 0.;
-    for (int i = 0; i < 14; i++) { q = abs(q) / dot(q, q) - .53; a += abs(length(q) - pa); pa = length(q); }
-    float dm = max(0., .3 - a * a * .001); a *= a * a; if (r > 5) fade *= 1. - dm; v += vec3(st, st * st, st * st * st * st) * a * .0015 * fade; fade *= .73; st += .17; }
-  v *= .01; float lum = v.r + v.g + v.b;
-  col = C0 + mix(C2, C1, clamp(v.b / (lum + 1e-4) * 1.6, 0., 1.)) * (1. - exp(-lum * 3.)) * .55 + vec3(1.) * pow(min(lum * .4, 1.), 4.) * .5;` },
-  { name: 'Silk', mood: 'Rose Gold', a: '#f7b3a7', b: '#d9a35b', e: 3.3, text: 'A sheet of satin rippling in a slow breeze, the light sliding along its folds.', body: `
-  vec2 p = uv * 1.4;
-  float fold = sin(p.x * 2.1 + sin(p.y * 1.3 + t * 2.) * 1.6 + t * 1.4) + .6 * sin(p.y * 3.1 - p.x * .8 + t * 1.7) + .35 * fbm(p * 1.5 + t);
-  float sh = .5 + .5 * sin(fold * 2.2);
-  col = mix(C0, mix(C1, C2, .5 + .5 * sin(fold * .7 + t)), .04 + .2 * sh * sh); col += vec3(1.) * pow(sh, 24.) * .12; col *= .6 + .4 * sh;` },
-  { name: 'Julia', mood: 'Glacier', a: '#5ce9ff', b: '#3557ff', e: 3, text: 'The edge of a Julia set drawn as glowing lace. Its seed walks a circle, so it never stops reshaping.', body: `
-  vec2 z = uv * 1.35; float cs = cos(t * .15), sn = sin(t * .15); z = mat2(cs, -sn, sn, cs) * z;
-  float ca = 2.1 + t * .06; vec2 c = .7885 * vec2(cos(ca), sin(ca)), dz = vec2(1., 0.); float m2 = 0., big = 0., trap = 9.;
-  for (int i = 0; i < 72; i++) { dz = 2. * vec2(z.x * dz.x - z.y * dz.y, z.x * dz.y + z.y * dz.x); z = vec2(z.x * z.x - z.y * z.y, 2. * z.x * z.y) + c; m2 = dot(z, z); big = dot(dz, dz); trap = min(trap, abs(z.x * z.y)); if (m2 > 1e4 || big > 1e30) break; }
-  bool esc = m2 > 1e4; float d = esc ? .5 * sqrt(m2 / max(big, 1e-12)) * log(m2) : 0.;
-  float edge = exp(-d * 30.), core = esc ? exp(-d * 320.) : 0.;
-  col = C0 + mix(C2, C1, edge * (.6 + .4 * sin(trap * 20. - t * 3.))) * edge * (esc ? .45 : .14) + mix(C1, vec3(1.), .55) * core * .32;` },
-];
-SCENES.forEach(s => { s.c1 = lin(s.b); s.c2 = lin(s.a); });
-const VERT = 'attribute vec2 p; varying vec2 vUv; void main(){ vUv = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }';
-const FRAG = body => `#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
-precision mediump float;
-#endif
-#define STEPS ${coarse ? 8 : 14}
-uniform float uT, uE, uA, uAsp, uFade, uZoom; uniform vec3 C0, C1, C2; varying vec2 vUv;
-${HELP}
-void main(){ vec2 uv = (vUv - .5) * vec2(uAsp, 1.) * uZoom; float t = uT; vec3 col = C0; ${body}
-  col *= smoothstep(1.35, .1, length(uv * vec2(.8, 1.))) * .85 + .15; col = 1. - exp(-col * uE);
-  col *= mix(1., smoothstep(0., .2, vUv.y) * smoothstep(1., .8, vUv.y), uFade);
-  gl_FragColor = vec4(col * uA, 1.); }`;
-// resolution: as before on every device, except a light one, which starts small and draws at most PX pixels; the clock below lowers it if frames run slow
+// the name at the end: its resolution, as before on every device, except a light one, which starts small and draws at most PX pixels; the clock below lowers it if frames run slow
 let pr = Math.min(devicePixelRatio, lite ? .75 : coarse ? 1.25 : 1.5), frozen = false;
 const PX = lite ? .6e6 : Infinity;
-// zoom: how much of the scene the canvas shows (the name's wide strip shows the middle, where it glows)
-function view(canvas, fade, zoom = () => 1) {
-  const gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' });
-  if (!gl) return null;
-  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  // where the browser can, the graphics driver builds each background on its own thread, so the page never waits for it
-  const par = gl.getExtension('KHR_parallel_shader_compile'), progs = [];
-  function prog(i) {
-    if (progs[i]) return progs[i];
-    const sh = (type, s) => { const o = gl.createShader(type); gl.shaderSource(o, s); gl.compileShader(o); return o; };
-    const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FRAG(SCENES[i].body))); gl.linkProgram(p);
-    return progs[i] = { p, i, U: null };
-  }
-  function ready(P) {
-    if (P.U || P.bad) return !P.bad;
-    if (par && !gl.getProgramParameter(P.p, par.COMPLETION_STATUS_KHR)) return false;
-    if (!gl.getProgramParameter(P.p, gl.LINK_STATUS)) { console.warn(SCENES[P.i].name, gl.getProgramInfoLog(P.p)); P.bad = true; return false; }
-    P.U = {}; ['uT', 'uE', 'uA', 'uAsp', 'uFade', 'uZoom', 'C0', 'C1', 'C2'].forEach(n => P.U[n] = gl.getUniformLocation(P.p, n)); P.loc = gl.getAttribLocation(P.p, 'p');
-    return true;
-  }
-  const v = {
-    on: false, scene: 0, want: 0, a: 1, dirty: true,
-    warm: i => { const P = prog(i); if (!par) ready(P); },
-    draw(T, dt) {
-      if (v.want !== v.scene) { if (dt === 0) { v.scene = v.want; v.a = 1; } else { v.a -= dt / .18; if (v.a <= 0) { v.a = 0; v.scene = v.want; } } } else v.a = Math.min(1, v.a + (dt || 1) / .4);
-      const P = prog(v.scene); if (!ready(P)) return;
-      const cw = canvas.clientWidth, ch = canvas.clientHeight, s = Math.min(pr, Math.sqrt(PX / Math.max(1, cw * ch)));
-      const W = Math.max(1, Math.round(cw * s)), H = Math.max(1, Math.round(ch * s));
-      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-      gl.viewport(0, 0, W, H); gl.useProgram(P.p);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(P.loc); gl.vertexAttribPointer(P.loc, 2, gl.FLOAT, false, 0, 0);
-      const S = SCENES[v.scene], U = P.U;
-      gl.uniform1f(U.uT, T * .22 + 3); gl.uniform1f(U.uE, S.e); gl.uniform1f(U.uA, v.a * v.a * (3 - 2 * v.a)); gl.uniform1f(U.uAsp, W / H); gl.uniform1f(U.uFade, fade); gl.uniform1f(U.uZoom, zoom(W / H));
-      gl.uniform3f(U.C0, 0, 0, 0); gl.uniform3fv(U.C1, S.c1); gl.uniform3fv(U.C2, S.c2);
-      gl.drawArrays(gl.TRIANGLES, 0, 3); v.dirty = false;
-    },
-  };
-  return v;
-}
 // ============ the name at the end: one of the app's four newest backgrounds, another one on each visit ============
-// (the app's own shaders, from its WGSL into GLSL for WebGL 2 by naga: media/site/name/, made by a tool; each in one of the
+// (the app's own shaders, made for the web by a tool: media/site/name/; each in one of the
 // app's moods, Glyph and Folds in their own as in the app. The canvas shows a strip of a frame a little wider than the app's
 // window, the frame each scene is drawn for (bres; res the canvas), sc times as big and moved by at frame heights, so the light
 // falls in every letter at every moment: the black hole's dark middle is taller than the letters, so its strip runs through
 // the glowing disk, and the galaxy's through its arms, clear of the dark space round it)
 const NAMES = [
-  { file: 'folds', mood: ['#010103', '#5f3cff', '#9fd6f6', '#eef1ff'], fx: [.9, 1.4, .8, 1.1], at: [-.2, 0] },
+  { file: 'folds', mood: ['#010103', '#5f3cff', '#9fd6f6', '#eef1ff'], fx: [.9, 1.4, .8, 1.1], at: [-.93, 0], sc: 2.5 },
   { file: 'glyph', mood: ['#050f50', '#3f88f0', '#5abcf6', '#eaf4ff'], fx: [1, .9, .8, 1.1], at: [0, 0] },
   { file: 'blackhole', mood: ['#03020a', '#ff00e5', '#00b3ff', '#fbeeff'], fx: [1.3, 1.5, 1.4, 1.6], at: [-.25, -.08], sc: 3.2 }, // (Plasma Core)
   { file: 'galaxy', mood: ['#070308', '#ffe39a', '#ff3d7f', '#fff4ec'], fx: [1.2, 1.3, 1.2, 1.5], at: [.5, .1], sc: 1.5, dots: 96000 }, // (Supernova)
@@ -675,7 +647,7 @@ function nameView(canvas) {
   let k = Math.floor(Math.random() * NAMES.length);
   try { const was = sessionStorage.getItem('nf-name'); if (was !== null) k = (+was + 1 + Math.floor(Math.random() * (NAMES.length - 1))) % NAMES.length; sessionStorage.setItem('nf-name', k); } catch (e) {}
   const S = NAMES[k], par = gl.getExtension('KHR_parallel_shader_compile');
-  // the frame's numbers, as the app's gfx.rs has them (std140: res, bres, c0 c1 c2, f, ink, time, kick, bass ... qf), its colours as they are
+  // the frame's numbers, as the app has them (std140: res, bres, c0 c1 c2, f, ink, time, kick, bass ... qf), its colours as they are
   const G = new Float32Array(44), ubo = gl.createBuffer(), rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
   S.mood.forEach((c, i) => G.set([...rgb(c), 1], [4, 8, 12, 20][i])); G.set(S.fx, 16); G[29] = .006; G[30] = 7; G[31] = 3; G.set(S.at, 37);
   const VS = '#version 300 es\nsmooth out vec2 _vs2fs_location0;\nvoid main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2. - 1., 0., 1.); _vs2fs_location0 = vec2(p.x, 1. - p.y); }';
@@ -685,7 +657,7 @@ function nameView(canvas) {
     on: false, dirty: true, asked: false,
     warm() {
       if (v.asked) return; v.asked = true;
-      fetch(`media/site/name/${S.file}.glsl`).then(r => r.ok ? r.text() : Promise.reject(r.status)).then(src => {
+      fetch(`media/site/name/${S.file}.glsl.txt`).then(r => r.ok ? r.text() : Promise.reject(r.status)).then(src => {
         const [fs, dvs, dfs] = src.split(/\/\/==\r?\n/); P = link(VS, fs); if (dvs) D = link(dvs, dfs); v.dirty = true; // (CR LF too: a Windows checkout may have them)
       }).catch(e => { bad = true; v.dirty = true; console.warn('name background', e); });
     },
@@ -699,7 +671,7 @@ function nameView(canvas) {
         gl.uniformBlockBinding(P, gl.getUniformBlockIndex(P, 'G_block_0Fragment'), 0);
         if (D) {
           gl.uniformBlockBinding(D, gl.getUniformBlockIndex(D, 'G_block_0Vertex'), 0);
-          // the tile of numbers the Galaxy's noise reads (gfx.rs's grain): 512 a side, its first row and column again at its end
+          // the tile of numbers the Galaxy's noise reads (the app's grain): 512 a side, its first row and column again at its end
           const tile = new Uint8Array(513 * 513);
           for (let y = 0; y < 513; y++) for (let x = 0; x < 513; x++) { let h = Math.imul(x % 512, 1597334677) ^ Math.imul(y % 512, 3812015801); h = Math.imul(h ^ (h >>> 16), 2246822519); h = Math.imul(h ^ (h >>> 13), 3266489917); tile[y * 513 + x] = h >>> 24; }
           gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -723,33 +695,450 @@ function nameView(canvas) {
   };
   return v;
 }
-const bandC = $('#bandC'), wordC = $('#wordC');
-const band = view(bandC, 1), wordV = nameView(wordC) || view(wordC, 0, asp => Math.min(1, 1.7 / asp));
-const views = [band, wordV].filter(Boolean);
-if (band) document.documentElement.classList.add('gl');
-const seen = new IntersectionObserver(es => es.forEach(e => { const v = e.target === bandC ? band : wordV; if (v) { v.on = e.isIntersecting; v.dirty = true; } }), { rootMargin: '200px 0px' });
-if (band) seen.observe(bandC); if (wordV) seen.observe(wordC);
+const wordC = $('#wordC'), wordV = nameView(wordC), views = [wordV].filter(Boolean);
+if (wordV) document.documentElement.classList.add('gl');
+const seen = new IntersectionObserver(es => es.forEach(e => { wordV.on = e.isIntersecting; wordV.dirty = true; }), { rootMargin: '200px 0px' });
+if (wordV) seen.observe(wordC);
 addEventListener('resize', () => views.forEach(v => v.dirty = true));
-// every background is compiled while the page is quiet, so none stalls the scroll when it first shows
-if (band) { const idle = window.requestIdleCallback || (f => setTimeout(f, 300)); let w = 0; const next = () => { if (w < SCENES.length) { band.warm(w++); idle(next); } else if (wordV) wordV.warm(0); }; setTimeout(() => idle(next), 1200); }
-const picks = $('#picks'), pickT = $('#pickT');
-let pickAt = 0, bgAuto = !still;
-if (bgAuto) picks.classList.add('auto');
-function pickScene(i, auto) {
-  if (!auto && bgAuto) { bgAuto = false; picks.classList.remove('auto'); pickT.setAttribute('aria-live', 'polite'); }
-  pickAt = i; if (band) { band.want = i; band.dirty = true; } pressed(picks, i);
-  pickT.textContent = `${SCENES[i].text} Here in the ${SCENES[i].mood} mood.`; bandC.setAttribute('aria-label', `The ${SCENES[i].name} background, running live`);
+
+// ============ the show: the app's own backgrounds behind the first screens, live, changed by the scroll ============
+// (media/site/bg/: the app's own shaders, made for the web by a tool; nfbg.js draws them with the numbers the app gives
+// them. No beat. Each scene is drawn into a picture of its own, then put on the one canvas where it shows.)
+// [file, name, the mood it is shown in, the card's ms for a megapixel of it on the PC it was measured on, what else it reads, its points]
+const SHOW = [
+  ['soul', 'Soul', 'Soul', 1.18, 'souls', 40960],
+  ['black-hole', 'Black Hole', 'Plasma Core', 0.59],
+  ['galaxy', 'Galaxy', 'Supernova', 6.92, 'grain', 96000],
+  ['nebula', 'Nebula', 'Nebula Pink', 0.84, 'grain'],
+  ['deep-field', 'Deep Field', 'Moonlight', 0.71],
+  ['cosmos', 'Cosmos', 'Twilight', 0.43],
+  ['horizon', 'Horizon', 'Eclipse', 3.68, 'grain'],
+  ['rise', 'Rise', 'Rise', 0.26],
+  ['tide', 'Tide', 'Tide', 0.27],
+  ['liquid', 'Liquid', 'Liquid', 0.55],
+  ['ascii-koi', 'ASCII Koi', 'Jade', 0.14, 'grain'],
+  ['bloom', 'Bloom', 'Bloom', 0.48],
+  ['lava', 'Lava', 'Lava', 0.4],
+  ['mandala', 'Mandala', 'Gold Rush', 0.33],
+  ['julia', 'Julia', 'Amethyst', 0.68],
+  ['fractal', 'Fractal', 'Solar', 0.05],
+  ['kaleido', 'Kaleido', 'Ultra', 0.1],
+  ['carving', 'Carving', 'Arctic', 0.07],
+  ['rosette', 'Rosette', 'Royal', 0.06],
+  ['rings', 'Rings', 'Glacier', 0.11],
+  ['aurora', 'Aurora', 'Aurora', 0.41],
+  ['prism', 'Prism', 'Hologram', 1.03],
+  ['satin', 'Satin', 'Velvet', 0.49],
+  ['silk', 'Silk', 'Rose Quartz', 0.02],
+  ['beams', 'Beams', 'Beams', 0.3],
+  ['folds', 'Folds', 'Folds', 0.49],
+  ['glyph', 'Glyph', 'Glyph', 0.44],
+  ['flare', 'Flare', 'Flare', 0.46],
+  ['afterglow', 'Afterglow', 'Afterglow', 0.41],
+  ['ribbons', 'Ribbons', 'Candy', 0.1],
+  ['gyroid', 'Gyroid', 'Jade', 0.04],
+  ['glass-tiles', 'Glass Tiles', 'Glass Tiles', 0.48],
+  ['led-stars', 'LED Stars', 'Electric Blue', 0.1],
+  ['halftone', 'Halftone', 'Crimson Noir', 0.06],
+  ['ascii-hands', 'ASCII Hands', 'Mono', 0.45],
+  ['synapse', 'Synapse', 'Deep Sea', 1.03],
+  ['ridges', 'Ridges', 'Copper', 0.53],
+  // (Coral here, late in the reel: it takes a browser on Windows by far the longest to make, and someone who hurries
+  // through on a first visit reaches this place after it is made)
+  ['coral', 'Coral', 'Lagoon', 3.86],
+  ['smoke', 'Smoke', 'Ember', 0.3],
+  ['gradient', 'Gradient', 'Vapor', 0.01],
+  ['tunnel', 'Tunnel', 'Neon Tokyo', 0.86],
+];
+// the moods used here, as the app has them: the page's colour, the two accents, the ink | zoom, swirl, speed, glow
+const MOOD = {
+  'Afterglow': ['030208', '3d62ff', '0412d0', 'e9edff', 0.8, 0.8, 1.0, 1.1],
+  'Amethyst': ['06030b', 'b36bff', '5c2bd6', 'f4ecff', 0.9, 1.2, 0.8, 1.2],
+  'Arctic': ['03070b', 'bfefff', '6ab7ff', 'f0faff', 0.7, 0.7, 0.5, 0.7],
+  'Aurora': ['020610', '4dff9a', '9b5cff', 'eaf6ff', 0.7, 1.6, 0.7, 1.3],
+  'Beams': ['040404', 'ff5ccf', '9a50e0', 'ffeefa', 1.1, 1.3, 0.9, 1.3],
+  'Blood Moon': ['070101', 'ff1a1a', '5a0000', 'f7e6e6', 1.4, 1.5, 0.9, 1.6],
+  'Bloom': ['02040a', '8fc2ff', 'ffb38a', 'f4f8ff', 1.0, 1.0, 1.0, 1.0],
+  'Candy': ['0a0409', 'ff4fd8', 'ffe14f', 'fff0fb', 1.2, 1.2, 1.5, 1.2],
+  'Copper': ['090504', 'e08e45', 'b3541e', 'f8ece2', 1.0, 0.9, 0.7, 0.9],
+  'Crimson Noir': ['050404', 'ff2a2a', 'f2f2f2', 'f5f1f1', 1.2, 0.8, 1.0, 1.2],
+  'Deep Sea': ['010509', '19c3ff', '00ffd0', 'e3f8ff', 0.6, 1.2, 0.5, 1.0],
+  'Electric Blue': ['01030b', '2f6bff', '00d4ff', 'eaf2ff', 1.2, 1.2, 1.3, 1.3],
+  'Eclipse': ['020203', 'ffe1a1', '3d5cff', 'f7f3ea', 0.8, 0.8, 0.6, 1.3],
+  'Ember': ['0b0503', 'ff4a1c', 'ffb21e', 'f6ede4', 1.0, 1.0, 1.0, 1.0],
+  'Flare': ['000000', '3f6bff', '36c5ff', 'eef3ff', 1.2, 0.7, 1.2, 1.5],
+  'Folds': ['010103', '5f3cff', '9fd6f6', 'eef1ff', 0.9, 1.4, 0.8, 1.1],
+  'Glacier': ['02060b', '5ce9ff', '3557ff', 'e8f5ff', 0.7, 0.8, 0.6, 0.8],
+  'Glass Tiles': ['0d0d0f', 'b05eec', '2c2aa8', 'f4ecff', 1.0, 0.9, 1.1, 1.1],
+  'Glyph': ['050f50', '3f88f0', '5abcf6', 'eaf4ff', 1.0, 0.9, 0.8, 1.1],
+  'Gold Rush': ['080600', 'ffd700', 'c08b00', 'fffbe6', 1.0, 1.1, 0.9, 1.4],
+  'Hologram': ['06060d', 'c4b5ff', '8affd6', 'f4f2ff', 0.9, 1.2, 0.8, 1.1],
+  'Inferno': ['0b0200', 'ff3d00', 'ffcc00', 'fff1e6', 1.3, 1.5, 1.5, 1.6],
+  'Jade': ['020806', '00e6a0', '0b6e4f', 'e6fff6', 0.9, 0.9, 0.8, 1.0],
+  'Lagoon': ['020809', '1fe0d0', 'ff7a59', 'e9fffd', 0.9, 1.1, 0.8, 1.1],
+  'Lava': ['050100', 'ff2a00', 'ffd000', 'fff3e0', 1.0, 1.0, 1.0, 1.0],
+  'Liquid': ['02050a', '3cb2ee', '0b5a94', 'e8f6ff', 1.0, 1.0, 1.0, 1.0],
+  'Mono': ['070707', 'ffffff', '6e6e6e', 'f2f2f2', 0.9, 1.0, 0.8, 1.0],
+  'Moonlight': ['03040a', 'dfe7ff', '7d8cff', 'f2f5ff', 0.7, 0.8, 0.5, 0.9],
+  'Nebula Pink': ['07030a', 'ff4fa3', '3dd6ff', 'fff0f8', 1.0, 1.3, 0.9, 1.3],
+  'Neon Tokyo': ['05030c', 'ff2fd6', '00e5ff', 'f6ecff', 1.1, 1.2, 1.4, 1.4],
+  'Plasma Core': ['03020a', 'ff00e5', '00b3ff', 'fbeeff', 1.3, 1.5, 1.4, 1.6],
+  'Rave': ['050309', 'c6ff00', '8c1eff', 'f7ffe6', 1.4, 1.4, 1.6, 1.5],
+  'Rise': ['03000a', 'bd4df6', '5202cb', 'e2e3ff', 0.9, 0.8, 1.0, 1.2],
+  'Rose Quartz': ['0b0507', 'ffa3c4', 'b56cff', 'fff0f5', 0.8, 0.9, 0.7, 0.9],
+  'Royal': ['06040d', '7b5cff', 'ffd166', 'f3efff', 0.9, 1.0, 0.8, 1.1],
+  'Solar': ['0a0700', 'ffd23f', 'ff7b00', 'fff7e0', 1.0, 1.2, 1.1, 1.3],
+  'Soul': ['03050c', '3d7bff', '9a8cff', 'f4f8ff', 1.0, 1.0, 1.0, 1.0],
+  'Supernova': ['070308', 'ffe39a', 'ff3d7f', 'fff4ec', 1.2, 1.3, 1.2, 1.5],
+  'Tide': ['0f1219', '4f86ff', 'dfe6f2', 'eef3fb', 0.9, 1.1, 0.7, 0.9],
+  'Tropic': ['03080a', 'ff8a5c', '2ec4b6', 'fff4ee', 1.0, 1.1, 1.0, 1.1],
+  'Twilight': ['04040c', 'f7797d', '6c5ce7', 'f2efff', 0.8, 1.1, 0.7, 1.0],
+  'Ultra': ['07040f', 'a066ff', 'ff3fb4', 'f1ebff', 1.0, 1.1, 1.0, 1.2],
+  'Vapor': ['06040a', '7df9ff', 'ff71ce', 'f5edff', 1.0, 1.0, 1.0, 1.1],
+  'Velvet': ['080206', 'b5179e', 'f72585', 'ffeefa', 0.9, 1.1, 0.8, 1.2],
+};
+// after the names, the last background in a few more of the app's moods
+const PLAY = ['Rave', 'Inferno', 'Tropic', 'Glacier', 'Candy', 'Gold Rush', 'Blood Moon', 'Vapor'];
+const stageC = $('#stage'), reelWrap = $('.reelwrap'), stripEl = $('.strip'), reelEl = $('#reel'), reelBox = $('.reel-box'), moodNow = $('#moodNow'), heroCopy = $('.hero-copy'), heroEl = $('#top'), poster = $('.poster'), barEl = $('.bar');
+const bg = window.NFBG ? NFBG(stageC) : null;
+// (dead: nothing can be drawn here, the plain page stands in: no WebGL 2, or Soul itself couldn't be made)
+let dead = !bg;
+if (dead) document.documentElement.classList.add('nogl');
+// (over how many screens of scroll Soul's film is played)
+const FILM = 3.5;
+// However fast the page is scrolled, every background on the way gets its moment on the screen: the show runs at VMAX
+// names a second at most (it catches up by itself), and a wheel can't get more than LEAD names ahead of it.
+// PAR: how many backgrounds are made at the same time (PAR0: while the one on the screen is still being made)
+const VMAX = 10, LEAD = 3.6, WAIT = lite ? 1500 : 700;
+let PAR = lite ? 2 : Math.min(6, Math.max(1, (navigator.hardwareConcurrency || 4) >> 1)), PAR0 = Math.min(4, PAR);
+// (LONG: the one that takes a browser on Windows by far the longest to make, seconds of it: asked for with the first)
+// (PROBE: a quick one to make, the first where the browser can't say when one is made: it shows whether the page
+// has to wait for each)
+const LONG = SHOW.findIndex(s => s[0] === 'coral'), PROBE = SHOW.findIndex(s => s[0] === 'julia'), LAST = SHOW.length - 1, moodOf = n => [n].concat(MOOD[n]), clamp01 = x => Math.min(1, Math.max(0, x)), ease = x => x * x * (3 - 2 * x);
+// (switches for the tools and tests, on this computer only: ?poster Soul's clock held at its first moment, for the tool
+// that takes its still | ?force=3,.6 every scene in 3 pieces at .6 sharp | ?force=held as stills | ?slowgpu=10 as on a card ten times slower)
+const TEST = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? location.search : '';
+const HOLD = /[?&]poster/.test(TEST), FORCE = (/[?&]force=([^&]+)/.exec(TEST) || [])[1];
+const SLOWGPU = +(/[?&]slowgpu=([\d.]+)/.exec(TEST) || [])[1] || 0; let fake = null;
+if (/[?&]par=(\d+),(\d+)/.test(TEST)) { PAR = +RegExp.$1; PAR0 = +RegExp.$2; }
+// where the reel stops: every background in its mood, then the last one in a few more moods
+const STOPS = SHOW.map((s, i) => ({ sc: i, mood: s[2], text: s[1] })).concat(PLAY.map(m => ({ sc: LAST, mood: m, text: m, chip: true })));
+STOPS.forEach((s, i) => {
+  const li = document.createElement('li');
+  if (s.chip) { const c = document.createElement('i'); c.style.setProperty('--a', '#' + MOOD[s.mood][1]); c.style.setProperty('--b', '#' + MOOD[s.mood][2]); li.append(c); }
+  li.append(s.text); li.onclick = () => goStop(i); reelEl.append(li);
+});
+// Soul's still, there at once on the first screen: it comes in as soon as it has loaded, and the live one takes over from it
+// (the live one waits until the still has risen into place, unless the page is scrolled before that)
+let riseEnd = 0;
+{ const im = poster.querySelector('img'), on = () => { im.classList.add('in'); riseEnd = still ? 0 : performance.now() + 2400; }; if (im.complete) on(); else im.addEventListener('load', on); }
+// the small line beside the names goes out and comes back with its new words (it stays out while the names race by)
+let noteT = 0;
+const note = t => { clearTimeout(noteT); if (t === null) { moodNow.classList.add('out'); return; } if (still) { moodNow.textContent = t; return; } moodNow.classList.add('out'); noteT = setTimeout(() => { moodNow.textContent = t; moodNow.classList.remove('out'); }, 230); };
+// the light of the names: 0 unlit, 1 lit, for the two the show is between (the others are left to the page's own style)
+const lamp = new Map();
+function light(i, wi, j, wj) {
+  for (const k of lamp.keys()) if (!(k === i && wi > .005) && !(k === j && wj > .005)) { const li = reelEl.children[k], c = li.firstElementChild; li.style.transition = li.style.color = ''; if (c) c.style.transition = c.style.opacity = ''; lamp.delete(k); }
+  for (const [k, w0] of [[i, wi], [j, wj]]) { const w = Math.round(w0 * 100) / 100, li = reelEl.children[k]; if (!li || w <= .005 || lamp.get(k) === w) continue;
+    const c = li.firstElementChild; lamp.set(k, w); li.style.transition = 'none'; li.style.color = `rgb(${47 + 198 * w | 0},${47 + 198 * w | 0},${51 + 196 * w | 0})`; if (c) { c.style.transition = 'none'; c.style.opacity = .28 + .72 * w; } }
 }
-SCENES.forEach((s, i) => button(picks, s.name, i, () => pickScene(i)));
+// each scene: its own clock (tt, the app's: 12 seconds in, so each is met at a good moment), and how a frame of it is drawn
+// on this device: how sharp (q, of the canvas's own pixels) and in how many pieces, one a frame (k)
+const ST = SHOW.map((s, i) => ({ i, key: s[0], cost: s[3], tt: 12 * MOOD[s[2]][6], q: 1, k: 1, band: 0, a: 1, n: 0, tn: 0, hot: 0, rho: 1, was: false, held: false, made: false, full: false, soft: false, sig: '' }));
+const KEY = {}; ST.forEach(s => KEY[s.key] = s);
+const ask = j => bg.ask(SHOW[j][0], { tex: SHOW[j][4], dots: SHOW[j][5] });
+// slow: how many times slower than the PC the costs were measured on this device's card is: a guess, until the browser
+// tells how long a piece took (then: its best so far, as an idle card runs slower than it can)
+let L = null, slow = lite ? 80 : coarse ? 30 : 4, best = 0, bestN = 0, fast = false, pen = 1, period = 16.7, room = 1, turn = 0, soulT = 0, added = 0, addV = 0, storyNow = 0;
+// posS: where the show is, in names down the reel (2.5 = half way from the third to the fourth) | under: the picture
+// that stays on the screen while the next one isn't there yet | a link's travel: to jumpTo, until jumpEnd
+let relay = false, posS = -1, dirS = 1, waitKey = '', waitAt = 0, under = null, jumpTo = 0, jumpEnd = 0, toWas = 0, wasRace = false, home = false, breathAt = 0, allAsked = false, litAt = -1, reelTy = null, quietAt = 0, live = false;
+function layout() {
+  const cw = stageC.clientWidth || innerWidth, ch = stageC.clientHeight || innerHeight;
+  // the canvas: the screen's own pixels, up to two a point and about four million in all (nine on a card that has shown it is quick)
+  const cs = Math.min(devicePixelRatio || 1, 2, Math.sqrt((fast ? 9e6 : 4.2e6) / (cw * ch))), W = Math.round(cw * cs), H = Math.round(ch * cs);
+  if (bg && (stageC.width !== W || stageC.height !== H)) { stageC.width = W; stageC.height = H; }
+  const step = Math.round(Math.min(480, Math.max(300, ch * .42)));   // (the scroll from one name to the next: about four turns of a wheel)
+  reelWrap.style.setProperty('--run', step * (STOPS.length - 1) + 'px');
+  const copyEnd = heroEl.getBoundingClientRect().top + scrollY + heroCopy.offsetTop + heroCopy.offsetHeight, sh = stripEl.offsetHeight;
+  if (!live) poster.style.setProperty('--pt', Math.max(0, copyEnd - (heroEl.getBoundingClientRect().top + scrollY)) + 'px');
+  const reelTop = reelWrap.getBoundingClientRect().top + scrollY;
+  // (the picture has the whole screen before the names arrive, however short the first screens are)
+  L = { cw, ch, cs, W, H, step, wide: innerWidth > 900, reelH: H - Math.round(sh * cs), yEnd: H, y0v: 0, reelTop,
+    line: reelEl.firstElementChild.getBoundingClientRect().height, boxH: reelBox.getBoundingClientRect().height,
+    sweepA: copyEnd - 40, sweepB: Math.max(copyEnd - 39, Math.min(copyEnd - 40 + ch * .7, reelTop - sh)),
+    barH: barEl.offsetHeight, melt: Math.min(200, Math.max(90, cw * .11)) * cs };
+  reelTy = null;
+}
+// the frame a scene is drawn for, in the canvas's pixels from its top left: above the strip of names. Soul's is what
+// shows of the canvas: all of it on the first screens (on a phone, what's under the words), less as the strip comes up
+const boxOf = s => s.i === 0 ? [0, L.y0v, L.W, Math.max(16, L.yEnd - L.y0v)] : [0, 0, L.W, Math.max(16, L.reelH)];
+// (what a still was made for: a still of Soul is made anew when its frame changes)
+const sig = v => v.mood + (v.to && v.mix >= .5 ? '>' + v.to : '') + L.W + 'x' + L.H + (v.st.i ? '' : ':' + boxOf(v.st).join());
+// how a frame of this scene is drawn here: the megapixels a frame leaves room for (M) against the ones it has (A)
+function plan(s, b) {
+  // (hz: how many of this screen's frames go into a sixtieth of a second: on a quick screen a frame may be drawn in
+  // more pieces before it is drawn softer, so a picture is never softer there than on a plain one with the same card)
+  const A = b[2] * b[3] / 1e6, M = Math.min(9, period * .55) / ((s.hot || s.cost * slow) * pen), rho = s.rho = room = M / A, qmin = Math.max(.4, .55 / L.cs), hz = Math.max(1, Math.round(16.7 / period)), r60 = rho * hz;
+  // it can't be kept moving here (or mustn't move): one sharp picture of it, drawn a piece a frame
+  if (FORCE && FORCE !== 'held') { s.k = +FORCE.split(',')[0]; s.q = +FORCE.split(',')[1]; return; }
+  if (still || s.held || FORCE === 'held' || 2 * Math.sqrt(r60) < qmin * .9) { s.held = true; s.q = still ? 1 : Math.max(qmin, .75); s.k = Math.min(60, Math.max(1, Math.ceil(A * s.q * s.q / Math.max(M, 1e-4)))); return; }
+  // all of it each frame while that's sharp enough; else a frame in two, three, four pieces (30, 20, 15 a second), then softer
+  const k60 = r60 >= .72 ? 1 : r60 >= .25 ? 2 : r60 >= .12 ? 3 : 4, q = Math.min(1, Math.max(qmin, Math.sqrt(k60 * r60)));
+  let k = 1; while (k < k60 * hz && k * rho < q * q) k++;
+  // (a small change is left alone, so a picture doesn't keep changing its sharpness)
+  if (bg.has(s.key) && (k === s.k ? Math.abs(q - s.q) < .11 : ++s.n < 12)) return;
+  s.n = 0; s.k = k; s.q = Math.round(q * 8) / 8;
+}
+// one piece of a frame of a scene
+function job(v, story, ts) {
+  const s = v.st, b = boxOf(s), first = !bg.has(s.key);
+  if (s.band === 0 || first) {   // (a new frame of it begins: its sharpness, its moment, its colours)
+    plan(s, b); s.band = 0;
+    // A scene's first picture is drawn all at once, as sharp as the work of one piece allows, straight into the picture
+    // that shows: it is on the screen in the frame its turn comes, and the sharp one follows a few frames later.
+    // (before this device's card has been timed: as a quarter of the pixels, so a weak one isn't stopped by it)
+    const pieces = first ? Math.max(s.k, best ? 1 : 4) : 1, q = pieces > 1 ? Math.max(.16, s.q / Math.sqrt(pieces)) : s.q;
+    s.one = first; s.soft = pieces > 1; if (first && !s.made) { s.made = true; quietAt = ts; }
+    s.w = Math.max(2, Math.round(b[2] * q)); s.h = Math.max(8, Math.round(b[3] * q)); s.sigNext = sig(v); s.boxNext = b;
+    // (Soul's moment where it stands still: its first, the one its still was taken at)
+    s.now = { m: moodOf(v.mood), t: 40 + (s.i ? s.tt : soulT), q: { since: s.i ? s.tt : s.held ? 0 : story, to: v.to ? moodOf(v.to) : null, mix: s.held ? +(v.mix >= .5) : v.mix, ppp: L.cs * q, back: !first && s.k > 1 } };
+    // Soul as on a plain page (not beside the app's header and player), a little lower, clear of the bar; and always as in
+    // a wide window, its souls bright and beside where words would be: the canvas is a window of a frame at least 1.5 times
+    // as wide as high, placed so the souls stand in the middle of its right half (on a phone: in its middle). The frame
+    // is as high as what shows of the canvas, so the whole column always shows, smaller as the strip of names comes up;
+    // and never 3.2 times as wide as high (from there the app lays the souls in a row): a wider canvas shows more sky beside it
+    if (s.i === 0) { const hf = s.h, wf = Math.min(Math.max(s.w, Math.round(1.5 * hf)), Math.floor(3.19 * hf)); s.now.q.win = 0; s.now.q.frame = [wf, hf, Math.round(.75 * wf - (L.wide ? .75 : .5) * s.w), Math.round(hf * .065)]; }
+  }
+  const f = s.now, k = s.one ? 1 : s.k;
+  f.q.y0 = Math.floor(s.band * s.h / k); f.q.y1 = s.band + 1 >= k ? s.h : Math.floor((s.band + 1) * s.h / k);
+  bg.render(s.key, f.m, f.t, s.w, s.h, f.q);
+  if (SLOWGPU) { const px = s.w * (f.q.y1 - f.q.y0), ms = s.cost * SLOWGPU * px / 1e6, e = performance.now() + ms; while (performance.now() < e); fake = { key: s.key, ms, px }; }
+  if (++s.band >= k) { s.band = 0; if (k > 1) bg.swap(s.key); s.box = s.boxNext; if (!s.soft) { s.sig = s.sigNext; s.full = true; } }
+}
+// frames while the show draws: where they run slow twice in a row, everything is drawn lighter (pen). While frames are
+// clean and a scene is held back, a step heavier is tried; a try that ends in slow frames waits longer before the next
+const fwin = []; let fAt = 0, fLast = 0, slowN = 0, cleanN = 0, probeAt = -1e9, noUpTill = 0, backoff = 15000, pace = [], lightN = 0, medWas = 0, penWas = 1;
+function watch(ts, raw) {
+  // (the screen's own pace: the quicker ones of the page's first forty frames; not every screen runs at sixty a second)
+  if (pace && raw > 2 && raw < 250) { pace.push(raw); if (pace.length >= 40) { pace.sort((a, b) => a - b); period = Math.max(4, Math.min(50, pace[8])); pace = null; } }
+  if (raw > 250 || raw < 2 || ts - fLast > 300) { fwin.length = 0; fAt = ts; fLast = ts; return; }   // (a pause: the tab or the show was away)
+  fLast = ts; fwin.push(raw); if (ts - fAt < 750) return;
+  const med = fwin.slice().sort((a, b) => a - b)[fwin.length >> 1], avg = fwin.reduce((a, b) => a + b, 0) / fwin.length;
+  fwin.length = 0; fAt = ts;
+  if (ts < 3000 || ts - quietAt < 900) return;   // (the start, and the moment a scene is first drawn, don't count)
+  period = Math.max(4, Math.min(period, med));
+  if (avg > period * 1.25 + 1) { cleanN = 0; if (++slowN >= 2) { slowN = 0;
+    // (three steps lighter and the frames come no quicker: it is the screen that now runs at this pace (a phone saving
+    // power, a slower mode), not the card that is slow. This is its pace, and nothing is drawn lighter for it)
+    if (!lightN) { medWas = med; penWas = pen; }
+    if (++lightN > 3 && Math.abs(med - medWas) < medWas * .12) { period = med; pen = penWas; lightN = 0; return; }
+    pen = Math.min(60, pen * 1.35); if (ts - probeAt < 5000) backoff = Math.min(240000, backoff * 2); noUpTill = ts + backoff; } }
+  else { slowN = 0; lightN = 0; if (++cleanN >= (best ? 4 : 2) && room < 1 && !lite && ts > noUpTill) { cleanN = 0; pen = Math.max(.05, pen * (best ? .8 : .65)); probeAt = ts; } }
+}
+function showFrame(ts, dt, raw) {
+  if (!L) return;
+  if (relay) { relay = false; layout(); }
+  const y = scrollY, n = STOPS.length - 1, to = Math.min(n, Math.max(0, (y - L.reelTop) / L.step));
+  const r = stageC.getBoundingClientRect(), seen = r.bottom > 0 && r.top < innerHeight && !document.hidden;
+  // The show follows the scroll softly, a fifth of a second behind: under a turn of the wheel the pictures swell and
+  // ebb, they never tick. And never faster than VMAX names a second: scrolled faster than that, it runs on by itself
+  // until it is where the page is, so every background on the way is seen.
+  // Racing: the page is taken far across the reel, faster than pictures can be shown (a link's travel: the bar's
+  // links, a name far off; End or Home; the scrollbar pulled a long way; a finger's hard fling). That is no scroll to
+  // watch: the picture on the line stays, moving, while the names race by, and the picture of where the page lands
+  // comes in over it.
+  // (a link's travel knows where it is going: half a second before the page is there, the show is, so the picture
+  // of that place has come in by the time the page arrives: home)
+  const far = Math.abs(to - posS), vTo = dt ? Math.abs(to - toWas) / dt : 0, trip = ts < jumpEnd && (!lenis || lenis.isScrolling === 'smooth');
+  if (!trip) home = false; else if (Math.abs(to - jumpTo) <= Math.max(1.5, vTo * .55)) home = true;
+  const link = trip && !home, racing = !still && posS >= 0 && dt > 0 && seen && (link || (!home && (far > 10 || wasRace) && vTo > VMAX));
+  const jump = posS >= 0 && ((wasRace && !racing) || (!racing && !home && far > 10));
+  toWas = to; wasRace = racing;
+  if (far > .01) dirS = to > posS ? 1 : -1;
+  if (home && posS >= 0 && dt && seen) posS = jumpTo;
+  else if (posS < 0 || !dt || !seen || jump) posS = to;
+  else if (racing) posS += Math.max(-VMAX * dt, Math.min(VMAX * dt, Math.round(posS) - posS));
+  else {
+    let p = far < 1e-4 ? to : posS + Math.max(-VMAX * dt, Math.min(VMAX * dt, (to - posS) * (1 - Math.exp(-dt / .18))));
+    // (not past a background that has no picture yet: on a first visit scrolled in a hurry, the show waits for it at
+    // the name before, for up to WAIT ms, so each still gets its turn. For its picture, not just for its shader: one
+    // that came in a frame after its turn began would fade in over half a second, with the show already moving on.
+    // And a hair before its turn begins, not on the very line: there it would already count as on the screen)
+    if (bg && !dead) for (let i = Math.floor(posS), e = Math.floor(p), up = p < posS; up ? i >= e : i <= e; i += up ? -1 : 1) {
+      const k = SHOW[STOPS[Math.min(n, up ? i : i + 1)].sc][0], lim = i + (up ? .861 : .139);
+      if (bg.has(k) || bg.bad(k) || (up ? posS < lim || p >= lim : posS > lim || p <= lim)) continue;
+      if (waitKey !== k) { waitKey = k; waitAt = ts; }
+      if (ts - waitAt < WAIT) { p = lim; break; }
+    }
+    posS = p;
+  }
+  const pos = posS;
+  // The names roll with the show, the one on the line lit. Its light goes over to the next name with the place itself
+  // (half way between two, both are half lit), not in a time of its own: at any speed the lit name is the one whose
+  // picture has the screen. (racing, they roll with the page, none lit; where it lands, the light comes up)
+  if (y > L.reelTop - L.ch * 1.5 && y < L.reelTop + L.step * n + L.ch) {
+    const ty = Math.round(((L.boxH - L.line) / 2 - (racing || home ? to : pos) * L.line) * 10) / 10, lit = racing ? -1 : Math.round(pos);
+    if (ty !== reelTy) reelEl.style.transform = `translate3d(0,${reelTy = ty}px,0)`;
+    if (lit !== litAt) { litAt = lit; if (lit < 0) note(null); else { const s = STOPS[lit]; note(s.chip ? `${SHOW[LAST][1]}, in this mood` : s.mood === s.text ? 'in its own mood' : `in the ${s.mood} mood`); } }
+    // (and only as far as its picture is on the screen: the name of a background that isn't made yet stays unlit
+    // until its picture comes in, and where the page lands after a far jump, name and picture come up together)
+    const i = Math.floor(pos), w = still ? +(pos - i >= .5) : ease(clamp01((pos - i - .3) / .4));
+    const up = k => { if (dead || still) return 1; if (racing || jump) return 0; let j = Math.min(n, k); while (j > 0 && bg.bad(SHOW[STOPS[j].sc][0])) j--; const s = ST[STOPS[j].sc]; return bg.has(s.key) ? s.was ? ease(s.a) : 1 : +(!live && !s.i); };
+    light(i, (1 - w) * up(i), i + 1, w * up(i + 1));
+  }
+  if (dead) return;
+  // (Soul can't be made on this device: the plain page, with its still)
+  if (bg.bad(SHOW[0][0])) { dead = true; document.documentElement.classList.add('nogl'); layout(); return; }
+  // (another background that couldn't be made here: the one before it stays under its name)
+  const stop = i => { while (i > 0 && bg.bad(SHOW[STOPS[i].sc][0])) i--; return STOPS[i]; };
+  const i0 = Math.floor(pos), fr = pos - i0, A = stop(i0), B = stop(Math.min(n, i0 + 1));
+  // The ones on the screen are asked for at once; the rest are made behind them, a few at a time, outwards from here
+  // (first the way the page is going), so none is late when its name comes up. (racing: outwards from where the page
+  // is going, the one there first)
+  // (a light device, or one asked to save data: nothing is fetched until the page is scrolled, the still stands; then
+  // two at a time, three ahead at most)
+  // (a browser that makes the page wait for each one: none before the first screen has come in, unless the page is
+  // scrolled; then one at a time, in the reel's order from here, with a breath after each)
+  if (allAsked || lite && y < 4 && !bg.scenes[SHOW[0][0]]) ;
+  else if (!bg.known && !bg.bad(SHOW[PROBE][0])) { ask(PROBE); bg.ready(SHOW[PROBE][0]); }
+  else if (!bg.waits || y > 8 || ts >= (riseEnd || 2500)) {
+    const c = racing ? stop(Math.round(link ? jumpTo : to)).sc : A.sc;
+    let fly = 0, all = true; for (const s of ST) { if (!bg.scenes[s.key]) all = false; else if (!bg.ready(s.key) && !bg.bad(s.key)) fly++; }
+    if (bg.waits && fly) breathAt = ts;
+    const most = bg.waits ? +(ts - breathAt >= 200) : bg.ready(SHOW[A.sc][0]) || bg.bad(SHOW[A.sc][0]) ? PAR : PAR0;
+    for (const j of [A.sc, B.sc, c].concat(bg.waits ? [] : LONG)) if (!bg.scenes[SHOW[j][0]] && (!bg.waits || fly < most)) { ask(j); fly++; }
+    // (two the way the page is going for each one the other way)
+    for (let d = 1, back = 1; fly < most && d <= (lite ? 3 : LAST * 2); d++) for (const j of d % 2 ? [c + d * dirS, c - back++ * dirS] : [c + d * dirS]) if (j >= 0 && j <= LAST && fly < most && !bg.scenes[SHOW[j][0]]) { ask(j); fly++; }
+    allAsked = all && !fly;
+  }
+  if (!seen) return;
+  // what shows of the canvas, in its own pixels from its top left: the half beside the words on the first screen, all of
+  // it once they've gone (on a phone: what's under them), down to the strip of names (and a little under each, for a late frame)
+  const cs = L.cs, sTop = stripEl.getBoundingClientRect().top - r.top;
+  const x0 = L.wide ? Math.round(L.W * .5 * (1 - ease(clamp01((y - L.sweepA) / (L.sweepB - L.sweepA))))) : 0;
+  const y0v = L.y0v = L.wide ? 0 : Math.max(0, Math.min(L.H, Math.round((heroCopy.getBoundingClientRect().bottom - r.top) * cs))), y0 = Math.max(0, y0v - Math.round(40 * cs));
+  const yEnd = L.yEnd = Math.max(0, Math.min(L.H, Math.round(sTop * cs))), y1 = Math.min(L.H, yEnd + Math.round(40 * cs));
+  // (until the live picture is there, Soul's still keeps its place: under the words as they go up, above the strip as it comes)
+  if (!live) { if (!L.wide) poster.style.setProperty('--pt', y0v / cs + 'px'); poster.style.setProperty('--pb', Math.max(0, L.ch - yEnd / cs) + 'px'); }
+  if (y1 - y0 < 2) return;
+  // between two names: the first scene, then (from .14 to .86 of the way, slowly) the next coming up over it; between two moods, the colours going over
+  const wl = still ? +(fr >= .5) : clamp01((fr - .14) / .72), vis = [];
+  if (A.sc === B.sc) vis.push({ st: ST[A.sc], mood: A.mood, to: A.mood !== B.mood && wl > 0 ? B.mood : null, mix: ease(wl) });
+  else { if (wl < 1) vis.push({ st: ST[A.sc], mood: A.mood, mix: 0 }); if (wl > 0) vis.push({ st: ST[B.sc], mood: B.mood, mix: 0 }); }
+  for (const s of ST) if (s.was && !vis.some(v => v.st === s)) { s.was = false; s.band = 0; s.held = false; }
+  for (const v of vis) {
+    const s = v.st, sp = MOOD[v.mood][6];
+    // (one with no picture yet when its turn came, and the one the page lands on, comes in over the one that was there)
+    if (!s.was) { s.was = true; s.a = (bg.has(s.key) && !jump) || !live ? 1 : 0; }
+    // (its clock runs from its first picture on)
+    if (bg.has(s.key)) { s.tt += dt * (v.to ? sp + (MOOD[v.to][6] - sp) * v.mix : sp); if (s.i === 0 && !HOLD) soulT += dt; }
+  }
+  // the picture that was there stays on the screen (and keeps moving) wherever the one whose turn it is isn't there yet,
+  // or is still coming in: never black under a lit name
+  // (only where its picture reaches down to where the pictures end now: one made for the room above the names doesn't
+  // stand in on the first screen, which is taller)
+  const ub = under && (under.st.box || boxOf(under.st));
+  const below = under && vis.some(v => !bg.has(v.st.key) || v.st.a < 1) && bg.has(under.st.key) && ub[1] + ub[3] >= yEnd - 1 ? under : null, extra = below && !vis.some(v => v.st === below.st) ? below : null;
+  if (extra) extra.st.tt += dt * MOOD[extra.mood][6];
+  // the pictures kept ready beside the ones on the screen: the next one each way, so each is there in the frame its
+  // turn comes (on a light device: only the two the page is between); and the one a link's travel is going to
+  const near = (lite ? [A.sc, B.sc] : [A.sc - 1, A.sc, B.sc, B.sc + 1]).concat(link ? stop(Math.round(jumpTo)).sc : []).filter((j, k, a) => j >= 0 && j <= LAST && a.indexOf(j) === k && !vis.some(v => v.st.i === j) && !(extra && extra.st.i === j)).map(j => ({ st: ST[j], mood: SHOW[j][2], mix: 0 }));
+  const keep = vis.concat(near, under || []).map(v => v.st.key);
+  for (const s of ST) if (s.full && !keep.includes(s.key)) { s.full = false; s.sig = ''; }
+  bg.drop(keep);
+  // Soul's own film (its clock): the seconds it has been seen, and what the scroll has added. The scroll down the first
+  // screens says how far on the film should be (54 seconds of it: the view goes in to the one soul, the light rushes
+  // past, the beam lifts it, the view comes out again), and the film runs there by itself, smoothly: the still column
+  // at its start may pass quickly, the rest never at more than four times its own speed however fast the scroll, and
+  // it plays on once the scroll has stopped. It never runs backwards: scrolled back up, it plays on from where it is.
+  if (!still && dt && !HOLD) {
+    const want = 54 * clamp01((y - L.ch * .3) / (L.ch * FILM));
+    if (want < added) { soulT += added - want; added = want; }
+    const at = (soulT + added) % 63, cap = at < 18 || at > 61.5 ? 6 : 3;
+    addV += (Math.min(cap, (want - added) * 1.5) - addV) * (1 - Math.exp(-dt * 5)); added += addV * dt;
+  }
+  const story = storyNow = still ? 0 : soulT + added;
+  // The frame's drawing, in this order, as far as the frame has room (one piece at least): a first picture for a scene
+  // on the screen that has none, then for one kept ready; a piece of each moving scene on the screen in turn; then the
+  // sharp picture of one kept ready
+  const rdy = v => bg.ready(v.st.key), has = v => bg.has(v.st.key);
+  const on = vis.filter(rdy), hid = near.filter(rdy), run = on.filter(v => has(v) && !(v.st.held && v.st.band === 0 && v.st.sig === sig(v))).concat(extra || []);
+  if (run.length > 1) { const t = turn++ % run.length; run.push(...run.splice(0, t)); }
+  let spent = 0;
+  for (const v of on.filter(v => !has(v)).concat(hid.filter(v => !has(v)), run, hid.filter(v => has(v) && !v.st.full))) {
+    const s = v.st, c = s.q * s.q / (Math.max(1, s.k) * Math.max(.05, s.rho));
+    if (spent && spent + c > 1.35) break;
+    job(v, story, ts); spent += c;
+  }
+  let tk = bg.took(); if (SLOWGPU) { tk = fake; fake = null; }
+  if (tk) { const s = KEY[tk.key]; if (++s.tn > 2 && tk.px > 4e4 && tk.ms > .5) { const per = tk.ms / (tk.px / 1e6);
+    best = Math.min(best || 1e9, Math.max(.5, per / s.cost)); slow = best;
+    // (a card that has shown it is as quick as the one the costs were measured on: the canvas gets a big screen's own pixels)
+    if (++bestN === 6 && best <= 1.1 && !fast) { fast = true; relay = true; }
+    // (a piece that took nearly a whole frame: this scene is drawn lighter, from what was measured)
+    if (tk.ms > period * .9) s.hot = s.hot ? s.hot + (per - s.hot) * .4 : per; } }
+  // onto the canvas: black, then each picture in the part of it that shows
+  bg.clear();
+  const up = (x, yy, w2, h2) => [x, L.H - yy - h2, w2, h2];   // (counted from the top here, from the bottom by the card)
+  // (this scene's picture, moved down by d, in the part of the canvas from ya to yb)
+  // (a picture is put where it was made for: never stretched to a frame that has changed since)
+  const show = (v, ya, yb, d, soft, a) => { const s = v.st, b = s.box || boxOf(s), top = Math.max(ya, b[1]), bot = Math.min(yb, b[1] + b[3]); bg.put(s.key, up(b[0], b[1] + d, b[2], b[3]), up(x0, top, Math.min(L.W, b[0] + b[2]) - x0, bot - top), a === undefined ? ease(s.a) : a, soft); };
+  // while the picture has only part of the first screen, its edges go to the page's black, so no box shows on it: its
+  // left edge and its top under the bar beside the words; on a phone its top under them. [left, over, top, over] in
+  // the card's pixels (the top counted from the bottom)
+  const part = L.wide ? x0 / (L.W * .5) : 0, barB = Math.max(0, barEl.getBoundingClientRect().bottom);
+  const soft = L.wide ? (x0 ? [x0, Math.min(L.melt, x0), L.H - barB * cs, 120 * cs * part * Math.min(1, barB / (L.barH || 64))] : null) : y0v ? [0, 0, L.H - y0v, Math.min(80 * cs, y0v)] : null;
+  for (const v of vis) if (v.st.a < 1 && has(v)) v.st.a = still ? 1 : Math.min(1, v.st.a + raw / 500);
+  if (below) show(below, y0, y1, 0, soft, 1);
+  if (vis.length === 1) show(vis[0], y0, y1, 0, soft);
+  else {
+    // the next scene comes up from the strip behind one straight edge, the two pictures moving a little with it
+    // (while one of the two is still coming in, they don't move: the one under it is one picture, without a seam)
+    const e = ease(wl), edge = Math.round(yEnd - (yEnd - y0) * e), d = Math.round((yEnd - y0) * .09) * ease(Math.min(vis[0].st.a, vis[1].st.a)) * +(has(vis[0]) && has(vis[1]));
+    show(vis[0], y0, edge, Math.round(-e * d)); show(vis[1], edge, y1, Math.round((1 - e) * d));
+  }
+  // (the one that has the screen now is the one that stays, when the next isn't there in time)
+  { const v = vis.length === 1 || wl < .5 ? vis[0] : vis[1]; if (has(v) && v.st.a >= 1) under = v; }
+  // (the first picture is there: the canvas comes in over Soul's still, which then goes; at once, where the page is
+  // already being scrolled)
+  // (and only once the canvas has a picture for all that shows of it: until then the still is the picture. Where
+  // the page has to wait for each background that is made, the still stays until they are all made, so the first
+  // screen never stutters: unless the page is scrolled before that)
+  if (!live && (y > 8 || ts >= riseEnd && riseEnd >= 0 && (!bg.waits || allAsked)) && (vis.every(has) || below)) { live = true; document.documentElement.classList.add('live'); if (ts < riseEnd) document.documentElement.classList.add('quick'); setTimeout(() => poster.remove(), 1500); }
+  watch(ts, raw);
+}
+// (the graphics taken away and given back: every picture is made anew, from its first piece)
+if (bg) stageC.addEventListener('webglcontextrestored', () => { under = null; ST.forEach(s => { s.band = 0; s.full = false; s.sig = ''; }); });
+addEventListener('resize', layout); addEventListener('load', layout); fontsIn.then(layout); layout();
 
 // ============ scrolling ============
-let lenis = !still && !lite && window.Lenis ? new Lenis({ lerp: .085 }) : null;
+// A long, even glide. A turn of the wheel isn't given to it all at once: it is poured in over a few frames, so the page
+// picks up speed and loses it softly, with no tick at every turn (lenis alone starts each turn at full speed)
+let pour = 0, aim = 0, lenis = null;
+const glide = () => { lenis = new Lenis({ lerp: .075, virtualScroll(v) {
+  const e = v.event; if (!e.type.includes('wheel') || e.ctrlKey || !v.deltaY) return true;
+  e.preventDefault(); jumpEnd = 0; if (!pour) aim = lenis.targetScroll; pour += v.deltaY; return false;
+} }); };
+// (a browser that can't say whether a background is made yet makes the page wait for each one: there the glide starts
+// only once they are all made, and until then the scrolling is the browser's own, which never waits for the page)
+let glides = !still && !lite && window.Lenis;
+if (glides && (dead || !bg.waits)) glide();
+const inOut = t => t < .5 ? 4 * t * t * t : 1 - (2 - 2 * t) ** 3 / 2;
+// (to a place on the page: the farther, the longer it takes)
+const go = (yy, el) => {
+  const top = el ? el.getBoundingClientRect().top + scrollY - 64 : yy, dur = Math.min(2.6, 1.1 + Math.abs(top - scrollY) / 9000); pour = 0; jumpEnd = 0;
+  // (one that crosses much of the reel: the show doesn't run after it, see showFrame)
+  if (L && !still && posS >= 0) { const p = Math.min(STOPS.length - 1, Math.max(0, (top - L.reelTop) / L.step)); if (Math.abs(p - posS) > 6) { jumpTo = p; jumpEnd = performance.now() + (lenis ? dur * 1000 + 150 : 1200); } }
+  if (lenis) lenis.scrollTo(el || yy, { offset: el ? -64 : 0, easing: inOut, duration: dur }); else if (el) el.scrollIntoView({ behavior: still ? 'auto' : 'smooth' }); else scrollTo({ top: yy, behavior: still ? 'auto' : 'smooth' });
+};
+// (a name in the reel: to where it's the one on the line)
+function goStop(i) { if (L) go(L.reelTop + i * L.step + 1); }
 document.addEventListener('click', e => {
   const a = e.target.closest('a[href^="#"]'); if (!a || a.hash.length < 2) return;
   const el = a.hash === '#top' ? null : $(a.hash); if (a.hash !== '#top' && !el) return;
   e.preventDefault();
-  if (lenis) lenis.scrollTo(el || 0, { offset: el ? -64 : 0, duration: 1.6 });
-  else if (el) el.scrollIntoView({ behavior: still ? 'auto' : 'smooth' }); else scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });
+  if (el === reelWrap && L && bg) go(L.reelTop + 1); else go(0, el);
 });
 // where the browser can't tie moves to the scroll itself, a capable device does the pictures' settle here
 const zooms = !scrollFx && !lite && !still ? $$('.bleed img, .tog-media, .free > img') : [];
@@ -761,44 +1150,43 @@ function settle() {
     if (z._s !== s) { z._s = s; z.style.transform = `scale(${s})`; }
   }
 }
-// the phone on the first screen leans toward the pointer
-const tilt = $('.tilt'), leans = !still && !lite && !coarse;
-let px = 0, py = 0, cx = 0, cy = 0, lastTilt = '';
-if (leans) addEventListener('pointermove', e => { px = e.clientX / innerWidth - .5; py = e.clientY / innerHeight - .5; }, { passive: true });
 const bar = $('.bar'); let lastY = scrollY;
 
-// ============ one clock: the backgrounds, the auto-play, and the watch on slow frames ============
-const BEAT = 60 / 104;
-let T = 0, beatT = 0, lastBeat = -1, bandBeats = 0, last = performance.now(), fps = 60, fpsN = 0, fpsAt = 0, slow = 0;
+// ============ one clock: the backgrounds, the themes' play, and the watch on slow frames ============
+let T = 0, last = performance.now(), fps = 60, fpsN = 0, fpsAt = 0, slowF = 0;
 function frame(ts) {
+  const raw = ts - last, dt = Math.min(.05, Math.max(0, raw / 1000)); last = ts;
+  if (!lenis && glides && (dead || !bg.waits || allAsked)) glide();
+  if (lenis && pour) {
+    let d = Math.abs(pour) < .5 ? pour : pour * (1 - Math.exp(-raw / 100)), held = false;
+    // (in the reel a wheel can't run away from the show: however hard it is spun, the page is LEAD names ahead of the
+    // pictures at most, so each background has its moment on the screen; past the last names it runs free again)
+    if (L && bg && !dead && posS >= 0) {
+      const hi = L.reelTop + (posS + LEAD) * L.step, lo = L.reelTop + (posS - LEAD) * L.step;
+      if (d > 0 && posS < STOPS.length - 1 - LEAD && aim + d > hi) { d = Math.max(0, hi - aim); held = true; }
+      else if (d < 0 && posS > LEAD && aim + d < lo) { d = Math.min(0, lo - aim); held = true; }
+    }
+    pour = held ? 0 : pour - d; aim = Math.min(lenis.limit, Math.max(0, aim + d)); lenis.scrollTo(aim, { programmatic: false });
+  }
   lenis && lenis.raf(ts);
-  const dt = Math.min(.05, Math.max(0, (ts - last) / 1000)); last = ts;
   if (!still) T += dt;
-  // a beat no one sees (the backgrounds never pulse: the user's word) runs while a background is on screen; every 16 beats seen in the band, the next background takes over, until you pick one
+  showFrame(ts, still ? 0 : dt, raw);
   const drawing = !frozen && views.some(v => v.on);
-  if (drawing && !still) beatT += dt;
-  const bn = Math.floor(beatT / BEAT);
-  if (bn !== lastBeat) { lastBeat = bn; if (band && band.on && bgAuto && ++bandBeats % 16 === 0) pickScene((pickAt + 1) % SCENES.length, true); }
   for (const v of views) if (v.on && (drawing || v.dirty)) v.draw(T, frozen ? 0 : dt);
   // themes play by themselves while you look at them, not while the pointer rests there
   if (thAuto && thSeen && !thHold) { thClock += dt; thTabs.style.setProperty('--prog', Math.min(1, thClock / AUTO).toFixed(3)); if (thClock >= AUTO) pickTheme((thAt + 1) % THEMES.length, true); }
   if (zooms.length) settle();
-  if (leans && scrollY < innerHeight) {
-    cx += (px - cx) * .06; cy += (py - cy) * .06;
-    const t = `perspective(1400px) rotateY(${(cx * 12).toFixed(2)}deg) rotateX(${(-cy * 9).toFixed(2)}deg) translate3d(${(cx * 18).toFixed(1)}px, ${(cy * 12).toFixed(1)}px, 0)`;
-    if (t !== lastTilt) tilt.style.transform = lastTilt = t;
-  }
   const y = scrollY; if (Math.abs(y - lastY) > 6) { if (!still) bar.classList.toggle('up', y > lastY && y > innerHeight * .6); lastY = y; }
-  // slow frames: twice in a row under 45 a second lowers the backgrounds' resolution (a big step under 30); at the floor and under 24, they hold still and the scrolling goes back to the browser's own
-  // (frames counted each half second while a background draws, from 6 seconds in, once the start is over)
+  // the name at the end, on slow frames: twice in a row under three quarters of the screen's own pace lowers its resolution (a big step under half of it); at the floor and under four tenths, it holds still and the scrolling goes back to the browser's own
+  // (frames counted each half second while it draws, from 6 seconds in, once the start is over)
   if (!drawing) fpsAt = 0;
   else if (!fpsAt) { fpsAt = ts; fpsN = 0; }
   else if (++fpsN, ts - fpsAt >= 500) { fps = fpsN * 1000 / (ts - fpsAt); fpsAt = ts; fpsN = 0;
-    if (ts > 6000 && !document.hidden) { if (fps < 45) { if (++slow >= 2) { slow = 0; if (pr > .5) pr = Math.max(.5, pr * (fps < 30 ? .6 : .8)); else if (fps < 24) { frozen = true; if (lenis) { lenis.destroy(); lenis = null; } } } } else slow = 0; } }
+    if (ts > 6000 && !document.hidden) { if (fps < 750 / period) { if (++slowF >= 2) { slowF = 0; if (pr > .5) pr = Math.max(.5, pr * (fps < 500 / period ? .6 : .8)); else if (fps < 400 / period) { frozen = true; glides = false; if (lenis) { lenis.destroy(); lenis = null; } } } } else slowF = 0; } }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__nf = { views, pickTheme, pickScene, lite, get lenis() { return lenis; }, get pr() { return pr; }, get frozen() { return frozen; }, get fps() { return fps; } };
+window.__nf = { views, pickTheme, lite, bg, ST, STOPS, goStop, get L() { return L; }, get slow() { return slow; }, get pen() { return pen; }, get period() { return period; }, get lenis() { return lenis; }, get story() { return storyNow; }, get pos() { return posS; }, get pr() { return pr; }, get frozen() { return frozen; }, get fps() { return fps; } };
 })();
 </script>
 </body>

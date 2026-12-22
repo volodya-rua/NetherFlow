@@ -1,0 +1,748 @@
+#version 300 es
+// NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
+// The app's Liquid background, made for the web by a tool: change the app's, then make this again.
+precision highp float;
+precision highp int;
+struct G {
+vec2 res;
+vec2 bres;
+vec4 c0_;
+vec4 c1_;
+vec4 c2_;
+vec4 f;
+vec4 ink;
+float time;
+float kick;
+float bass;
+float mid;
+float high;
+float dither;
+float oct;
+float qf;
+float light;
+float calm;
+float grain;
+float gy;
+float ppp;
+float gt;
+float drift;
+float pic;
+float vstep;
+float vgo;
+float since;
+float side;
+float win;
+float p0_;
+float p1_;
+float p2_;
+};
+struct VO {
+vec4 pos;
+vec2 uv;
+};
+struct Way {
+vec3 w;
+float half_;
+vec2 rot;
+float up;
+float R;
+float T;
+};
+const bool VIG = false;
+layout(std140) uniform G_block_0Fragment { G _group_0_binding_0_fs; };
+smooth in vec2 _vs2fs_location0;
+layout(location = 0) out vec4 _fs2p_location0;
+float fmod(float a, float b) {
+return (a - (b * floor((a / b))));
+}
+float h(vec2 p) {
+return fract((sin(dot(p, vec2(127.1, 311.7))) * 43758.547));
+}
+float hl(vec2 i_2) {
+uint x = 0u;
+uvec2 q_1 = uvec2(ivec2(i_2));
+x = ((q_1.x * 1597334677u) ^ (q_1.y * 3812015801u));
+uint _e11 = x;
+uint _e12 = x;
+x = ((_e11 ^ (_e12 >> 16u)) * 2246822519u);
+uint _e18 = x;
+uint _e19 = x;
+x = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+uint _e25 = x;
+uint _e26 = x;
+x = (_e25 ^ (_e26 >> 16u));
+uint _e30 = x;
+return (float((_e30 >> 8u)) * 5.9604645e-8);
+}
+float n(vec2 p_1) {
+vec2 f = vec2(0.0);
+vec2 i_10 = floor(p_1);
+f = fract(p_1);
+vec2 _e4 = f;
+vec2 _e5 = f;
+vec2 _e7 = f;
+f = ((_e4 * _e5) * (vec2(3.0) - (2.0 * _e7)));
+float _e14 = hl(i_10);
+float _e19 = hl((i_10 + vec2(1.0, 0.0)));
+float _e21 = f.x;
+float _e27 = hl((i_10 + vec2(0.0, 1.0)));
+float _e32 = hl((i_10 + vec2(1.0, 1.0)));
+float _e34 = f.x;
+float _e37 = f.y;
+return mix(mix(_e14, _e19, _e21), mix(_e27, _e32, _e34), _e37);
+}
+float fbm(vec2 p0_) {
+float v = 0.0;
+float a_1 = 0.5;
+vec2 p_2 = vec2(0.0);
+int i_3 = 0;
+p_2 = p0_;
+mat2x2 m = mat2x2(vec2(1.6, 1.2), vec2(-1.2, 1.6));
+bool loop_init = true;
+while(true) {
+if (!loop_init) {
+int _e36 = i_3;
+i_3 = (_e36 + 1);
+}
+loop_init = false;
+int _e15 = i_3;
+if ((_e15 < 7)) {
+} else {
+break;
+}
+{
+int _e18 = i_3;
+float _e22 = _group_0_binding_0_fs.oct;
+if ((float(_e18) >= _e22)) {
+break;
+}
+float _e24 = v;
+float _e25 = a_1;
+vec2 _e26 = p_2;
+float _e27 = n(_e26);
+v = (_e24 + (_e25 * _e27));
+vec2 _e30 = p_2;
+p_2 = (m * _e30);
+float _e32 = a_1;
+a_1 = (_e32 * 0.5);
+}
+}
+float _e38 = v;
+return _e38;
+}
+float gr(ivec2 i_4, vec2 f_1) {
+uint x_1 = 0u;
+x_1 = ((uint((i_4.x & 255)) * 1597334677u) ^ (uint((i_4.y & 255)) * 3812015801u));
+uint _e16 = x_1;
+uint _e17 = x_1;
+x_1 = ((_e16 ^ (_e17 >> 15u)) * 2246822519u);
+uint _e23 = x_1;
+uint _e24 = x_1;
+x_1 = (_e23 ^ (_e24 >> 13u));
+uint _e28 = x_1;
+uint _e32 = x_1;
+vec2 a_5 = ((vec2(float((_e28 & 1023u)), float(((_e32 >> 10u) & 1023u))) / vec2(511.5)) - vec2(1.0));
+return dot(a_5, f_1);
+}
+float gn(vec2 p_4) {
+vec2 b_2 = floor(p_4);
+vec2 f_3 = (p_4 - b_2);
+ivec2 i_11 = ivec2(b_2);
+vec2 w = (((f_3 * f_3) * f_3) * ((f_3 * ((f_3 * 6.0) - vec2(15.0))) + vec2(10.0)));
+float _e16 = gr(i_11, f_3);
+float _e25 = gr((i_11 + ivec2(1, 0)), (f_3 - vec2(1.0, 0.0)));
+float _e36 = gr((i_11 + ivec2(0, 1)), (f_3 - vec2(0.0, 1.0)));
+float _e44 = gr((i_11 + ivec2(1, 1)), (f_3 - vec2(1.0)));
+return (1.5 * mix(mix(_e16, _e25, w.x), mix(_e36, _e44, w.x), w.y));
+}
+float run(float v_1) {
+float _e3 = _group_0_binding_0_fs.time;
+return (fract(((_e3 * v_1) / 256.0)) * 256.0);
+}
+float ridge(float x_2) {
+return (1.0 - min(abs(x_2), 1.0));
+}
+float line(float x_3, float k, float c) {
+float q_2 = clamp((0.9 / c), 0.5, k);
+float _e7 = ridge(x_3);
+return ((pow(_e7, q_2) * (0.25 + ((0.75 * q_2) / k))) * (1.0 - smoothstep(0.45, 1.0, c)));
+}
+float smin(float a_2, float b_1, float k_1) {
+float q_3 = (max((k_1 - abs((a_2 - b_1))), 0.0) / k_1);
+return (min(a_2, b_1) - (((q_3 * q_3) * k_1) * 0.25));
+}
+vec3 shape() {
+vec3 v_2 = vec3(0.0);
+float _e2 = _group_0_binding_0_fs.time;
+float c_2 = (fract(((_e2 - 40.0) / 60.0)) * 3.0);
+float k_6 = floor(c_2);
+float w_1 = smoothstep(0.42, 1.0, (c_2 - k_6));
+v_2 = vec3((1.0 - w_1), w_1, 0.0);
+if ((k_6 == 1.0)) {
+v_2 = vec3(0.0, (1.0 - w_1), w_1);
+}
+if ((k_6 == 2.0)) {
+v_2 = vec3(w_1, 0.0, (1.0 - w_1));
+}
+vec3 _e32 = v_2;
+return _e32;
+}
+vec2 path(float u, Way k_2) {
+vec2 l = vec2(0.0);
+float T = k_2.T;
+if ((k_2.w.x > 0.0)) {
+vec2 _e10 = l;
+l = (_e10 + (k_2.w.x * vec2((u * k_2.half_), (((-0.19 * cos((3.1416 * (u - 0.2)))) + (0.04 * sin(((5.5 * u) - (T * 0.8))))) + (0.02 * sin((T * 0.5)))))));
+}
+if ((k_2.w.y > 0.0)) {
+float a_6 = mix(0.27, 0.13, k_2.up);
+float o_1 = (u * (3.1416 + (k_2.half_ / a_6)));
+float e_1 = max((abs(o_1) - 3.1416), 0.0);
+float q_4 = min(abs(o_1), 3.1416);
+vec2 b_3 = (vec2(((-(a_6) * sin(q_4)) + (a_6 * e_1)), ((-0.165 * (1.0 - cos(q_4))) + (0.05 * (1.0 - cos((e_1 * 0.8)))))) * sign(o_1));
+float th = ((4.6 * u) + (0.3 * sin((T * 0.31))));
+vec2 _e90 = l;
+l = (_e90 + (k_2.w.y * (mix(b_3, vec2(((u * k_2.half_) - (0.05 * sin((2.0 * th)))), (0.25 * sin(th))), k_2.up) + vec2((0.03 * sin((T * 0.37))), (0.015 * sin(((T * 0.6) + (u * 5.0))))))));
+}
+float _e125 = l.x;
+float _e130 = l.y;
+float _e136 = l.x;
+float _e141 = l.y;
+l = vec2(((_e125 * k_2.rot.x) - (_e130 * k_2.rot.y)), ((_e136 * k_2.rot.y) + (_e141 * k_2.rot.x)));
+if ((k_2.w.z > 0.0)) {
+float an = (((4.178328 * u) + 0.4) + (0.5 * sin((T * 0.13))));
+float r = (k_2.R * (((1.03 - (0.12 * u)) - (0.3 * smoothstep(0.6, 1.05, u))) + (0.03 * sin(((2.0 * an) + (T * 0.5))))));
+vec2 _e182 = l;
+l = (_e182 + ((vec2(sin(an), -(cos(an))) * r) * k_2.w.z));
+}
+vec2 _e192 = l;
+return _e192;
+}
+float tip(float u_1, Way k_3) {
+return mix(1.0, sqrt(smoothstep(0.0, 0.6, (1.0 - abs(u_1)))), smoothstep(0.0, 0.3, k_3.w.z));
+}
+float girth(float u_2, Way k_4) {
+float roll = ((u_2 * 4.2) - (k_4.T * 0.55));
+float _e27 = _group_0_binding_0_fs.bass;
+float w_2 = ((0.1 * ((0.88 + (0.34 * cos(roll))) + (0.16 * sin(((u_2 * 8.0) - (k_4.T * 1.1)))))) * (1.0 + (0.16 * _e27)));
+float _e33 = tip(u_2, k_4);
+return (w_2 * _e33);
+}
+float ball(vec2 q, float e) {
+float l_1 = length(q);
+float m_1 = (1.0 - smoothstep((1.0 - e), (1.0 + e), l_1));
+float rim = (smoothstep(0.55, 0.95, l_1) * (0.55 + (0.45 * dot(q, vec2(-0.5, 0.8)))));
+float glint = (1.0 - smoothstep(0.16, (0.22 + e), length((q - vec2(-0.36, 0.42)))));
+float low = (smoothstep(0.35, 0.75, l_1) * smoothstep(0.25, 0.9, dot(q, vec2(0.55, -0.75))));
+return (m_1 * (((((rim * 0.8) + (glint * 1.2)) + (low * 0.7)) + 0.05) + (0.6 * smoothstep(0.4, 1.0, e))));
+}
+vec3 scene(vec2 uv_1, float t, vec2 fc) {
+Way k_5 = Way(vec3(0.0), 0.0, vec2(0.0), 0.0, 0.0, 0.0);
+float bu = 0.0;
+float bd = 9.0;
+vec2 bc = vec2(0.0);
+float bs = 0.0;
+float len = 0.0;
+float mid = 0.0;
+vec2 last = vec2(0.0);
+int i_5 = 0;
+vec2 c_1 = vec2(0.0);
+vec2 d1_ = vec2(0.0);
+vec2 d2_ = vec2(0.0);
+int i_6 = 0;
+vec2 P[6] = vec2[6](vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0));
+float N[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+int i_7 = 0;
+float f_2 = 0.0;
+int j = 0;
+int i_8 = 0;
+float a_3 = 0.0;
+vec3 col_1 = vec3(0.0);
+vec3 lit = vec3(0.0);
+float grit = 0.0;
+float V[7] = float[7](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+float a_4 = 0.0;
+int i_9 = 0;
+vec2 P_1 = vec2(0.0);
+float dr = 0.0;
+int j_1 = 0;
+float rad = 0.0;
+float _e6 = _group_0_binding_0_fs.f.x;
+vec2 p_5 = (uv_1 / vec2(_e6));
+float _e12 = _group_0_binding_0_fs.bres.y;
+float px = (1.0 / _e12);
+float _e18 = _group_0_binding_0_fs.bres.x;
+float A = (_e18 * px);
+float _e22 = _group_0_binding_0_fs.time;
+float T_1 = (_e22 - 40.0);
+vec3 _e27 = shape();
+k_5.w = _e27;
+float ro = (1.5708 * smoothstep(1.2, 0.8, A));
+k_5.rot = vec2(cos(ro), -(sin(ro)));
+k_5.half_ = (0.61 * ((A * cos(ro)) + sin(ro)));
+k_5.up = (ro / 1.5708);
+k_5.R = min(0.335, ((0.5 * A) - 0.1));
+k_5.T = T_1;
+Way _e70 = k_5;
+vec2 _e71 = path(-1.0, _e70);
+last = _e71;
+bool loop_init_1 = true;
+while(true) {
+if (!loop_init_1) {
+int _e106 = i_5;
+i_5 = (_e106 + 1);
+}
+loop_init_1 = false;
+int _e75 = i_5;
+if ((_e75 <= 32)) {
+} else {
+break;
+}
+{
+int _e78 = i_5;
+float u_3 = ((float(_e78) / 16.0) - 1.0);
+Way _e84 = k_5;
+vec2 _e85 = path(u_3, _e84);
+float _e86 = len;
+vec2 _e87 = last;
+len = (_e86 + length((_e85 - _e87)));
+last = _e85;
+int _e91 = i_5;
+if ((_e91 == 16)) {
+float _e94 = len;
+mid = _e94;
+}
+Way _e97 = k_5;
+float _e98 = girth(u_3, _e97);
+float d = (length((p_5 - _e85)) - (_e98 * 0.8));
+float _e102 = bd;
+if ((d < _e102)) {
+bd = d;
+bu = u_3;
+bc = _e85;
+float _e104 = len;
+bs = _e104;
+}
+}
+}
+float _e108 = bd;
+if ((_e108 > 0.25)) {
+vec4 _e113 = _group_0_binding_0_fs.c0_;
+return _e113.xyz;
+}
+float u0_ = bu;
+bool loop_init_2 = true;
+while(true) {
+if (!loop_init_2) {
+int _e198 = i_6;
+i_6 = (_e198 + 1);
+}
+loop_init_2 = false;
+int _e127 = i_6;
+if ((_e127 < 2)) {
+} else {
+break;
+}
+{
+float _e131 = bu;
+Way _e132 = k_5;
+vec2 _e133 = path(_e131, _e132);
+c_1 = _e133;
+float _e134 = bu;
+Way _e136 = k_5;
+vec2 _e137 = path((_e134 - 0.004), _e136);
+float _e138 = bu;
+Way _e140 = k_5;
+vec2 _e141 = path((_e138 + 0.004), _e140);
+d1_ = ((_e141 - _e137) / vec2((2.0 * 0.004)));
+vec2 _e148 = c_1;
+d2_ = (((_e137 + _e141) - (2.0 * _e148)) / vec2((0.004 * 0.004)));
+vec2 _e155 = c_1;
+vec2 q_5 = (p_5 - _e155);
+float _e157 = bu;
+vec2 _e158 = d1_;
+vec2 _e160 = d1_;
+vec2 _e161 = d1_;
+vec2 _e163 = d2_;
+vec2 _e166 = d1_;
+vec2 _e167 = d1_;
+float _e180 = bu;
+float v_3 = (clamp((_e157 + clamp((dot(q_5, _e158) / max((dot(_e160, _e161) - dot(q_5, _e163)), (0.25 * dot(_e166, _e167)))), -0.05, 0.05)), -1.0, 1.0) - _e180);
+vec2 _e182 = c_1;
+vec2 _e183 = d1_;
+vec2 _e186 = d2_;
+c_1 = (_e182 + (v_3 * (_e183 + ((0.5 * v_3) * _e186))));
+vec2 _e191 = d1_;
+vec2 _e192 = d2_;
+d1_ = (_e191 + (v_3 * _e192));
+float _e195 = bu;
+bu = (_e195 + v_3);
+}
+}
+vec2 _e200 = d1_;
+float sp = length(_e200);
+vec2 _e202 = d1_;
+vec2 tg = (_e202 / vec2(sp));
+vec2 nr = vec2(-(tg.y), tg.x);
+vec2 _e209 = c_1;
+float d_1 = dot((p_5 - _e209), nr);
+float u_4 = bu;
+vec2 _e213 = d2_;
+float bend = clamp((1.0 - ((d_1 * dot(_e213, nr)) / (sp * sp))), 0.25, 2.5);
+vec2 _e223 = c_1;
+float end = abs(dot((p_5 - _e223), tg));
+float _e227 = bs;
+float _e228 = mid;
+vec2 _e230 = c_1;
+vec2 _e231 = bc;
+float s = ((_e227 - _e228) + (length((_e230 - _e231)) * sign((u_4 - u0_))));
+Way _e238 = k_5;
+float _e239 = girth(u_4, _e238);
+float side = ((d_1 > 0.0) ? 1.0 : -1.0);
+float y = (d_1 * side);
+float _e249 = run(0.5);
+float _e259 = run(0.7);
+float _e269 = run(1.5);
+float _e280 = run(2.2);
+float _e291 = run(5.2);
+float _e302 = run(12.0);
+P = vec2[6](vec2(((s * 2.1) - _e249), ((side * 7.0) + 100.0)), vec2(((s * 2.6) - _e259), ((side * 7.0) + 30.0)), vec2(((s * 4.6) - _e269), ((side * 13.0) + (y * 2.0))), vec2(((s * 7.0) - _e280), ((side * 3.0) + (y * 4.0))), vec2(((s * 17.0) - _e291), ((side * 5.0) + (y * 12.0))), vec2(((s * 40.0) - _e302), ((side * 9.0) + (y * 34.0))));
+bool loop_init_3 = true;
+while(true) {
+if (!loop_init_3) {
+int _e333 = i_7;
+i_7 = (_e333 + 1);
+}
+loop_init_3 = false;
+int _e316 = i_7;
+float _e319 = _group_0_binding_0_fs.qf;
+if ((_e316 < ((_e319 > 0.5) ? 6 : 5))) {
+} else {
+break;
+}
+{
+int _e326 = i_7;
+int _e328 = i_7;
+vec2 _e330 = P[_e328];
+float _e331 = gn(_e330);
+N[_e326] = _e331;
+}
+}
+float _e336 = N[0];
+float wild = mix(0.12, 1.0, smoothstep(-0.3, 0.3, (_e336 + (0.06 * side))));
+float _e347 = N[2];
+float up = max((_e347 + 0.1), 0.0);
+float e1_ = N[3];
+Way _e354 = k_5;
+float _e355 = tip(u_4, _e354);
+float _e358 = N[1];
+float _e369 = N[4];
+float _e373 = N[4];
+float _e378 = N[5];
+f_2 = ((y - _e239) - (_e355 * ((0.026 * _e358) + (((((((0.22 * up) * up) * wild) + (0.034 * e1_)) + ((0.045 * _e369) * abs(_e373))) + (0.009 * _e378)) * wild))));
+bool loop_init_4 = true;
+while(true) {
+if (!loop_init_4) {
+int _e576 = j;
+j = (_e576 + 1);
+}
+loop_init_4 = false;
+int _e389 = j;
+if ((_e389 < 2)) {
+} else {
+break;
+}
+{
+int _e392 = j;
+float fj = float(_e392);
+float cn = mix(13.0, 29.0, fj);
+float _e401 = run(mix(3.0, 7.6, fj));
+float x_4 = ((s * cn) - _e401);
+float x0_ = floor(x_4);
+i_8 = -1;
+bool loop_init_5 = true;
+while(true) {
+if (!loop_init_5) {
+int _e573 = i_8;
+i_8 = (_e573 + 1);
+}
+loop_init_5 = false;
+int _e406 = i_8;
+if ((_e406 <= 1)) {
+} else {
+break;
+}
+{
+int _e409 = i_8;
+float ci = (x0_ + float(_e409));
+float _e413 = fmod(ci, 256.0);
+vec2 id = vec2(_e413, (((side * 11.0) + (fj * 37.0)) + 60.0));
+float _e422 = hl(id);
+float cl = ((T_1 / (1.3 + (1.2 * _e422))) + (_e422 * 7.0));
+float _e433 = fmod(floor(cl), 512.0);
+float ph = fract(cl);
+float _e440 = hl((id + vec2((_e433 * 3.0), 300.0)));
+float _e446 = hl((id + vec2((_e433 * 5.0), 700.0)));
+float _e475 = _group_0_binding_0_fs.bass;
+float hh = (((((((((mix(0.2, 0.09, fj) * ((((_e440 * _e440) * 0.8) + (0.2 * _e440)) + 0.05)) * 4.0) * ph) * (1.0 - ph)) * wild) * wild) * (0.85 + (1.3 * up))) * _e355) * (1.0 + (0.6 * _e475)));
+float yy = (y - (_e239 * 0.95));
+float q_6 = clamp((yy / max(hh, 0.002)), 0.0, 1.0);
+float xx = (((((((x_4 - ci) - 0.5) - ((_e446 - 0.5) * 0.6)) / cn) * bend) + (((((_e446 - 0.35) * hh) * q_6) * q_6) * 2.6)) + (0.004 * sin(((q_6 * 6.0) + (_e422 * 20.0)))));
+float th_1 = (mix(0.0085, 0.0045, fj) * (((1.35 - ((1.1 * q_6) * smoothstep(0.2, 0.7, ph))) + (0.12 / (q_6 + 0.1))) + (((0.22 * q_6) * q_6) * sin(((yy * 330.0) + (_e422 * 9.0))))));
+a_3 = max((abs(xx) - th_1), (yy - hh));
+float _e550 = a_3;
+a_3 = min(_e550, (length(vec2(xx, ((yy - hh) * 0.85))) - ((mix(0.011, 0.0055, fj) * (0.5 + _e440)) * smoothstep(0.0, 0.02, hh))));
+float _e568 = f_2;
+float _e569 = a_3;
+float _e571 = smin(_e568, _e569, 0.02);
+f_2 = _e571;
+}
+}
+}
+}
+if ((end > 0.004)) {
+float _e580 = f_2;
+f_2 = max(_e580, end);
+}
+vec4 _e584 = _group_0_binding_0_fs.ink;
+vec3 ink = _e584.xyz;
+vec4 _e588 = _group_0_binding_0_fs.c1_;
+vec3 hot = mix(_e588.xyz, ink, 0.65);
+vec4 _e594 = _group_0_binding_0_fs.c0_;
+col_1 = _e594.xyz;
+float _e598 = f_2;
+float m_2 = (1.0 - smoothstep(-(px), px, _e598));
+if ((m_2 > 0.0)) {
+float _e604 = f_2;
+float dep = max(-(_e604), 0.0);
+float v_4 = clamp((d_1 / (_e239 * 1.06)), -0.995, 0.995);
+float fi = asin(v_4);
+float calm = (smoothstep(0.0, 0.022, dep) * (1.0 - (0.55 * smoothstep((_e239 * 0.98), (_e239 * 1.15), y))));
+float fine = ((1.35 * px) / (_e239 * sqrt((1.0 - (v_4 * v_4)))));
+bool loop_init_6 = true;
+while(true) {
+if (!loop_init_6) {
+int _e926 = i_9;
+i_9 = (_e926 + 1);
+}
+loop_init_6 = false;
+int _e647 = i_9;
+float _e650 = _group_0_binding_0_fs.qf;
+if ((_e647 < ((_e650 > 0.5) ? 14 : 7))) {
+} else {
+break;
+}
+{
+int _e657 = i_9;
+int j_2 = (_e657 % 7);
+int _e660 = i_9;
+float fb = float((_e660 / 7));
+if ((j_2 == 0)) {
+a_4 = (((fb > 0.5) ? (3.1416 - fi) : fi) + (s * 2.4));
+}
+float _e677 = run(0.9);
+float _e679 = a_4;
+float _e686 = run(0.4);
+P_1 = vec2(((s * 2.1) - _e677), (((_e679 * 0.9) + (fb * 40.0)) + _e686));
+switch(j_2) {
+case 1: {
+float _e693 = run(2.6);
+float _e695 = a_4;
+float _e699 = run(1.1);
+P_1 = vec2(((s * 6.0) - _e693), ((_e695 * 2.6) + _e699));
+break;
+}
+case 2: {
+float _e705 = run(1.3);
+float _e707 = a_4;
+float _e711 = run(0.75);
+P_1 = vec2(((s * 2.2) - _e705), ((_e707 * 1.5) + _e711));
+break;
+}
+case 3: {
+float _e717 = run(3.2);
+float _e719 = a_4;
+float _e723 = run(2.3);
+P_1 = vec2(((s * 4.5) - _e717), ((_e719 * 4.6) + _e723));
+break;
+}
+case 4: {
+float _e729 = run(5.2);
+float _e731 = a_4;
+float _e735 = run(4.5);
+P_1 = vec2(((s * 6.0) - _e729), ((_e731 * 9.0) + _e735));
+break;
+}
+case 5: {
+float _e741 = run(7.4);
+float _e743 = a_4;
+float _e747 = V[4];
+float _e752 = run(8.0);
+P_1 = vec2(((s * 9.0) - _e741), (((_e743 * 16.0) + (_e747 * 0.9)) + _e752));
+break;
+}
+case 6: {
+float _e758 = run(13.6);
+float _e760 = a_4;
+float _e764 = V[5];
+float _e767 = run(14.0);
+P_1 = vec2(((s * 14.0) - _e758), (((_e760 * 28.0) + _e764) + _e767));
+break;
+}
+default: {
+break;
+}
+}
+vec2 _e771 = P_1;
+float _e772 = gn(_e771);
+V[j_2] = _e772;
+if ((j_2 == 0)) {
+float _e775 = a_4;
+float _e777 = V[0];
+a_4 = (_e775 + (0.6 * _e777));
+}
+if ((j_2 == 1)) {
+float _e783 = a_4;
+float _e785 = V[1];
+a_4 = (_e783 + (0.17 * _e785));
+}
+if ((j_2 < 6)) {
+continue;
+}
+float _e792 = V[2];
+float _e794 = V[3];
+float fold = smoothstep(-0.05, 0.7, (_e792 + (0.6 * _e794)));
+float _e802 = V[2];
+float _e806 = V[3];
+float _e810 = ridge(((_e802 * 2.0) + (_e806 * 0.8)));
+float crease = pow(_e810, 10.0);
+float _e814 = V[3];
+float _e816 = V[2];
+float _e824 = V[3];
+float sheen = (smoothstep(0.3, 0.36, (_e814 + (0.25 * _e816))) * (1.0 - smoothstep(0.4, 0.75, _e824)));
+float _e832 = V[4];
+float _e838 = line((_e832 * 1.6), 12.0, (9.0 * fine));
+float _e840 = V[5];
+float _e846 = line((_e840 * 1.5), 6.0, (16.0 * fine));
+float _e848 = V[6];
+float _e854 = line((_e848 * 1.4), 4.0, (28.0 * fine));
+float dim = mix(1.0, 0.38, fb);
+if ((fb < 0.5)) {
+grit = _e854;
+}
+vec3 _e860 = lit;
+vec4 _e863 = _group_0_binding_0_fs.c2_;
+vec4 _e872 = _group_0_binding_0_fs.c1_;
+lit = (_e860 + (dim * ((_e863.xyz * (0.04 + (0.3 * fold))) + (_e872.xyz * (((((fold * ((0.03 + (0.8 * _e854)) + (0.5 * _e846))) + (0.1 * _e854)) + (0.06 * _e846)) + (0.16 * crease)) + (sheen * ((0.05 + (0.5 * _e854)) + (0.3 * _e846))))))));
+vec3 _e904 = lit;
+lit = (_e904 + ((dim * hot) * ((((_e838 * (0.07 + (0.9 * fold))) + (((_e846 * fold) * fold) * 1.1)) + (crease * (_e854 + _e846))) + ((sheen * _e846) * 0.5))));
+}
+}
+vec3 _e928 = lit;
+float _e929 = grit;
+lit = (_e928 * (calm * (0.6 + (0.75 * _e929))));
+float ed = (exp((-(dep) / (0.006 + (0.03 * wild)))) * wild);
+float _e947 = run(17.0);
+float _e955 = gn(vec2(((s * 24.0) - _e947), ((d_1 * 75.0) + (e1_ * 2.0))));
+float _e957 = N[5];
+float fo = (_e955 + (0.6 * _e957));
+float _e962 = N[4];
+float face = smoothstep(-0.45, 0.5, (_e962 + (0.25 * dot((nr * side), vec2(-0.4, 0.9)))));
+vec3 _e974 = lit;
+float _e977 = ridge((fo * 1.5));
+lit = (_e974 + ((hot * ((pow(_e977, 6.0) * 0.8) + (smoothstep(0.45, 0.7, fo) * 0.35))) * ed));
+vec3 _e991 = lit;
+vec4 _e994 = _group_0_binding_0_fs.c1_;
+lit = (_e991 + ((mix((_e994.xyz * 0.5), ink, face) * (1.0 - smoothstep((px * mix(0.3, 1.2, face)), (px * mix(1.3, 2.4, face)), dep))) * (0.3 + (0.7 * face))));
+vec3 _e1017 = lit;
+lit = (_e1017 + (((hot * (0.12 + (0.6 * (1.0 - face)))) * exp(((-((dep - 0.006)) * (dep - 0.006)) / 2.6e-6))) * 0.7));
+vec3 _e1038 = col_1;
+vec4 _e1041 = _group_0_binding_0_fs.c0_;
+vec3 _e1045 = lit;
+col_1 = mix(_e1038, ((_e1041.xyz * 0.6) + _e1045), m_2);
+}
+bool loop_init_7 = true;
+while(true) {
+if (!loop_init_7) {
+int _e1213 = j_1;
+j_1 = (_e1213 + 1);
+}
+loop_init_7 = false;
+int _e1052 = j_1;
+if ((_e1052 < 6)) {
+} else {
+break;
+}
+{
+int _e1055 = j_1;
+float fj_1 = float(_e1055);
+float cn_1 = (9.0 + (fj_1 * 5.0));
+float _e1071 = run(((9.0 + (fj_1 * 5.0)) * (0.2 + (0.03 * fj_1))));
+float x_5 = ((s * cn_1) - _e1071);
+float _e1075 = fmod(floor(x_5), 256.0);
+vec2 id_1 = vec2(_e1075, (((side * 3.0) + (fj_1 * 13.0)) + 200.0));
+float _e1084 = hl(id_1);
+float cl_1 = ((T_1 / (1.7 + (1.6 * _e1084))) + (_e1084 * 5.0));
+float _e1095 = fmod(floor(cl_1), 512.0);
+float ph_1 = fract(cl_1);
+float _e1102 = hl((id_1 + vec2((_e1095 * 3.0), 900.0)));
+float _e1108 = hl((id_1 + vec2((_e1095 * 7.0), 1300.0)));
+float _e1124 = _group_0_binding_0_fs.bass;
+float hh_1 = ((_e239 * 0.7) + (((((0.05 + ((0.15 * _e1102) * _e1102)) * 4.0) * ph_1) * (1.0 - ph_1)) * (1.0 + (0.5 * _e1124))));
+rad = ((((0.0016 + (((0.012 * _e1108) * _e1108) * _e1108)) * (1.0 - (0.05 * fj_1))) * smoothstep(0.2, 0.8, (wild + (_e1102 * 0.4)))) + 1e-5);
+float _e1152 = rad;
+rad = min(_e1152, ((0.19 / cn_1) * min(bend, 1.0)));
+vec2 q_7 = vec2(((((fract(x_5) - 0.25) - (0.5 * _e1108)) / cn_1) * bend), (y - hh_1));
+float wob = (0.22 * sin((((T_1 * 9.0) * (1.0 - (_e1108 * 0.6))) + (_e1084 * 6.0))));
+float _e1182 = rad;
+vec2 o_2 = ((q_7 / vec2(_e1182)) * vec2((1.0 + wob), (1.0 - wob)));
+vec2 bq = ((tg * o_2.x) + ((nr * o_2.y) * side));
+float _e1197 = dr;
+float _e1198 = rad;
+float _e1200 = ball(bq, (px / _e1198));
+float _e1204 = f_2;
+float _e1205 = rad;
+dr = (_e1197 + ((_e1200 * step(end, 0.004)) * smoothstep(0.0, 0.012, (_e1204 + _e1205))));
+}
+}
+vec3 _e1215 = col_1;
+float _e1216 = dr;
+col_1 = (_e1215 + (hot * _e1216));
+vec3 _e1219 = col_1;
+return _e1219;
+}
+void main() {
+VO i_1 = VO(gl_FragCoord, _vs2fs_location0);
+vec2 uv = vec2(0.0);
+vec3 col = vec3(0.0);
+vec2 R = _group_0_binding_0_fs.bres;
+float _e8 = _group_0_binding_0_fs.p0_;
+float _e11 = _group_0_binding_0_fs.p1_;
+vec2 fc_1 = (i_1.pos.xy + vec2(_e8, _e11));
+float _e23 = _group_0_binding_0_fs.f.x;
+uv = (((fc_1 - (0.5 * R)) / vec2(R.y)) * _e23);
+vec2 _e26 = uv;
+float _e29 = _group_0_binding_0_fs.bass;
+uv = (_e26 * (1.0 - (_e29 * 0.05)));
+vec2 _e35 = uv;
+float _e38 = _group_0_binding_0_fs.time;
+vec3 _e41 = scene(_e35, (_e38 * 0.05), fc_1);
+col = _e41;
+if (VIG) {
+vec3 _e44 = col;
+vec2 _e45 = uv;
+float _e49 = _group_0_binding_0_fs.f.x;
+col = (_e44 * (((1.0 - smoothstep(0.1, 1.35, length(((_e45 / vec2(_e49)) * vec2(0.8, 1.0))))) * 0.85) + 0.15));
+vec3 _e67 = col;
+float _e70 = _group_0_binding_0_fs.bass;
+col = (_e67 * (1.0 + (_e70 * 0.45)));
+}
+vec3 _e76 = col;
+float _e79 = _group_0_binding_0_fs.time;
+float _e87 = h((fc_1 + vec2((fract((_e79 * 7.0)) * 91.0))));
+float _e92 = _group_0_binding_0_fs.dither;
+col = (_e76 + vec3(((_e87 - 0.5) * _e92)));
+vec3 _e96 = col;
+_fs2p_location0 = vec4(_e96, 1.0);
+return;
+}

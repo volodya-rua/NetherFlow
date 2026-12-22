@@ -1,0 +1,274 @@
+#version 300 es
+// NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
+// The app's LED Stars background, made for the web by a tool: change the app's, then make this again.
+precision highp float;
+precision highp int;
+struct G {
+vec2 res;
+vec2 bres;
+vec4 c0_;
+vec4 c1_;
+vec4 c2_;
+vec4 f;
+vec4 ink;
+float time;
+float kick;
+float bass;
+float mid;
+float high;
+float dither;
+float oct;
+float qf;
+float light;
+float calm;
+float grain;
+float gy;
+float ppp;
+float gt;
+float drift;
+float pic;
+float vstep;
+float vgo;
+float since;
+float side;
+float win;
+float p0_;
+float p1_;
+float p2_;
+};
+struct VO {
+vec4 pos;
+vec2 uv;
+};
+const bool VIG = true;
+layout(std140) uniform G_block_0Fragment { G _group_0_binding_0_fs; };
+smooth in vec2 _vs2fs_location0;
+layout(location = 0) out vec4 _fs2p_location0;
+float fmod(float a, float b) {
+return (a - (b * floor((a / b))));
+}
+float h(vec2 p) {
+return fract((sin(dot(p, vec2(127.1, 311.7))) * 43758.547));
+}
+float hl(vec2 i_2) {
+uint x = 0u;
+uvec2 q = uvec2(ivec2(i_2));
+x = ((q.x * 1597334677u) ^ (q.y * 3812015801u));
+uint _e11 = x;
+uint _e12 = x;
+x = ((_e11 ^ (_e12 >> 16u)) * 2246822519u);
+uint _e18 = x;
+uint _e19 = x;
+x = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+uint _e25 = x;
+uint _e26 = x;
+x = (_e25 ^ (_e26 >> 16u));
+uint _e30 = x;
+return (float((_e30 >> 8u)) * 5.9604645e-8);
+}
+float n(vec2 p_1) {
+vec2 f = vec2(0.0);
+vec2 i_5 = floor(p_1);
+f = fract(p_1);
+vec2 _e4 = f;
+vec2 _e5 = f;
+vec2 _e7 = f;
+f = ((_e4 * _e5) * (vec2(3.0) - (2.0 * _e7)));
+float _e14 = hl(i_5);
+float _e19 = hl((i_5 + vec2(1.0, 0.0)));
+float _e21 = f.x;
+float _e27 = hl((i_5 + vec2(0.0, 1.0)));
+float _e32 = hl((i_5 + vec2(1.0, 1.0)));
+float _e34 = f.x;
+float _e37 = f.y;
+return mix(mix(_e14, _e19, _e21), mix(_e27, _e32, _e34), _e37);
+}
+float fbm(vec2 p0_) {
+float v = 0.0;
+float a_1 = 0.5;
+vec2 p_2 = vec2(0.0);
+int i_3 = 0;
+p_2 = p0_;
+mat2x2 m = mat2x2(vec2(1.6, 1.2), vec2(-1.2, 1.6));
+bool loop_init = true;
+while(true) {
+if (!loop_init) {
+int _e36 = i_3;
+i_3 = (_e36 + 1);
+}
+loop_init = false;
+int _e15 = i_3;
+if ((_e15 < 7)) {
+} else {
+break;
+}
+{
+int _e18 = i_3;
+float _e22 = _group_0_binding_0_fs.oct;
+if ((float(_e18) >= _e22)) {
+break;
+}
+float _e24 = v;
+float _e25 = a_1;
+vec2 _e26 = p_2;
+float _e27 = n(_e26);
+v = (_e24 + (_e25 * _e27));
+vec2 _e30 = p_2;
+p_2 = (m * _e30);
+float _e32 = a_1;
+a_1 = (_e32 * 0.5);
+}
+}
+float _e38 = v;
+return _e38;
+}
+float ledStar(vec2 p0_1) {
+vec2 p_4 = vec2(0.0);
+vec2 k = vec2(0.809017, -0.58778524);
+p_4 = vec2(abs(p0_1.x), p0_1.y);
+vec2 _e9 = p_4;
+vec2 _e10 = p_4;
+p_4 = (_e9 - ((2.0 * max(dot(k, _e10), 0.0)) * k));
+vec2 _e18 = p_4;
+vec2 _e23 = p_4;
+p_4 = (_e18 - ((2.0 * max(dot(vec2(-(k.x), k.y), _e23), 0.0)) * vec2(-(k.x), k.y)));
+float _e36 = p_4.x;
+float _e41 = p_4.y;
+return ((3.0776834 * abs(_e36)) + _e41);
+}
+vec3 scene(vec2 uv_1, float t, vec2 fc) {
+float best = 0.0;
+vec3 lc = vec3(0.0);
+int i_4 = 0;
+float v_1 = 0.0;
+vec2 R = _group_0_binding_0_fs.bres;
+float _e8 = _group_0_binding_0_fs.ppp;
+float _e19 = _group_0_binding_0_fs.res.y;
+float pitch = (((5.0 * sqrt(max(_e8, 0.5))) * R.y) / max(_e19, 1.0));
+vec2 c = ((floor((fc / vec2(pitch))) + vec2(0.5)) * pitch);
+float fit = max((R.y / R.x), 1.0);
+float _e40 = _group_0_binding_0_fs.f.x;
+float _e44 = _group_0_binding_0_fs.bass;
+float lu1_ = (((pitch / R.y) * _e40) * (1.0 - (_e44 * 0.05)));
+vec2 u = ((uv_1 + (((c - fc) / vec2(pitch)) * lu1_)) * fit);
+float lu = (lu1_ * fit);
+float _e62 = _group_0_binding_0_fs.f.x;
+float lu0_ = (((pitch / R.y) * _e62) * fit);
+bool loop_init_1 = true;
+while(true) {
+if (!loop_init_1) {
+int _e323 = i_4;
+i_4 = (_e323 + 1);
+}
+loop_init_1 = false;
+int _e72 = i_4;
+if ((_e72 < 4)) {
+} else {
+break;
+}
+{
+int _e75 = i_4;
+float z = (float(_e75) / 3.0);
+float sc = (0.16 + ((0.44 * z) * z));
+float dens = (0.4 + (0.2 * z));
+int _e100 = i_4;
+vec2 q_1 = (((u - ((vec2(0.3, 1.0) * t) * (0.15 + (0.6 * z)))) / vec2(sc)) + (float(_e100) * vec2(17.31, 5.17)));
+vec2 id = floor(q_1);
+int _e108 = i_4;
+vec2 k_1 = vec2(0.0, (float(_e108) * 101.0));
+float _e115 = hl((id + k_1));
+if ((_e115 > dens)) {
+continue;
+}
+float _e122 = hl(((id + k_1) + vec2(37.0, 0.0)));
+float _e128 = hl(((id + k_1) + vec2(71.0, 0.0)));
+float _e134 = hl(((id + k_1) + vec2(113.0, 0.0)));
+float r0_ = mix(0.2, 0.32, _e122);
+float _e140 = _group_0_binding_0_fs.bass;
+float rad = (r0_ * (1.0 + (_e140 * (0.06 + (0.1 * z)))));
+float room = max(((0.5 - (r0_ * 1.17)) - (lu0_ / sc)), 0.0);
+vec2 p_5 = (((q_1 - id) - vec2(0.5)) - (((vec2(_e128, _e134) - vec2(0.5)) * 2.0) * room));
+float m_1 = (((0.309017 * rad) * sc) / lu);
+float e = (m_1 * 1.6);
+float lim = (rad * (1.0 + (0.5 / e)));
+if ((dot(p_5, p_5) >= (lim * lim))) {
+continue;
+}
+float _e188 = hl(((id + k_1) + vec2(173.0, 0.0)));
+float a_2 = ((_e188 * 6.2831855) + ((t * (fract((_e188 * 61.7)) - 0.5)) * 5.0));
+float _e211 = ledStar(((mat2x2(vec2(cos(a_2), sin(a_2)), vec2(-(sin(a_2)), cos(a_2))) * p_5) / vec2(rad)));
+float kind = (_e115 / dens);
+v_1 = clamp((0.5 - ((_e211 - 1.0) * e)), 0.0, 1.0);
+if ((kind > 0.38)) {
+float w = max(0.3, (1.8 / m_1));
+v_1 = clamp((0.5 - (max((_e211 - 1.0), ((1.0 - w) - _e211)) * e)), 0.0, 1.0);
+if ((kind > 0.82)) {
+float _e242 = v_1;
+v_1 = max(_e242, clamp((0.5 - (max((_e211 - 0.58), ((0.58 - max(0.16, (1.6 / m_1))) - _e211)) * e)), 0.0, 1.0));
+float _e260 = v_1;
+v_1 = max(_e260, clamp((0.5 - ((_e211 - 0.2) * e)), 0.0, 1.0));
+} else {
+if ((kind > 0.62)) {
+float _e272 = v_1;
+v_1 = max(_e272, clamp((0.5 - ((_e211 - 0.44) * e)), 0.0, 1.0));
+}
+}
+}
+float _e282 = v_1;
+float _e289 = _group_0_binding_0_fs.kick;
+v_1 = (_e282 * ((0.45 + (0.55 * z)) * (1.0 + (_e289 * (0.15 + (0.3 * z))))));
+float _e299 = v_1;
+float _e300 = best;
+if ((_e299 > _e300)) {
+float _e302 = v_1;
+best = _e302;
+vec4 _e305 = _group_0_binding_0_fs.c2_;
+vec4 _e309 = _group_0_binding_0_fs.c1_;
+lc = mix(_e305.xyz, _e309.xyz, clamp(((z * 0.8) + ((_e128 - 0.5) * 0.6)), 0.0, 1.0));
+}
+}
+}
+float d = (length((fc - c)) / pitch);
+float aa = (0.8 / pitch);
+float lit = ((1.0 - smoothstep((0.36 - aa), (0.36 + aa), d)) + (exp(((-(d) * d) * 14.0)) * 0.22));
+vec4 _e347 = _group_0_binding_0_fs.c0_;
+vec3 _e349 = lc;
+float _e350 = best;
+float _e358 = _group_0_binding_0_fs.f.w;
+return (_e347.xyz + ((((_e349 * _e350) * lit) * 1.2) * _e358));
+}
+void main() {
+VO i_1 = VO(gl_FragCoord, _vs2fs_location0);
+vec2 uv = vec2(0.0);
+vec3 col = vec3(0.0);
+vec2 R_1 = _group_0_binding_0_fs.bres;
+float _e8 = _group_0_binding_0_fs.p0_;
+float _e11 = _group_0_binding_0_fs.p1_;
+vec2 fc_1 = (i_1.pos.xy + vec2(_e8, _e11));
+float _e23 = _group_0_binding_0_fs.f.x;
+uv = (((fc_1 - (0.5 * R_1)) / vec2(R_1.y)) * _e23);
+vec2 _e26 = uv;
+float _e29 = _group_0_binding_0_fs.bass;
+uv = (_e26 * (1.0 - (_e29 * 0.05)));
+vec2 _e35 = uv;
+float _e38 = _group_0_binding_0_fs.time;
+vec3 _e41 = scene(_e35, (_e38 * 0.05), fc_1);
+col = _e41;
+if (VIG) {
+vec3 _e44 = col;
+vec2 _e45 = uv;
+float _e49 = _group_0_binding_0_fs.f.x;
+col = (_e44 * (((1.0 - smoothstep(0.1, 1.35, length(((_e45 / vec2(_e49)) * vec2(0.8, 1.0))))) * 0.85) + 0.15));
+vec3 _e67 = col;
+float _e70 = _group_0_binding_0_fs.bass;
+col = (_e67 * (1.0 + (_e70 * 0.45)));
+}
+vec3 _e76 = col;
+float _e79 = _group_0_binding_0_fs.time;
+float _e87 = h((fc_1 + vec2((fract((_e79 * 7.0)) * 91.0))));
+float _e92 = _group_0_binding_0_fs.dither;
+col = (_e76 + vec3(((_e87 - 0.5) * _e92)));
+vec3 _e96 = col;
+_fs2p_location0 = vec4(_e96, 1.0);
+return;
+}
