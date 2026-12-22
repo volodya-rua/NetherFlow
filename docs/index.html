@@ -1077,10 +1077,11 @@ function showFrame(ts, dt, raw) {
   else {
     if (!way && film < base && (lead += dt) >= 0) { lead -= 7; base += 7; }
     if (way === 1 && film >= base + 49 && (tail += dt, film >= base + 56)) { tail -= 7; base += 7; }
-    const owe = base + lead + (49 + tail - lead) * way - film;
-    gait += (Math.max(-FAST, Math.min(FAST, owe / .3)) - gait) * (1 - Math.exp(-dt / .15));
-    // (towards where the scroll is: never past it. Turned round in mid run, it slows, stops and comes back)
-    const go = gait * dt; film += go * owe > 0 ? (owe > 0 ? Math.min(owe, go) : Math.max(owe, go)) : go;
+    const owe = base + lead + (49 + tail - lead) * way - film, want = Math.max(-FAST, Math.min(FAST, owe / .3));
+    // (its speed picks up softly and brakes twice as quickly, which is what lets it come to rest on the scroll's place
+    // without swinging past it and back. Turned round in mid run, it slows, stops and comes back)
+    gait += (want - gait) * (1 - Math.exp(-dt / (Math.abs(want) < Math.abs(gait) || want * gait < 0 ? .075 : .15)));
+    const go = gait * dt; if (go * owe > 0 && Math.abs(go) >= Math.abs(owe)) { film += owe; gait = 0; } else film += go;
   }
   if (soulOn) soulAt = ts;
   const story = film;
