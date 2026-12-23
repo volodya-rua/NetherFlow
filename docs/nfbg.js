@@ -53,8 +53,8 @@ window.NFBG = (canvas, o = {}) => {
     return [5, 3, 1].map(n => { const k = (n + h) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); });
   };
   const fill = (m, t, q, W, H) => {
-    const f = q.frame || [W, H, 0, 0], c = q.to ? i => blend(rgb(m[i]), rgb(q.to[i]), q.mix) : i => rgb(m[i]);
-    G.fill(0); G[0] = W; G[1] = H; G[2] = f[0]; G[3] = f[1];
+    const f = q.frame || [W, H, 0, 0], rs = q.res || [W, H], c = q.to ? i => blend(rgb(m[i]), rgb(q.to[i]), q.mix) : i => rgb(m[i]);
+    G.fill(0); G[0] = rs[0]; G[1] = rs[1]; G[2] = f[0]; G[3] = f[1];
     G.set(c(1), 4); G.set(c(2), 8); G.set(c(3), 12); G.set(c(4), 20);
     for (let i = 0; i < 4; i++) G[16 + i] = q.to ? m[5 + i] + (q.to[5 + i] - m[5 + i]) * q.mix : m[5 + i];
     G[24] = t; G[29] = .006; G[30] = q.oct || 7; G[31] = q.qf === undefined ? 3 : q.qf; G[35] = -.36; G[36] = q.ppp || 1; G[40] = q.step || 0; G[41] = q.done || 0; G[42] = q.since === undefined ? t : q.since; G[44] = q.win === undefined ? 1 : q.win; G[45] = f[2]; G[46] = f[3];
@@ -112,6 +112,8 @@ window.NFBG = (canvas, o = {}) => {
     // With q.back the pieces go into a second picture, shown only once whole (swap): the one on screen is never half new.
     // q.to q.mix: on the way to another mood's colours | q.since | q.oct q.qf | q.ppp | q.win
     // q.step q.done: Soul's film (the step of its loop the film's round starts at, and how many films are over)
+    // q.frame [W, H, x, y]: the picture as a window of a frame of that size | q.res [W, H]: the size it counts as drawn
+    // at, where that is not its own (a picture that reaches out of its frame, drawn as the frame alone would be)
     render(key, m, t, W, H, q = {}) {
       if (!api.ready(key)) return false;
       const s = scenes[key], g = targets[key] || (targets[key] = { t: [null, null], front: 0, has: false }), T = target(g, q.back ? 1 - g.front : g.front, W, H);
