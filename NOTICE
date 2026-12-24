@@ -51,33 +51,117 @@ Third-party material
 The license above covers NetherFlow's own code, design and artwork. Third-party
 material in this repository keeps its own license and is not covered by it:
 
-  fonts/ and docs/fonts/                 the typefaces: SIL Open Font License 1.1,
+  pc/assets/fonts/                       the typefaces: SIL Open Font License 1.1,
                                          except Permanent Marker, Special Elite and
                                          Yellowtail: Apache License 2.0
-  emoji/                                 Microsoft's Fluent Emoji: MIT
-  race/three/                            three.js: MIT
-  race/tracks.json and race/maps/        made from map data © OpenStreetMap
-                                         contributors: Open Database License 1.0
-  race/cars/                             the 3D car models: Creative Commons
+  pc/assets/emoji/                       Microsoft's Fluent Emoji: MIT
+  pc/assets/race/tracks.json and         made from map data © OpenStreetMap
+  pc/assets/race/maps/                   contributors: Open Database License 1.0
+  pc/assets/race/cars/                   the 3D car models: Creative Commons
                                          Attribution 4.0, by the authors named in
-                                         race/cars.json
-  docs/media/music/                      songs by HoliznaCC0: public domain (CC0 1.0)
-  docs/vendor/                           the website's copies of three.js and Lenis: MIT
-  jsqr.js                                jsQR 1.4.0, by Cosmo Wolfe and the jsQR
-                                         contributors: Apache License 2.0
-  AI karaoke (Windows; phone on request) ONNX Runtime Web 1.30.0, by Microsoft: MIT
-                                         (with its third-party notices); the Spleeter
-                                         2-stem model, by Deezer SA, as converted to
-                                         ONNX int8 for sherpa-onnx: MIT
-  Voice pack (Windows, on request)       the Whisper base.en model, by OpenAI: MIT (its
-                                         Hugging Face card: Apache License 2.0), as
-                                         converted to ONNX by onnx-community; with
-                                         ONNX Runtime Web (above)
+                                         pc/assets/race/cars.json; except
+                                         hoonicorn.glb, "Hoonicorn Ken Block" by VTX:
+                                         Attribution-NonCommercial-ShareAlike 4.0
+                                         (non-commercial use only)
+  the Repeat icon (pc/src/icons.rs and   Google's Material Icons: Apache License
+  the Android app's Icons.kt)            2.0 (pc/assets/about/licenses/Apache-2.0.txt)
+  The Rust crates (pc/Cargo.lock)        built into the app, each under its own
+                                         license: listed, with every license text, in
+                                         a file a platform,
+                                         pc/assets/about/licenses/crates-windows.txt
+                                         crates-linux.txt and crates-android.txt
+                                         (tools/credits.py makes
+                                         them). Among them, egui's own typefaces
+                                         (epaint_default_fonts): Hack, by Source
+                                         Foundry Authors, from Bitstream Vera Sans
+                                         Mono: MIT and the Bitstream Vera License;
+                                         Ubuntu Light: Ubuntu Font Licence 1.0;
+                                         egui-icons, from John Slegers'
+                                         emoji-icon-font: MIT
+  pc/vendor/epaint/                      epaint 0.37.0, egui's painting library, by
+                                         Emil Ernerfeldt: MIT OR Apache License 2.0
+                                         (its texts in the crates' files above). A
+                                         MODIFIED copy, built in in place of
+                                         crates.io's: NetherFlow added a way for the
+                                         app to draw the letters' outlines itself,
+                                         set_outline_glyph_rasterizer (on Windows by
+                                         DirectWrite); the letters' atlas sent to
+                                         the graphics card in changed parts only,
+                                         its whole picture kept where a lyric look
+                                         reads the letters' shapes; textures grown
+                                         or patched in place. Its changed files:
+                                         src/image.rs, lib.rs, textures.rs,
+                                         texture_atlas.rs and, in src/text/,
+                                         font_face.rs, fonts.rs, glyph_atlas.rs,
+                                         glyph_rasterizer.rs, mod.rs and
+                                         styled_metrics.rs
+  pc/vendor/egui-wgpu/                   egui-wgpu 0.37.0, egui's wgpu renderer, by
+                                         Nils Hasenbanck, embotech and Emil
+                                         Ernerfeldt: MIT OR Apache License 2.0 (its
+                                         texts in the crates' files above). A
+                                         MODIFIED copy, built in in place of
+                                         crates.io's: NetherFlow keeps only the
+                                         graphics card that draws, gives each
+                                         texture its sampler, patches the letters'
+                                         atlas in place and draws pictures from
+                                         their own smaller copies (mip levels). Its
+                                         changed files: src/lib.rs and
+                                         src/renderer.rs
+  pc/vendor/wgpu-hal/                    wgpu-hal 30.0.2, part of wgpu, by the
+                                         gfx-rs developers: MIT OR Apache License
+                                         2.0 (its texts in the crates' files above).
+                                         A MODIFIED copy, built in in place of
+                                         crates.io's: NetherFlow opens only the
+                                         graphics card that draws (DirectX 12), and
+                                         takes the start's shader programs compiled
+                                         before, from inside the app. Its changed
+                                         files: src/dx12/instance.rs, mod.rs and
+                                         shader_compilation.rs
+  Redline's 3D races (pc/src/race/,      parts of three.js r186 (its table of how
+  pc/src/wgsl/race.wgsl, race-post.wgsl) surfaces shine, its physical lighting, its
+                                         bloom and its curves), by the three.js
+                                         authors: MIT
+  pc/src/people/qr.rs                    the QR code reader follows jsQR 1.4.0, by
+                                         Cosmo Wolfe and the jsQR contributors:
+                                         Apache License 2.0
+  pc/src/wgsl/scenes.wgsl (Cosmos)       after Star Nest, by Pablo Roman Andrioli
+                                         (Kali): MIT, Copyright (c) Pablo Roman
+                                         Andrioli (StarNest-MIT.txt)
+  pc/src/wgsl/themes.wgsl (Blocks)       Hash without Sine, by Dave Hoskins: MIT,
+                                         Copyright (c)2014 David Hoskins
+                                         (HashWithoutSine-MIT.txt)
+  Orbit (sound/src/fx/ears.rs,           the ears Orbit hears with: Chromium's HRTF
+  ears.bin)                              (its Web Audio PannerNode's "HRTF"
+                                         panning), recorded from it as the Electron
+                                         app played it. Copyright 2015 The Chromium
+                                         Authors: BSD 3-Clause
+                                         (Chromium-BSD-3-Clause.txt). Its impulse
+                                         responses are made from IRCAM's Listen HRTF
+                                         database (Institut de Recherche et
+                                         Coordination Acoustique/Musique), public and
+                                         available for any use: with thanks to IRCAM
+  AI karaoke (where present)             the Spleeter 2-stem model, by Deezer SA, as
+                                         converted to ONNX int8 for sherpa-onnx: MIT;
+                                         the SCNet model, by starrytong, as converted
+                                         to ONNX: MIT. Neither is in this repository
+                                         or built into the program: it uses them from
+                                         its ai folder
+  Voice pack (Windows, on request)       the Moonshine Tiny and Base models, by
+                                         Useful Sensors, Inc. (dba Moonshine AI), as
+                                         converted to ONNX by onnx-community: MIT
+                                         (Moonshine-MIT.txt)
+  Lyrics timing (Windows, on request)    the Whisper base.en model, by OpenAI: MIT
+                                         (its Hugging Face card: Apache License 2.0),
+                                         as converted to ONNX by onnx-community
+  Android app (pc/android/)              AndroidX libraries (Jetpack Compose and the
+                                         rest), by The Android Open Source Project;
+                                         the Kotlin standard library and
+                                         kotlinx.coroutines, by JetBrains: Apache
+                                         License 2.0
 
-Their license texts are in licenses/. The full list of components and licenses is in
-the app (About › Licenses), in legal.html, and on the website:
-https://volodya-rua.github.io/NetherFlow/legal.html#licenses
+Their license texts are in pc/assets/about/licenses/. The full list of components
+and licenses is in the app (About › Licenses) and in pc/assets/about/legal.html.
 
 NetherFlow's license gives no rights to anyone else's trademarks, music, videos,
 podcasts, recordings, lyrics or artwork, including the names and designs of the cars
-in race/cars/.
+in pc/assets/race/cars/.

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=NetherFlow
+Comment=NetherFlow by Volodya.rua: search any song, hear it in full, read the lyrics in sync.
+Exec=netherflow %U
+Icon=netherflow
+Terminal=false
+Categories=AudioVideo;
+StartupWMClass=NetherFlow
+StartupNotify=true
+MimeType=x-scheme-handler/netherflow;
+X-GNOME-UsesNotifications=true

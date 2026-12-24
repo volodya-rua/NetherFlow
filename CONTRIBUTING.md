@@ -24,12 +24,12 @@ and describe what you'd like and why. A screenshot or a sketch helps.
 
 For anything bigger than a small fix, open an issue first so the approach can be agreed before you spend time on it.
 
-1. Build and run NetherFlow as described in [Building from source](README.md#building-from-source). `npm test` runs a
-   quick self-test that plays a song and checks the lyrics sync.
+1. Build and run NetherFlow as described in [Building from source](README.md#building-from-source). `cargo test` in
+   `pc/` runs the app's tests.
 2. Keep each pull request to one change, and describe what it changes and how you tested it, on which platforms.
-3. Start every new source file with the one-line license notice at the top of `main.js`.
-4. Third-party code, fonts, images or sounds need their license text in [`licenses/`](licenses) and a line in
-   [NOTICE](NOTICE).
+3. Start every new source file with the one-line license notice at the top of `pc/src/main.rs`.
+4. Third-party code, fonts, images or sounds need their license text in [`pc/assets/about/licenses/`](pc/assets/about/licenses),
+   a line in [NOTICE](NOTICE) and a row in [`pc/assets/about/legal.html`](pc/assets/about/legal.html).
 
 No account, no ads of its own, no tracking of what you do. Each install is counted once, with nothing about you (untick
 Count me once to skip it). NetherFlow stays that way: changes that add tracking, an identifier of any kind, anything more

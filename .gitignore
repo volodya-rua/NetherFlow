@@ -1,24 +1,10 @@
-# Dependencies and build output
-node_modules/
-dist/
-www/
-
-# Signing keys never go in the repository (they live outside it, in ~/.netherflow-signing)
-*.jks
-*.keystore
-keystore.properties
-
-# Left-over local copies of yt-dlp from before 1.5 (no longer used): kept out of the repository
-vendor/yt-dlp/
-
-# Local editor / tool settings
-.claude/
-.vscode/
-.idea/
-*.log
-assets-src/
+pc/target/
+pc/shots/
+tools/site/tokens.js
+tools/site/tokens.js.part
+tools/site/shots/
+tools/site/data.js
+tools/resize-test/wgc/target/
 relay/.wrangler/
-
-# Sing's AI voice remover: ONNX Runtime Web (npm run ai) and Spleeter's model (~52 MB), built in locally, not committed
-ai/
-voice/
+match/.wrangler/
+node_modules/

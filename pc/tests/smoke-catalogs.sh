@@ -1,0 +1,28 @@
+# NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
+# ---------- Audius and live radio (src/audius.rs, src/stations.rs) ----------
+# Read in by smoke.sh (its go, $T and $NET, the stand-in for the internet started), against the stand-in's Audius and
+# radio-browser.info (tests/standin_ahead.py, tests/standin_catalogs.py): Search finds an Audius song (a gated one
+# left out) and plays it, "from Audius"; Search's Radio strip and the Radio page find stations (a name once), one plays
+# live through the app's own door — its clock moves, no length — and is asked for only as it plays; kept in Your stations.
+LOOKS=$(printf ',look%.0s' $(seq 8))
+LOOKS3=$(printf ',look%.0s' $(seq 3))
+rm -f "$T/net.log"
+# Search: Audius's one open song and the two stations named for the words; the song played (the file asked for once)
+go "search,type:moonlight$LOOKS,searchau:0$LOOKS" 10 'search catalogs "moonlight" | audius 1 | radio 2' 'status ◆ full song | from Audius' 'stream Moonlight Drive |  | itag 0 | audio/mpeg | 100 s | preview false'
+grep -qE 'Moonlight Drive \| playing true \| t (0\.[1-9]|[1-9])[0-9.]* / 100\.' "$T/log" || { echo "FAILED, run $n: Audius's song didn't play"; grep -E "^do" "$T/log"; exit 1; }
+[ "$(grep -c '^GET api.audius.co/v1/tracks/AuCat01/stream' "$T/net.log")" = 1 ] && ! grep -q 'googlevideo\|/player' "$T/net.log" || { echo "FAILED, run $n: Audius's file wasn't asked for once, or YouTube was asked about it"; grep -E "audius|player" "$T/net.log"; exit 1; }
+grep -q '^GET de1.api.radio-browser.info/json/stations/search .*"name": "moonlight"' "$T/net.log" && grep -q '^GET all.api.radio-browser.info/json/servers' "$T/net.log" || { echo "FAILED, run $n: the radio directory wasn't asked as it asks"; grep radio-browser "$T/net.log"; exit 1; }
+grep -q '/json/url/' "$T/net.log" && { echo "FAILED, run $n: a station's address was asked for before it played"; exit 1; }
+# Search's Radio strip: a station's page opens (live, one stream), nothing asked for its address yet
+go "search,type:moonlight$LOOKS,searchradio:0,look,look" 8 'station "Moonlight Lofi" | streams 1 | go Listen live (1) | kept false' 'page Some(Radio)'
+# the Radio page: the most listened first (the same name once), a tag, then the first station played — live
+go "stations,look,look" 3 'shows Radio | find "" | found - | mine 0 | new - | top 4'
+go "stations,showfind:tag:jazz,look,look,look,showfound:0,look,look" 5 'shows Radio | find "tag:jazz"' 'station "Blue Hour Jazz" | streams 1 | go Listen live (1) | kept false'
+go "stations,look,look,look,showtop:0,look,look,showkeep,look,showep:0$LOOKS$LOOKS,look" 12 'station "Stand-in Pop" | streams 1 | go Listen live (1) | kept true' \
+    'status ◆ live radio | from radio-browser.info | from Some(Radio)' 'page None'
+at=$(grep -F '   episode "Stand-in Pop"' "$T/log" | tail -1 | sed -E 's/.* \| at ([0-9]+)\.[0-9] .*/\1/')
+[ "$at" -ge 2 ] 2>/dev/null || { echo "FAILED, run $n: the station played to ${at:-nothing} s, not 2"; grep -E "^(do |   (episode|status|station))" "$T/log" | tail -6; exit 1; }
+grep -q '^GET radio.standin.example/live/st-0005.mp3' "$T/net.log" && [ "$(grep -c '/json/url/st-0005' "$T/net.log")" = 1 ] || { echo "FAILED, run $n: the station's address wasn't asked for once as it played"; grep -E "json/url|live/" "$T/net.log"; exit 1; }
+grep -F '   episode "Stand-in Pop"' "$T/log" | tail -1 | grep -q 'kept -' || { echo "FAILED, run $n: a live station's place was kept"; exit 1; }
+# (started again) kept: Your stations has it
+go "stations,look,look" 3 'shows Radio | find "" | found - | mine 1 | new - | top 4'

@@ -17,7 +17,7 @@ body:
     id: platform
     attributes:
       label: Platform
-      options: [Windows, Windows Lite, Linux (.deb), Linux (AppImage), Android, Android TV or Google TV, Android Auto]
+      options: [Windows, Linux (.deb), Linux (.tar.gz), Android, Android TV or Google TV (1.6.5), Android Auto]
     validations:
       required: true
   - type: textarea

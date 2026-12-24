@@ -7,7 +7,7 @@ privately as described here, not in a public issue, discussion or post.
 
 Only the latest release gets security fixes. It is on
 [GitHub](https://github.com/volodya-rua/NetherFlow/releases/latest). If you're on an older version, please
-update first and check that the problem is still there.
+update first and check that the problem is still there. Android TV stays on 1.6.5 for now; report problems there too.
 
 ## How to report
 
@@ -40,11 +40,13 @@ NetherFlow is free and made by one person, so there's no bug bounty.
 
 NetherFlow's own code in this repository, including:
 
-- the desktop app (Windows and Linux) and the Android app, including Android TV
-- the in-app updates and how they're checked and signed
-- the encryption of Listen together, phone and PC sync, and playlists you edit together
-- the app's local server, and anything that reaches the device from outside
-- the Android Auto media service and the car-connection receiver the app exports (which apps may bind to or call them, and what the library they expose lets them read)
+- the app for Windows, Linux and Android, and on Android TV (1.6.5)
+- the in-app updates and how they're checked
+- NetherFlow's relay: Listen together, Sync, shared playlists, listen-together requests and the install count
+- the encryption of Listen together, Sync, phone and PC sync, and playlists you edit together
+- the app's local servers, and anything that reaches the device from outside, `netherflow://` links included
+- the files and codes it opens: the Gallery's downloads, theme and settings codes, pictures and song files
+- the Android Auto media service and what it lets other apps read
 - Play on a TV or speaker: how the app finds devices on your Wi-Fi, its connection to the chosen device, and what it accepts back from it
 - NetherFlow on a TV as a receiver: the listener it opens on your Wi-Fi, what it accepts, and what it fetches
 - the QR scanner and the Spotify data import: what they accept from a code, a picture or a file
@@ -52,10 +54,10 @@ NetherFlow's own code in this repository, including:
 
 Out of scope:
 
-- **Problems in the services NetherFlow uses** (YouTube, Apple, Spotify, Audius, the lyrics services, the public MQTT
-  relays, GitHub and others). Report those to the service.
-- **Problems in the components NetherFlow includes** (Electron and Chromium, Capacitor,
-  and the others listed under About › Licenses). Report those upstream. But do tell us if a NetherFlow release ships a
+- **Problems in the services NetherFlow uses** (YouTube, Apple, Spotify, Audius, the lyrics and radio services, the public
+  MQTT relays, GitHub and others). Report those to the service.
+- **Problems in the components NetherFlow includes** (the Rust libraries, AndroidX, on Android TV 1.6.5 Capacitor, and
+  the others listed under About › Licenses). Report those upstream. But do tell us if a NetherFlow release ships a
   version with a known vulnerability.
 - Denial of service, spam, social engineering, and attacks that need someone's unlocked device in your hands.
 

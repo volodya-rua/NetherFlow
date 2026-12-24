@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- (Settings › Update: the newer APK given to Android's installer, which asks first — Install.kt) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- (voice search: the phone's own speech recognition hears the microphone, asked for at the first press — Listen.kt) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- (pictures and videos it makes, put in Pictures: asked for at the first save, on Android 9 and before alone) -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <!-- (casting: TVs and speakers found on the Wi-Fi — mDNS answers come as group packets) -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <!-- (Android Auto: its settings opened from Settings › In the car, and whether it's running — Phone.kt) -->
+        <package android:name="com.google.android.projection.gearhead" />
+        <provider android:authorities="androidx.car.app.connection" />
+    </queries>
+    <!-- (Quality's Auto and Liked songs offline: mobile data or not) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- (a song on with the screen off: the phone kept awake for it, let go as it's paused) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- (Settings › Start by itself in the car: nothing's ever drawn over other apps — it's the one way Android has to
+         let a music app open itself for a car. Off until it's allowed in the phone's own settings) -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- (the music playing on out of sight: PlaybackService) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <application android:allowBackup="false" android:label="NetherFlow" android:icon="@mipmap/ic_launcher" android:hasCode="true" android:extractNativeLibs="false"
+        android:theme="@style/App">
+        <!-- (a picture copied, lent to the app it's pasted in: Files.kt) -->
+        <provider android:name=".Copied" android:authorities="${applicationId}.copied" android:exported="false" android:grantUriPermissions="true" />
+        <!-- (every change the phone makes — turned, resized, a keyboard, dark mode — kept in the one window) -->
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale|colorMode|touchscreen|mcc|mnc"
+            android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- (NetherFlow's own links — a shared song, playlist or session — opened with the app, and words shared to it) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="volodya-rua.github.io" android:pathPrefix="/NetherFlow/p/" />
+                <data android:scheme="https" android:host="volodya-rua.github.io" android:pathPrefix="/NetherFlow/o/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <!-- (the home screen's widget: Phone.kt) -->
+        <receiver android:name=".NowPlayingWidget" android:exported="true" android:label="NetherFlow">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_now_playing_info" />
+        </receiver>
+        <!-- (Android Auto and the phone's own media controls look at the library here: Car.kt says who may) -->
+        <service android:name=".PlaybackService" android:exported="true" android:foregroundServiceType="mediaPlayback">
+            <intent-filter><action android:name="android.media.browse.MediaBrowserService" /></intent-filter>
+        </service>
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
+    </application>
+</manifest>

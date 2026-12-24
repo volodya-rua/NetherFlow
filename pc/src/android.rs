@@ -1,0 +1,823 @@
+// NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
+//! The Android app's Rust side: this same program, built as the app's own library (Cargo.toml's netherflow_android),
+//! under the Kotlin app (android/). The screens are Kotlin's (phone.rs says what they show); this program's thread,
+//! "core", runs the app and draws the backdrop and the player's stage on the picture behind them (a SurfaceView's) —
+//! out of sight it draws nothing and the music goes on. Its store is in the app's own files folder; a test's words come
+//! from args.txt there, one a line.
+//! The bridge, both ways: `to_kotlin(kind, data)` calls Core.fromRust; Core.nativeSend(kind, data) lands in `take()`, the
+//! core woken for it.
+//! What the program writes (stdout, stderr: its eprintln!s, Rust's panics) goes to the system's log, tag NetherFlow.
+use eframe::{egui, egui_wgpu, egui_wgpu::wgpu};
+use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
+use jni::{JNIEnv, JavaVM};
+use std::ffi::{c_char, c_int, c_void, CString};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+static VM: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new(); // (and Kotlin's Core, its class)
+static ARGS: OnceLock<Vec<String>> = OnceLock::new();
+static CTX: OnceLock<egui::Context> = OnceLock::new();
+static INBOX: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+#[link(name = "log")]
+extern "C" {
+    fn __android_log_write(prio: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+}
+extern "C" {
+    fn pipe(fds: *mut c_int) -> c_int;
+    fn dup2(old: c_int, new: c_int) -> c_int;
+    fn read(fd: c_int, buf: *mut c_void, n: usize) -> isize;
+}
+
+/// A line in the system's log (adb logcat -s NetherFlow).
+pub fn log(s: &str) {
+    let Ok(t) = CString::new(s.replace('\0', " ")) else { return };
+    unsafe { __android_log_write(4, c"NetherFlow".as_ptr(), t.as_ptr()) };
+}
+
+// (stdout and stderr: on Android nobody reads them — a pipe of their own, each line into the system's log)
+fn catch_output() {
+    let mut fds = [0 as c_int; 2];
+    if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
+        return;
+    }
+    unsafe {
+        dup2(fds[1], 1);
+        dup2(fds[1], 2);
+    }
+    let fd = fds[0];
+    let _ = std::thread::Builder::new().name("log".into()).spawn(move || {
+        let (mut buf, mut line) = ([0u8; 4096], Vec::new());
+        loop {
+            let n = unsafe { read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+            if n <= 0 {
+                break;
+            }
+            for &b in &buf[..n as usize] {
+                if b == b'\n' {
+                    log(&String::from_utf8_lossy(&line));
+                    line.clear();
+                } else {
+                    line.push(b);
+                }
+            }
+        }
+    });
+}
+
+/// The app begun (Core.kt, once in a process): `files`, its own folder; `ppp`, the screen's pixels in a point.
+#[no_mangle]
+pub extern "system" fn Java_io_github_volodya_1rua_netherflow_Core_nativeStart(mut env: JNIEnv, class: JClass, context: JObject, files: JString, ppp: f32) {
+    catch_output();
+    let (Ok(vm), Ok(class), Ok(context), Ok(files)) = (env.get_java_vm(), env.new_global_ref(&class), env.new_global_ref(&context), env.get_string(&files).map(String::from)) else { return };
+    // (the crates that look for Java and the app by themselves: the sound's way out, the fonts)
+    unsafe { ndk_context::initialize_android_context(vm.get_java_vm_pointer().cast(), context.as_raw().cast()) };
+    std::mem::forget(context);
+    let _ = VM.set((vm, class));
+    let files = std::path::PathBuf::from(files);
+    // (Android's temporary folder isn't an app's to write: its own cache folder, beside files)
+    if let Some(cache) = files.parent().map(|p| p.join("cache")) {
+        std::env::set_var("TMPDIR", cache);
+    }
+    std::env::set_var("HOME", &files);
+    // (the person's own store where Windows keeps it, under LOCALAPPDATA — here the app's own files folder: files/
+    // NetherFlow-Native, never a --profile, which the app takes for a test's)
+    std::env::set_var("LOCALAPPDATA", &files);
+    let mut a = vec!["netherflow".to_string()];
+    if let Ok(t) = std::fs::read_to_string(files.join("args.txt")) {
+        // (a word a line: spaces kept; NETHERFLOW_…=…: a test's own switch)
+        for l in t.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            match l.split_once('=').filter(|(k, _)| k.starts_with("NETHERFLOW_")) {
+                Some((k, v)) => std::env::set_var(k, v),
+                None => a.push(l.to_string()),
+            }
+        }
+    }
+    log(&format!("start: {}", a.join(" ")));
+    netherflow_sound::media::set_hook(media); // (the phone's media controls: the song and its state, to the Kotlin side)
+    let _ = ARGS.set(a);
+    mail().ppp = ppp;
+    let _ = std::thread::Builder::new().name("core".into()).stack_size(16 << 20).spawn(core);
+}
+
+// What the core waits for: the picture behind the screens (Kotlin's SurfaceView), its size, and whether something woke it.
+struct Mail {
+    window: Option<Window>, // (one just come: not yet the core's)
+    size: [u32; 2],
+    ppp: f32,
+    lost: bool, // (Android takes the picture back: Kotlin waits till the core has let go)
+    woken: bool,
+    pressed: bool, // (a finger's press: answered at once, not at the next picture)
+    due: Option<Instant>, // (what egui asked for: a pass by then)
+}
+struct Window(std::ptr::NonNull<c_void>);
+unsafe impl Send for Window {} // (a native window is any thread's)
+static MAIL: Mutex<Mail> = Mutex::new(Mail { window: None, size: [0; 2], ppp: 2., lost: false, woken: false, pressed: false, due: None });
+static RING: Condvar = Condvar::new();
+fn mail() -> MutexGuard<'static, Mail> {
+    lock(&MAIL)
+}
+
+#[link(name = "android")]
+extern "C" {
+    fn ANativeWindow_fromSurface(env: *mut c_void, surface: *mut c_void) -> *mut c_void;
+    fn ANativeWindow_release(w: *mut c_void);
+}
+
+/// The picture behind the screens come, or changed size; null: taken back — returns once the core draws there no more.
+#[no_mangle]
+pub extern "system" fn Java_io_github_volodya_1rua_netherflow_Core_nativeSurface(env: JNIEnv, _: JClass, surface: JObject, w: jni::sys::jint, h: jni::sys::jint, hz: f32) {
+    HZ.store(hz.to_bits(), Relaxed);
+    let mut m = mail();
+    if surface.is_null() {
+        drop(m.window.take().map(|w| unsafe { ANativeWindow_release(w.0.as_ptr()) }));
+        (m.lost, m.woken, m.size) = (true, true, [0; 2]);
+        SURFACE.store(false, Relaxed); // (a new one may come before the core has let this one go)
+        RING.notify_all();
+        let _ = RING.wait_timeout_while(m, Duration::from_secs(4), |m| m.lost);
+        return;
+    }
+    if m.size != [w as u32, h as u32] || !SURFACE.load(Relaxed) {
+        if !SURFACE.swap(true, Relaxed) {
+            m.window = std::ptr::NonNull::new(unsafe { ANativeWindow_fromSurface(env.get_raw().cast(), surface.as_raw().cast()) }).map(Window);
+        }
+        m.size = [w as u32, h as u32];
+    }
+    m.woken = true;
+    RING.notify_all();
+}
+static SURFACE: AtomicBool = AtomicBool::new(false); // (Kotlin's picture is here, taken or to be taken by the core)
+static HZ: AtomicU32 = AtomicU32::new(0); // (the screen's refreshes a second, as bits)
+
+// The app's thread: made with the first picture to draw on, then a pass whenever something moves, is pressed or comes —
+// a frame at each refresh at most, each second one on a screen of 110 or more a second (what's drawn here drifts slowly;
+// the screens over it, Kotlin's, move at the screen's own pace). Out of sight: ten passes a second, nothing drawn — a
+// song's end starts the next, a media key is heard.
+// What a background costs this phone's graphics, whichever they are, learnt once and kept (settings.rs: phone_learnt): at
+// rest a phone slows its graphics down till they're just quick enough, and a picture then takes as long as it may — so it's
+// drawn over and over for a tenth of a second, which has them at their quickest, and then as long again, timed.
+#[derive(Default)]
+struct Learn {
+    step: u8,
+}
+impl Learn {
+    // (this picture's work was handed over at `at`: is it one of the two? and the next to be one?)
+    fn after(&mut self, app: &mut crate::App, rs: &egui_wgpu::RenderState, at: Instant, size: [u32; 2]) {
+        use crate::gfx::{scene, DREW, TIMES};
+        let n = TIMES.swap(1, Relaxed);
+        let ours = app.phone_bare() && DREW.load(Relaxed) as usize == scene(app.background()).map_or(0, |k| k + 1);
+        if !ours || app.phone_known() {
+            self.step = 0;
+            return;
+        }
+        if self.step == 0 {
+            self.step = 1;
+            TIMES.store(2, Relaxed);
+            return;
+        }
+        let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
+        let ms = at.elapsed().as_secs_f32() * 1e3 / n as f32;
+        if self.step < 3 {
+            self.step += 1;
+            TIMES.store((90. / ms).ceil().clamp(2., 40.) as u32, Relaxed);
+            return;
+        }
+        self.step = 0;
+        app.phone_learnt(app.background(), ms / (size[0] * size[1]) as f32 * 1e6);
+        log(&format!("{} costs {ms:.2} ms at {} x {} ({n} times over)", app.background(), size[0], size[1]));
+    }
+}
+
+// The screens' own pictures first, this one behind them: a device whose work takes the lowest place in the graphics' queue
+// (Vulkan's global priority), so a dear background holds up none of theirs. None where a phone has no such thing: the usual.
+fn behind(instance: &wgpu::Instance, to: Option<&wgpu::Surface<'static>>, cfg: &egui_wgpu::WgpuConfiguration) -> Option<egui_wgpu::WgpuSetupExisting> {
+    #[repr(C)]
+    struct Place {
+        kind: i32, // (VkDeviceQueueGlobalPriorityCreateInfo)
+        next: *const c_void,
+        place: i32,
+    }
+    let low = Place { kind: 1_000_174_000, next: std::ptr::null(), place: 128 }; // (low: 128, usual: 256)
+    let egui_wgpu::WgpuSetup::CreateNew(s) = &cfg.wgpu_setup else { return None };
+    let adapter = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN)).into_iter().find(|a| a.get_info().device_type != wgpu::DeviceType::Cpu && to.is_none_or(|s| a.is_surface_supported(s)))?;
+    let want = (s.device_descriptor)(&adapter);
+    let open = unsafe {
+        let hal = adapter.as_hal::<wgpu::hal::api::Vulkan>()?;
+        let name = [c"VK_KHR_global_priority", c"VK_EXT_global_priority"].into_iter().find(|n| hal.physical_device_capabilities().supports_extension(n))?;
+        hal.open_with_callback(want.required_features, &want.required_limits, &want.memory_hints, Some(Box::new(|a| {
+            a.extensions.push(name);
+            a.queue_create_infos[0].p_next = std::ptr::from_ref(&low).cast();
+        })))
+    };
+    let (device, queue) = unsafe { adapter.create_device_from_hal(open.ok()?, &want) }.ok()?;
+    log("the graphics: behind the screens' own work");
+    Some(egui_wgpu::WgpuSetupExisting { instance: instance.clone(), adapter, device, queue })
+}
+
+fn core() {
+    unsafe {
+        extern "C" {
+            fn gettid() -> c_int;
+            fn setpriority(which: c_int, who: u32, nice: c_int) -> c_int;
+        }
+        setpriority(0, gettid() as u32, -4); // (Android's THREAD_PRIORITY_DISPLAY: under the screens' own thread)
+    }
+    let o = crate::opts();
+    crate::crash::init(crate::profile_dir(&o), false, o.software);
+    crate::net::init(match o.net.as_deref() {
+        Some("real") => None,
+        Some(at) => Some(at.trim_end_matches('/').to_string()),
+        None => (o.offscreen || o.demo).then(String::new),
+    });
+    let ctx = egui::Context::default();
+    // (every script the app's own faces lack: the phone's own, as eframe does it on a computer)
+    ctx.add_font_provider(std::sync::Arc::new(egui_system_font_provider::SystemFontProvider::new()));
+    ctx.set_request_repaint_callback(|i| {
+        let mut m = mail();
+        let at = Instant::now() + i.delay.min(Duration::from_secs(3600));
+        if m.due.is_none_or(|d| at < d) {
+            m.due = Some(at);
+            RING.notify_all();
+        }
+    });
+    let mut cfg = crate::graphics(&o);
+    let instance = pollster::block_on(cfg.wgpu_setup.new_instance());
+    // (the first picture waited for a moment: the card chosen is one that can draw there)
+    drop(RING.wait_timeout_while(mail(), Duration::from_secs(3), |m| m.window.is_none()));
+    let mut on = take_window(&instance);
+    if let egui_wgpu::WgpuSetup::CreateNew(s) = &mut cfg.wgpu_setup {
+        // (Vulkan where the phone has it, else OpenGL)
+        s.native_adapter_selector = Some(std::sync::Arc::new(|all: &[wgpu::Adapter], to: Option<&wgpu::Surface<'_>>| {
+            all.iter().filter(|a| to.is_none_or(|s| a.is_surface_supported(s))).max_by_key(|a| (a.get_info().backend == wgpu::Backend::Vulkan, a.get_info().device_type != wgpu::DeviceType::Cpu)).cloned().ok_or_else(|| "no graphics that can show the app".to_string())
+        }));
+    }
+    let low = behind(&instance, on.as_ref().map(|s| &s.0), &cfg);
+    let room = if low.is_some() { 12. } else { 8.3 };
+    if let Some(low) = low {
+        cfg.wgpu_setup = egui_wgpu::WgpuSetup::Existing(low);
+    }
+    let rs = match pollster::block_on(egui_wgpu::RenderState::create(&cfg, &instance, on.as_ref().map(|s| &s.0), egui_wgpu::RendererOptions::default())) {
+        Ok(rs) => rs,
+        Err(e) => return log(&format!("no graphics: {e}")),
+    };
+    let mut cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    cc.wgpu_render_state = Some(rs.clone());
+    let mut app = crate::App::new(&cc, o);
+    app.phone.room = room;
+    drop(cc);
+    let mut frame = eframe::Frame::_new_kittest();
+    let t0 = Instant::now();
+    let mut deltas = egui::TexturesDelta::default();
+    let mut last = t0 - Duration::from_secs(1);
+    // (Vulkan stretches a picture smaller than the screen over it by itself: OpenGL's would sit in its corner)
+    let stretch = rs.adapter.get_info().backend == wgpu::Backend::Vulkan;
+    let mut learn = Learn::default();
+    let (mut same, mut moved) = (Vec::<egui::epaint::ClippedShape>::new(), t0);
+    let (mut inset, mut film) = (0., None);
+    let mut press = Vec::<egui::Event>::new(); // (a touch on the stage: down in one pass, up in the next)
+    let mut cost = (0u32, 0f32, 0f32, 0f32, Instant::now()); // (a test's: pictures, their work here, the wait for a place to draw, the graphics' own)
+    loop {
+        // (the picture taken back, or a new one; then a pass once one's wanted, no sooner than the pace)
+        let (size, ppp, shown, early) = {
+            let mut m = mail();
+            loop {
+                if m.lost {
+                    drop(m);
+                    if on.take().is_some() {
+                        let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
+                    }
+                    drop_window();
+                    m = mail();
+                    m.lost = false;
+                    RING.notify_all();
+                    continue;
+                }
+                if on.is_none() && m.window.is_some() {
+                    drop(m);
+                    on = take_window(&rs.instance);
+                    m = mail();
+                    m.woken = true;
+                    continue;
+                }
+                let shown = on.is_some() && SHOWN.load(Relaxed);
+                // (each picture so many whole refreshes of the screen after the last, never an uneven step: 60 a second at
+                // the most — a background alone, too dear for this phone's graphics at that, 30 —; nothing moving on a
+                // page: looked at 20 times a second, or as something comes)
+                let hz = f32::from_bits(HZ.load(Relaxed)).clamp(30., 240.);
+                let bare = app.phone_bare() && !crate::intro::covers(); // (the start's film: 60, always)
+                let pace = if bare && app.phone_slow(m.ppp) { 30. } else { 60. };
+                let quiet = bare && !m.woken && moved.elapsed() > Duration::from_secs(1);
+                let every = Duration::from_secs_f32(if !shown { 0.1 } else if quiet { 0.05 } else { (hz / pace - 0.1).ceil().max(1.) / hz });
+                let now = Instant::now();
+                let turn = last + every;
+                let early = m.pressed && shown && now < turn; // (a press between two pictures: answered now, nothing drawn, the pictures' steps as even as before)
+                let next = if early { now } else { turn };
+                if (m.woken || m.due.is_some_and(|d| d <= now) || !shown) && next <= now {
+                    (m.woken, m.due, m.pressed) = (false, None, false);
+                    if !early {
+                        last = if now - next < every { next } else { now };
+                    }
+                    break (m.size, m.ppp, shown, early);
+                }
+                let until = if m.woken || !shown { next } else { m.due.map_or(now + Duration::from_secs(1), |d| d.max(next)) };
+                m = RING.wait_timeout(m, until.saturating_duration_since(now)).unwrap_or_else(|e| e.into_inner()).0;
+            }
+        };
+        let began = Instant::now();
+        frost_out(&rs, &ctx); // (a frost read back since: to Kotlin, drawn or not this time)
+        // (the letters' picture grows to 4096 at most: 64 MB, here and on the card)
+        let mut raw = egui::RawInput { time: Some(t0.elapsed().as_secs_f64()), predicted_dt: 1. / 60., focused: shown, max_texture_side: Some(rs.device.limits().max_texture_dimension_2d.min(4096) as usize), ..Default::default() };
+        let mut mail_in = take();
+        // (where the stage is, first: with nothing but the backdrop to show, this picture is itself only as big as that
+        // needs — settings.rs's phone_px —, all of it laid out in the same points, and the screen's own hardware stretches
+        // it: not one of the screen's millions of pixels filled here)
+        mail_in.retain(|(k, d)| {
+            let place = matches!(k.as_str(), "stage" | "line" | "hud" | "disc" | "dim");
+            if place {
+                app.phone_in(&ctx, k, d);
+            }
+            !place
+        });
+        let px = if size[0] > 0 { size } else { [1080, 2400] };
+        app.phone.area = (px[0] * px[1]) as f32 / (ppp * ppp);
+        let own = app.phone_small(ppp).or_else(|| app.phone_film(ppp)).filter(|_| stretch).map_or(1., |k| (px[0] as f32 * k / ppp).round() / px[0] as f32);
+        let want = if own < 1. { [(px[0] as f32 * own).round() as u32, (px[1] as f32 * own).round() as u32] } else { size };
+        let points = ctx.zoom_factor() * ppp;
+        raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(px[0] as f32, px[1] as f32) / points));
+        raw.viewports.insert(egui::ViewportId::ROOT, egui::ViewportInfo { native_pixels_per_point: Some(ppp * own), minimized: Some(!shown), focused: Some(shown), ..Default::default() });
+        raw.events.append(&mut press);
+        mail_in.retain(|(k, d)| {
+            if k == "touch" {
+                let mut n = d.split(' ').filter_map(|x| x.parse::<f32>().ok());
+                let pos = egui::pos2(n.next().unwrap_or(0.), n.next().unwrap_or(0.));
+                let b = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                raw.events.extend([egui::Event::PointerMoved(pos), b(true)]);
+                press.extend([b(false), egui::Event::PointerGone]);
+                mail().woken = true;
+            }
+            k != "touch"
+        });
+        eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
+        let mut mail_in = Some(mail_in);
+        let mut out = ctx.run_ui(raw, |ui| {
+            for (k, d) in mail_in.take().unwrap_or_default() {
+                heard(&mut app, ui.ctx(), &k, &d, &mut inset);
+            }
+            car_library(&app);
+            eframe::App::logic(&mut app, ui.ctx(), &mut frame);
+            eframe::App::ui(&mut app, ui, &mut frame);
+        });
+        for c in std::mem::take(&mut out.platform_output.commands) {
+            match c {
+                egui::OutputCommand::CopyText(t) => drop(to_kotlin("copy", &t)),
+                // (a picture: a PNG in the app's cache, lent from there — Files.kt)
+                egui::OutputCommand::CopyImage(im) => drop(std::thread::spawn(move || {
+                    let px: Vec<u8> = im.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+                    if image::save_buffer(std::env::temp_dir().join("copied.png"), &px, im.size[0] as u32, im.size[1] as u32, image::ExtendedColorType::Rgba8).is_ok() {
+                        to_kotlin("copypicture", "");
+                    }
+                })),
+                _ => {}
+            }
+        }
+        if out.viewport_output.values().flat_map(|v| &v.commands).any(|c| matches!(c, egui::ViewportCommand::Close)) {
+            eframe::App::on_exit(&mut app);
+            log("end");
+            std::process::exit(0); // (a test's --quit)
+        }
+        deltas.append(std::mem::take(&mut out.textures_delta));
+        // (the start's film: the screens over it wait till it goes)
+        let on_film = crate::intro::covers();
+        if std::mem::take(&mut app.phone.again) {
+            film = None;
+        }
+        if film != Some(on_film) && (READY.load(Relaxed) || !on_film) {
+            film = Some(on_film);
+            to_kotlin("intro", if on_film { "1" } else { "0" });
+        }
+        if early {
+            ctx.request_repaint(); // (its picture at its own turn; `deltas` keeps what's to be put on the card)
+            continue;
+        }
+        // (nothing asked for and the same as the last: not drawn, and the next pass a second away)
+        let still = !crate::gfx::COMING.swap(false, Relaxed) && deltas.is_empty() && crate::smooth::same(&out.shapes, &same) && want == on.as_ref().map_or(want, |s| [s.1.width, s.1.height]);
+        if !still {
+            (same, moved) = (out.shapes.clone(), began);
+        }
+        ctx.request_repaint_after(Duration::from_millis(if moved.elapsed() < Duration::from_secs(1) { 1 } else { 500 }));
+        let Some((surface, conf, _)) = on.as_mut().filter(|_| shown && size[0] > 0) else {
+            continue;
+        };
+        if still && moved.elapsed() > Duration::from_millis(200) {
+            continue;
+        }
+        if conf.format != rs.target_format || [conf.width, conf.height] != want {
+            (conf.format, conf.width, conf.height) = (rs.target_format, want[0], want[1]);
+            // (Kotlin's frost made from the picture on the screen, where it can be read: gfx.rs, frost_screen)
+            let read = !conf.format.is_srgb() && surface.get_capabilities(&rs.adapter).usages.contains(wgpu::TextureUsages::TEXTURE_BINDING);
+            conf.usage = if read { wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING } else { wgpu::TextureUsages::RENDER_ATTACHMENT };
+            crate::gfx::SCREEN_READ.store(read, Relaxed);
+            surface.configure(&rs.device, conf);
+        }
+        let read = conf.usage.contains(wgpu::TextureUsages::TEXTURE_BINDING);
+        let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
+        let mut enc = rs.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("egui") });
+        let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: want, pixels_per_point: out.pixels_per_point };
+        let mut r = rs.renderer.write();
+        for (id, l) in deltas.set.drain() {
+            for d in l {
+                r.update_texture(&rs.device, &rs.queue, id, &d);
+            }
+        }
+        let mut cmds = r.update_buffers(&rs.device, &rs.queue, &mut enc, &prims, &screen);
+        if !read {
+            crate::gfx::Gfx::frost(&rs.device, &mut enc, &mut r.callback_resources); // (Kotlin's frosted panels: Frost.kt)
+        }
+        drop(r);
+        crate::android::worked(began.elapsed().as_secs_f32());
+        cost.1 += began.elapsed().as_secs_f32();
+        let asked = Instant::now();
+        let pic = match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                conf.format = wgpu::TextureFormat::Rgba16Float; // (made again at the next pass)
+                cmds.push(enc.finish()); // (what it holds still done: the frost's copy, read back next — frost_out)
+                rs.queue.submit(cmds);
+                continue;
+            }
+            _ => {
+                cmds.push(enc.finish());
+                rs.queue.submit(cmds);
+                continue;
+            }
+        };
+        {
+            let view = pic.texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("egui"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store }, depth_slice: None })],
+                ..Default::default()
+            });
+            rs.renderer.read().render(&mut pass.forget_lifetime(), &prims, &screen);
+            if read {
+                crate::gfx::Gfx::frost_screen(&rs.device, &mut enc, &mut rs.renderer.write().callback_resources, &view, want); // (Kotlin's frosted panels: Frost.kt)
+            }
+        }
+        cost.2 += asked.elapsed().as_secs_f32();
+        cmds.push(enc.finish());
+        rs.queue.submit(cmds);
+        frost_out(&rs, &ctx);
+        let at = Instant::now();
+        learn.after(&mut app, &rs, at, want);
+        if crate::perf::on() {
+            let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
+            cost.3 += at.elapsed().as_secs_f32();
+        }
+        rs.queue.present(pic);
+        cost.0 += 1;
+        if cost.4.elapsed().as_secs_f32() >= 1. {
+            let n = cost.0 as f32;
+            log(&format!("core {:.1} fps | work {:.1} ms | wait {:.1} ms | graphics {:.1} ms | {} x {}", n / cost.4.elapsed().as_secs_f32(), cost.1 / n * 1e3, cost.2 / n * 1e3, cost.3 / n * 1e3, conf.width, conf.height));
+            cost = (0, 0., 0., 0., Instant::now());
+        }
+        crate::smooth::DRAWN.fetch_add(1, Relaxed);
+        for id in deltas.free.drain() {
+            rs.renderer.write().free_texture(&id);
+        }
+        if !READY.swap(true, Relaxed) {
+            to_kotlin("drawn", ""); // (the first picture behind the screens is there)
+        }
+    }
+}
+static READY: AtomicBool = AtomicBool::new(false);
+
+// (winit's Android part asks for this by name, for a NativeActivity: there's none here, so it's never called)
+#[no_mangle]
+pub extern "C" fn android_main() {}
+
+// (the native window the core draws on: kept till it's taken back)
+static HELD: Mutex<Option<Window>> = Mutex::new(None);
+type On = (wgpu::Surface<'static>, wgpu::SurfaceConfiguration, ());
+fn take_window(instance: &wgpu::Instance) -> Option<On> {
+    use wgpu::rwh::{AndroidNdkWindowHandle, RawWindowHandle};
+    let mut m = mail();
+    let w = m.window.take()?;
+    let size = m.size;
+    drop(m);
+    let h = RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(w.0));
+    *lock(&HELD) = Some(w);
+    let s = unsafe { instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle { raw_display_handle: Some(wgpu::rwh::AndroidDisplayHandle::new().into()), raw_window_handle: h }) };
+    match s {
+        Ok(s) => Some((s, wgpu::SurfaceConfiguration { usage: wgpu::TextureUsages::RENDER_ATTACHMENT, format: wgpu::TextureFormat::Rgba16Float, width: size[0], height: size[1], present_mode: wgpu::PresentMode::AutoVsync, desired_maximum_frame_latency: 2, alpha_mode: wgpu::CompositeAlphaMode::Auto, view_formats: vec![], color_space: Default::default() }, ())),
+        Err(e) => {
+            log(&format!("the picture behind the screens: {e}"));
+            None
+        }
+    }
+}
+fn drop_window() {
+    if let Some(w) = lock(&HELD).take() {
+        unsafe { ANativeWindow_release(w.0.as_ptr()) };
+    }
+}
+
+// What Kotlin sent, done in the core's own pass.
+fn heard(app: &mut crate::App, ctx: &egui::Context, k: &str, d: &str, _inset: &mut f32) {
+    match k {
+        "link" => {
+            let ok = app.people_open_shared(ctx, d); // (a shared song, playlist or session: people.rs)
+            if !ok && !d.is_empty() {
+                // (anything else shared to the app — YouTube's, Spotify's or Apple Music's link, words —: as put in Search)
+                app.phone_in(ctx, "do", "tab:search");
+                app.phone_in(ctx, "do", &format!("find:={d}"));
+            }
+            log(&format!("link {ok} {}", d.chars().take(120).collect::<String>()));
+        }
+        "shown" if d == "0" => {
+            // (out of sight, Android may end the app at any moment with no close of its own: what's kept, written now)
+            app.keep();
+            app.store.tick(true);
+        }
+        // (something frosted on screen, or nothing now: Frost.kt — its blurred copy made at once)
+        "frost" => {
+            crate::gfx::FROST.store(d == "1", Relaxed);
+            if d != "1" {
+                *lock(&FROSTED) = Default::default();
+            }
+            crate::gfx::COMING.store(true, Relaxed);
+            return; // (nothing the screens say)
+        }
+        // (these say themselves whether the pages are looked at again: phone.rs)
+        "do" | "scrub" => return app.phone_in(ctx, k, d),
+        "installer" => app.update_android(d),
+        "voice" => crate::voice::android_heard(d),
+        "car" => app.car_ask(d),
+        "gallery" => {
+            if let Some(why) = d.strip_prefix("failed ") {
+                app.say(format!("Couldn't save it: {why}"));
+            }
+        }
+        "picked" => {
+            if let Some(tx) = lock(&PICKED).take() {
+                let _ = tx.send(d.lines().map(Into::into).collect());
+            }
+        }
+        _ => app.phone_in(ctx, k, d),
+    }
+    app.phone.due = true;
+}
+
+/// A song's cover for Kotlin's own pictures, as a file's bytes (phone.rs, cover_file); null: none.
+#[no_mangle]
+pub extern "system" fn Java_io_github_volodya_1rua_netherflow_Core_nativeCover<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, art: JString<'a>, px: jni::sys::jint) -> JObject<'a> {
+    let Ok(a) = env.get_string(&art).map(String::from) else { return JObject::null() };
+    match crate::phone::cover_file(&a, px).and_then(|b| env.byte_array_from_slice(&b).ok()) {
+        Some(b) => b.into(),
+        None => JObject::null(),
+    }
+}
+
+/// The program's words, as std::env::args gives them on a computer (opts in main.rs reads them).
+pub fn args() -> Vec<String> {
+    ARGS.get().cloned().unwrap_or_else(|| vec!["netherflow".into()])
+}
+
+/// The window's context: what the Kotlin side sends wakes it. The bridge says hello as the app starts.
+pub fn ready(ctx: &egui::Context) {
+    let _ = CTX.set(ctx.clone());
+    to_kotlin("hello", env!("CARGO_PKG_VERSION"));
+}
+
+/// What the Kotlin side has sent since the last look, oldest first (the Kotlin side's parts read it).
+pub fn take() -> Vec<(String, String)> {
+    std::mem::take(&mut *INBOX.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// To the Kotlin side: Core.fromRust(kind, data), on the calling thread (Kotlin moves to its own as it needs).
+pub fn to_kotlin(kind: &str, data: &str) -> bool {
+    let Some((vm, class)) = VM.get() else { return false };
+    let Ok(mut env) = vm.attach_current_thread_permanently() else { return false };
+    let r = (|| -> jni::errors::Result<()> {
+        let (k, d) = (env.new_string(kind)?, env.new_string(data)?);
+        env.call_static_method(class_of(class), "fromRust", "(Ljava/lang/String;Ljava/lang/String;)V", &[JValue::Object(&k), JValue::Object(&d)])?;
+        env.delete_local_ref(k)?;
+        env.delete_local_ref(d)?;
+        Ok(())
+    })();
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_describe(); // (into the system's log)
+        let _ = env.exception_clear();
+    }
+    if let Err(e) = &r {
+        log(&format!("to Kotlin {kind}: {e}"));
+    }
+    r.is_ok()
+}
+// The frost Rust has read back (gfx.rs, frost_out) to Core.frost — its pixels lent, copied there before it returns —, and
+// another pass soon while one's still on its way.
+static FROSTED: std::sync::Mutex<([u32; 2], [f32; 4], Vec<u8>)> = std::sync::Mutex::new(([0; 2], [0.; 4], Vec::new())); // (what Kotlin was last handed)
+fn frost_out(rs: &egui_wgpu::RenderState, ctx: &egui::Context) {
+    let mut r = rs.renderer.write();
+    let owed = crate::gfx::Gfx::frost_out(&rs.device, &mut r.callback_resources, |size, px, tone| {
+        let Some((vm, class)) = VM.get() else { return };
+        // (the very picture Kotlin has already: nothing to hand over, and its screen isn't drawn again for it)
+        let mut last = lock(&FROSTED);
+        if last.0 == size && last.1 == tone && last.2 == *px {
+            return;
+        }
+        let Ok(mut env) = vm.attach_current_thread_permanently() else { return };
+        let r = (|| -> jni::errors::Result<()> {
+            // SAFETY: px outlives the call, and Kotlin copies it out before returning
+            let b = unsafe { env.new_direct_byte_buffer(px.as_ptr() as *mut u8, px.len()) }?;
+            let [w, h] = size.map(|x| x as i32);
+            let took = env.call_static_method(class_of(class), "frost", "(Ljava/nio/ByteBuffer;IIFFFF)Z", &[JValue::Object(&*b), JValue::Int(w), JValue::Int(h), JValue::Float(tone[0]), JValue::Float(tone[1]), JValue::Float(tone[2]), JValue::Float(tone[3])])?.z()?;
+            if took {
+                last.0 = size;
+                last.1 = tone;
+                std::mem::swap(&mut last.2, px); // (kept by trade, not copied: the next is written over the old one)
+            }
+            env.delete_local_ref(b)
+        })();
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+        }
+        if let Err(e) = r {
+            log(&format!("to Kotlin frost: {e}"));
+        }
+    });
+    drop(r);
+    if owed {
+        ctx.request_repaint();
+    }
+}
+
+fn class_of(g: &GlobalRef) -> &JClass<'static> {
+    // SAFETY: Core's class, kept as a global reference for the process's life; a JClass is a JObject's own layout
+    unsafe { &*(g.as_obj() as *const JObject<'static> as *const JClass<'static>) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_volodya_1rua_netherflow_Core_nativeSend(mut env: JNIEnv, _: JClass, kind: JString, data: JString) {
+    let (Ok(k), Ok(d)) = (env.get_string(&kind).map(String::from), env.get_string(&data).map(String::from)) else { return };
+    if !(k == "stage" || k == "line" || k == "voice" && d.starts_with("level")) { // (many a second)
+        log(&format!("from Kotlin: {k} {}", if k == "route" { String::new() } else { d.chars().take(120).collect::<String>() })); // (a route names what's connected: nobody else's)
+    }
+    match (k.as_str(), d.split_once(' ')) {
+        // (a press on the phone's media controls, the notification's or the lock screen's: as a computer's media key)
+        ("key", Some((name, t))) => netherflow_sound::media::key(name, t.parse().unwrap_or(0.)),
+        ("key", None) => netherflow_sound::media::key(&d, 0.),
+        ("shown", _) => SHOWN.store(d == "1", Relaxed),
+        _ => {}
+    }
+    let press = k == "do" && !d.contains('=') && !d.starts_with("vol:"); // (a slider's many: at the pictures' pace)
+    INBOX.lock().unwrap_or_else(|e| e.into_inner()).push((k, d));
+    let mut m = mail();
+    (m.woken, m.pressed) = (true, m.pressed || press);
+    drop(m);
+    RING.notify_all();
+}
+
+/// The calling thread the least of the app's (nice 19): its work done on a slow core, in spare moments only.
+pub fn least() {
+    extern "C" {
+        fn gettid() -> c_int;
+        fn setpriority(which: c_int, who: u32, nice: c_int) -> c_int;
+    }
+    unsafe { setpriority(0, gettid() as u32, 19) };
+}
+
+// The thread the app draws on, told to Android for what it is: its frames are the display's (a plain thread is often put
+// on the phone's small slow cores, at half their speed) — and, on Android 13 and later, how long each frame's work took
+// against a 120th of a second (its performance hints), so the cores run as fast as smooth frames need and no faster.
+// Called on that thread with each frame's work, in seconds. (libandroid's by name: Android 12 and before haven't them)
+pub fn worked(secs: f32) {
+    extern "C" {
+        fn gettid() -> c_int;
+        fn setpriority(which: c_int, who: u32, nice: c_int) -> c_int;
+        fn dlopen(lib: *const c_char, how: c_int) -> *mut c_void;
+        fn dlsym(lib: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    type Report = unsafe extern "C" fn(*mut c_void, i64) -> c_int;
+    thread_local!(static HINTS: Option<(Report, *mut c_void)> = unsafe {
+        let me = gettid();
+        let nice = setpriority(0, me as u32, -8); // (PRIO_PROCESS; -8: Android's THREAD_PRIORITY_URGENT_DISPLAY)
+        let lib = dlopen(c"libandroid.so".as_ptr(), 2);
+        let f = |n: &std::ffi::CStr| Some(dlsym(lib, n.as_ptr())).filter(|p| !p.is_null());
+        let got = f(c"APerformanceHint_getManager").zip(f(c"APerformanceHint_createSession")).zip(f(c"APerformanceHint_reportActualWorkDuration")).and_then(|((m, s), r)| {
+            let manager = std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> *mut c_void>(m)();
+            let new = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void, *const i32, usize, i64) -> *mut c_void>(s);
+            let session = if manager.is_null() { manager } else { new(manager, &me, 1, 1_000_000_000 / 120) };
+            (!session.is_null()).then(|| (std::mem::transmute::<*mut c_void, Report>(r), session))
+        });
+        log(&format!("the drawing thread: the display's priority {}, performance hints {}", nice == 0, got.is_some()));
+        got
+    });
+    HINTS.with(|h| if let Some((report, session)) = h { unsafe { report(*session, (secs.max(1e-5) as f64 * 1e9) as i64) }; });
+}
+
+// The song and its state, from the sound engine, to the Kotlin side's media session (its notification and the lock
+// screen's controls): the cover got by the app's own net (a test's stand-in too), into a file there for Kotlin.
+fn media(m: netherflow_sound::media::Msg) {
+    use netherflow_sound::media::Msg;
+    match m {
+        Msg::Meta { title, artist, album, art } => {
+            let mut file = String::new();
+            if let (false, Some(dir)) = (art.is_empty(), std::env::var_os("TMPDIR")) {
+                let f = std::path::Path::new(&dir).join("cover");
+                match crate::net::bytes(&art).and_then(|b| std::fs::write(&f, b).map_err(|e| e.to_string())) {
+                    Ok(()) => file = f.to_string_lossy().into_owned(),
+                    Err(e) => log(&format!("cover: {e}")),
+                }
+            }
+            to_kotlin("meta", &serde_json::json!({ "title": title, "artist": artist, "album": album, "art": file }).to_string());
+        }
+        Msg::State { status, t, d } => {
+            to_kotlin("state", &format!("{status} {t:.3} {d:.3}"));
+        }
+        Msg::Kick(k) => {
+            to_kotlin("kick", &format!("{k:.2}"));
+        }
+    }
+}
+
+static SHOWN: AtomicBool = AtomicBool::new(true); // (in sight)
+
+// Android Auto: the library as the car shows it — liked songs, recently played and the playlists, 500 songs of each at
+// most, each [id, title, artist] —, sent when it changes, three seconds after (not at every save)
+static CAR: Mutex<Option<Instant>> = Mutex::new(None);
+pub fn car_stale() {
+    lock(&CAR).get_or_insert_with(Instant::now);
+}
+fn car_library(app: &crate::App) {
+    static ONCE: AtomicBool = AtomicBool::new(false);
+    if !ONCE.swap(true, Relaxed) {
+        car_stale();
+    }
+    if !lock(&CAR).is_some_and(|t| t.elapsed().as_secs() >= 3) {
+        return;
+    }
+    *lock(&CAR) = None;
+    let songs = |l: &[crate::model::Track]| l.iter().filter(|t| t.ep.is_empty()).take(500).map(|t| serde_json::json!([t.id, t.title, t.artist])).collect::<Vec<_>>();
+    let l = &app.lib;
+    let pls: Vec<_> = l.playlists.iter().take(100).map(|p| serde_json::json!({ "id": p.id, "name": p.name, "tracks": songs(&p.tracks) })).collect();
+    to_kotlin("library", &serde_json::json!({ "liked": songs(&l.liked), "recent": songs(&l.recent), "playlists": pls }).to_string());
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A picture the image crate isn't built to read here (WebP, GIF, HEIC…) read by Android's own decoder (BitmapFactory,
+/// Core.picture): its first frame, RGBA — `premul`: its colours multiplied by their cover, as a graphics card
+/// takes them. Width, height and the pixels.
+pub fn picture(bytes: &[u8], premul: bool) -> Option<(u32, u32, Vec<u8>)> {
+    let v = answer("picture", "([BZ)[B", bytes, JValue::Bool(premul as u8))??;
+    let (w, h) = (u32::from_be_bytes(v.get(0..4)?.try_into().ok()?), u32::from_be_bytes(v.get(4..8)?.try_into().ok()?));
+    (v.len() as u64 == 8 + w as u64 * h as u64 * 4).then(|| (w, h, v[8..].to_vec()))
+}
+
+/// A story's video, step by step (story/droid.rs; Core.story says which step's which): None if it's done, else
+/// what it says.
+pub fn story(op: i32, bytes: &[u8], at: i64) -> Result<Option<Vec<u8>>, String> {
+    answer("story", "([BJ)[B", bytes, JValue::Long(at << 8 | op as i64)).ok_or("Android didn't answer".into())
+}
+
+/// The files picked in Android's own file box (Files.kt), copied into the app's own folder; none if it's closed. Waits
+/// for them: for a thread of its own, as Windows' box is.
+pub fn pick(spec: &str) -> Vec<std::path::PathBuf> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx); // (one waiting before it: let go, with none)
+    to_kotlin("pick", spec);
+    rx.recv().unwrap_or_default()
+}
+static PICKED: Mutex<Option<std::sync::mpsc::Sender<Vec<std::path::PathBuf>>>> = Mutex::new(None);
+
+// (one of Core's own that takes bytes and a number, and answers with bytes or null)
+fn answer(name: &str, sig: &str, bytes: &[u8], n: JValue) -> Option<Option<Vec<u8>>> {
+    let (vm, class) = VM.get()?;
+    let mut env = vm.attach_current_thread_permanently().ok()?;
+    let r = (|| -> jni::errors::Result<Option<Vec<u8>>> {
+        let b = env.byte_array_from_slice(bytes)?;
+        let out = env.call_static_method(class_of(class), name, sig, &[JValue::Object(&b), n])?.l()?;
+        env.delete_local_ref(b)?;
+        if out.is_null() {
+            return Ok(None);
+        }
+        let out = JByteArray::from(out);
+        let v = env.convert_byte_array(&out)?;
+        env.delete_local_ref(out)?; // (a thread that asks for each picture of a video never goes back to Java, which would let them go)
+        Ok(Some(v))
+    })();
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+    }
+    r.ok()
+}
+
+/// Links: opened by the phone (its browser, or the app that takes them).
+pub fn open(url: &str) {
+    to_kotlin("open", url);
+}

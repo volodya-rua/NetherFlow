@@ -1,0 +1,106 @@
+[package]
+name = "netherflow"
+version = "1.6.6"
+edition = "2021"
+description = "NetherFlow, native: the PC app in Rust"
+license = "GPL-3.0-only"
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "links", "system_fonts", "wayland", "wgpu", "x11"] } # (its defaults but two: no accessibility tree)
+winit = "0.30" # (eframe's other default, winit's own defaults: a feature can't reach through eframe — already in Cargo.lock, under eframe)
+epaint = { version = "0.37", features = ["color_fonts"] } # (colour emoji)
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "ico"] } # (ico: the window's icon, assets/icon.ico — main.rs; image's own reader, no crate added)
+serde_json = { version = "1", features = ["raw_value"] } # (the library's own words kept as they are, not as a tree: store.rs)
+brotli-decompressor = "6" # (the app's WOFF2 faces: fonts.rs)
+vello_cpu = { version = "0.2", default-features = false, features = ["std", "u8_pipeline"] } # (the icons: icons.rs)
+netherflow-sound = { path = "../sound" } # (the app's own sound engine, as the main repository has it)
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "isomp4", "flac", "ogg", "wav", "aac", "alac", "vorbis", "pcm"] } # (song files' tags and covers: tags.rs)
+ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip"] } # (the internet: search, a song's stream, covers, lyrics — net.rs; the user's OK, 5 Dec)
+flate2 = "1" # (a lyric service's packed word timing, zlib inside: lyrics/fetch.rs; with your people: a link's songs packed as the page packs them, deflate-raw — already here for ureq)
+base64 = "0.23" # (that file's wrapping — already here for ureq)
+roxmltree = "0.21" # (the AMLL TTML DB's word timing, an XML file: lyrics/fetch.rs; a podcast's feed: shows.rs — already in Cargo.lock)
+ring = "0.17" # (with your people: links and rooms sealed as the page's WebCrypto seals them — people/pack.rs; here already, under ureq)
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring", "logging"] } # (with your people: Listen together's WebSocket to the relay — people/relay.rs; here already, under ureq)
+webpki-roots = { version = "1", default-features = false } # (with your people: the certificates that relay's is checked against; here already, under ureq)
+skrifa = "0.44" # (the poster face's letters as lines, for the page's ghost words — fonts.rs; egui's own font reader, already in Cargo.lock)
+unicode-segmentation = "1.13" # (the lyric animations' letters as the page splits them, graphemes: lyrics/anim.rs; Extreme lyrics' too, a word's letters as they're seen — extreme/lay.rs; here already, under egui)
+harfrust = "0.12" # (Extreme lyrics' words shaped as egui's own are — extreme/raster.rs; here already, under epaint)
+unicode-general-category = "1" # (what's a letter, a digit or a mark, as the page's \p{…}; here already)
+memmap2 = "0.9" # (the user's own emoji font read in place, not into memory — fonts.rs; here already, under winit and fontique)
+mp4parse = "=0.17.0" # (an animated AVIF's frames, their times and its loops: the Pictures background — edges/pictures.rs; Mozilla's, MPL-2.0; the user's OK, 12 Dec)
+rav1d = { version = "=1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"] } # (its frames' AV1 decoded, in Rust without assembly — no nasm; BSD-2-Clause; the user's OK, 12 Dec)
+
+# (egui's letters drawn by DirectWrite on Windows, as Chromium draws the page's: epaint as crates.io has it, from the
+# cargo cache, with one way in for that — vendor/epaint, pc/src/dwrite.rs. Linux: egui's own, unchanged)
+# (the windows crate is Windows' alone — it doesn't build for Linux or Android; its parts below and in cfg(windows) are
+# one crate, their features joined)
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Memory", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Com", "Win32_Globalization", "Win32_Networking_WinSock", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell_Common"] } # (casting: the house's networks, and a question out of each one's adapter — cast/dev.rs; the Pictures background's file box and Rim's colour box — edges.rs)
+cpal = "0.15" # (the computer's speakers by name, for the Equalizer's Play on — eq.rs; the sound engine's own, already in Cargo.lock. Windows only: on Linux it would link ALSA, on Android Oboe's C++ — the engine opens the system's own output itself)
+
+# (build.rs compiles the pictures' programs — src/programs.rs — with the app's own naga and Windows' compiler)
+[target.'cfg(windows)'.build-dependencies]
+naga = { version = "30", features = ["wgsl-in", "hlsl-out"] }
+windows = { version = "0.62", features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc"] }
+
+[patch.crates-io]
+epaint = { path = "vendor/epaint" }
+wgpu-hal = { path = "vendor/wgpu-hal" } # (only the drawing card opened: ONLY_CARD, in its src/dx12 — NetherFlow)
+egui-wgpu = { path = "vendor/egui-wgpu" } # (only the drawing card's adapter kept; samplers in a bind group of their own — NetherFlow, in its src)
+
+[profile.release]
+opt-level = 3
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# (the island and the system's notifications — island.rs: drawn with Direct2D in a window of its own, Windows' own toasts;
+# the same windows crate as above, these parts of it added. windows-numerics: here already, under windows.
+# voice.rs: Windows' own speech recognition, its voice capture filter, its ML for the voice pack's Whisper — the same
+# (Win32_System_Ole: its grammar's words — turned on before by a dependency no longer here).
+# main.rs: every graphics card's DirectX 12 device made as the program begins — Direct3D, Direct3D12, Dxgi: here already, under wgpu.
+# overlay/frost.rs: Overlay frost, Windows' own blur from its composition — UI_Composition_Desktop, its interop, System's dispatcher)
+[target.'cfg(windows)'.dependencies]
+naga = { version = "30", features = ["wgsl-in", "hlsl-out"] } # (gfx.rs kept: the scenes' programs compiled and kept; already here, under wgpu)
+windows = { version = "0.62", features = ["Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Imaging", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_System_Com_StructuredStorage", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Performance", "Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Media_Speech", "Win32_Media_Audio", "Win32_Media_DxMediaObjects", "Win32_Media_MediaFoundation", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_System_Ole", "AI_MachineLearning", "Media_SpeechRecognition", "UI_Composition_Desktop", "Win32_System_WinRT_Composition", "System", "Win32_System_ProcessStatus", "Win32_Graphics_DXCore"] }
+wgpu-hal = { version = "30", default-features = false, features = ["dx12"] } # (main.rs: ONLY_CARD; already here, under wgpu)
+windows-numerics = "0.3"
+windows-core = "0.62" # (the lyrics overlay's true outline: its own DirectWrite text renderer, whose #[implement] names this crate — overlay/shape.rs; here already, under windows)
+# (the window's own frame — frame.rs: its window and egui's side of it as eframe makes them, Windows' own fonts behind
+# egui's as eframe adds them, and its wait for the graphics card to start; all already in Cargo.lock, under eframe)
+egui-winit = { version = "0.37", default-features = false }
+egui_system_font_provider = { version = "0.37", default-features = false }
+pollster = "1"
+
+# Linux: a letter's marks apart from it ("é" → "e"), as Windows' NormalizeString does there — search.rs's words;
+# already in Cargo.lock (under url's idna), nothing new fetched
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", default-features = false } # (the window filled as it first shows on X11: main.rs — already in the build, under winit)
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+
+# (Android: this same program as the app's own library — src/main.rs built as a cdylib with winit's NativeActivity way
+# in, hosted by the small Kotlin app in android/ (android/build.sh builds both). Never built on Windows: it asks for
+# the "android" feature. jni: Kotlin's side, both ways — android.rs; all already in Cargo.lock)
+[features]
+android = []
+ovl-frost = [] # (the overlay frost probe, examples/ovl_frost.rs: built only when asked for; its Windows parts are the app's own now, Overlay frost's)
+
+[[example]]
+name = "netherflow_android"
+path = "src/main.rs"
+crate-type = ["cdylib"]
+required-features = ["android"]
+
+[[example]]
+name = "ovl_frost"
+required-features = ["ovl-frost"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] } # (search's letters as Linux's: already in the build under url — no new crate)
+eframe = { version = "0.37", default-features = false, features = ["android-native-activity"] }
+egui_system_font_provider = { version = "0.37", default-features = false } # (the phone's own fonts for the scripts ours lack, as on a computer: already in the build)
+jni = "0.21"
+ndk-context = "0.1" # (the app and its Java for the crates that ask — the sound's way out; here already, under winit)
+pollster = "1" # (the wait for the graphics card, as on Windows)

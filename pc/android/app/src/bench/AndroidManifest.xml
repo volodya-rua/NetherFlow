@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test build (gradle's "bench"): the release app itself beside the real one, with Bench.kt to move it and time it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application android:name=".Bench" android:label="NetherFlow test" tools:replace="android:label">
+        <activity android:name=".MainActivity" android:showWhenLocked="true" android:turnScreenOn="true" />
+    </application>
+</manifest>

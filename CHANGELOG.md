@@ -2,6 +2,35 @@
 
 What changed in each NetherFlow release. The builds are on the [releases page](https://github.com/volodya-rua/NetherFlow/releases).
 
+## 1.6.6: NetherFlow, rewritten in Rust
+
+NetherFlow is a new app underneath: Rust on Windows and Linux (egui and wgpu), and Kotlin with Jetpack Compose over the
+same Rust core on Android, with no web engine inside.
+
+- **Moving from 1.6.5:** the Windows installer and the Linux .deb take the place of 1.6.5, and NetherFlow can bring over
+  your playlists, likes and settings. If you installed 1.6.5 for all users on Windows, or use a portable copy, remove the
+  old one yourself. On Android it installs as a new app beside 1.6.5, not as an update of it. Android TV and Google TV
+  stay on 1.6.5
+- **The builds:** one Windows version, as an installer and a portable app; a .deb and a .tar.gz for Linux (no AppImage);
+  an APK for Android 8.0 or newer on 64-bit phones and tablets
+- **Make it yours:** move, resize or hide the parts of the song page (on a phone, its buttons and controls), and tune the
+  rest in Customize. Use your own fonts for the lyrics, and on Windows and Linux your own emoji font
+- **Gallery:** add new backgrounds, themes and fonts from inside the app
+- **Lyrics:** new animations (Scroll, now the one you start with, NFF, Echo, Smear, Glitch and Stretch), and on Windows
+  the line being sung can float over your other apps
+- **Timeline:** 19 looks
+- **Sound:** Wander, Comet and Ping-pong in 360 sound, a sleep timer that fades the music out, Wake up, Dream mode, and
+  sound profiles for gaming, sleeping, focus and work
+- **Live radio**, and **your own song files** in your playlists
+- **Island (Windows):** move it where you like, or let it melt into a screen edge
+- **Updates:** the Windows and Android apps download a newer release from GitHub and check it before installing. The Linux
+  app tells you there is one and opens the release page
+- **No longer there:** the Glass theme; the Fireflies, Storm, Plasma, Halo, Hyperbolic, Apollonian, Newton, Mandelbrot,
+  Vortex and Moiré backgrounds; the Tower, Fisheye, Fisheye Emoji, Emoji Stack, Knot and Möbius lyric animations; the
+  Frame, Dots and Ripple edge looks; and Sing's voice remover that worked with AI models (Sing turns the voice down with
+  its own built-in remover)
+- The terms and privacy policy changed, so you're asked to accept them again
+
 ## 1.6.5: Fix · the Glass search box, and what Search remembers
 
 - **The Glass search box** keeps its size while you type. Before, the words grew far bigger than the box and spilled

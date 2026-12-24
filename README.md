@@ -1,9 +1,9 @@
 <p align="center">
-  <a href="https://volodya-rua.github.io/NetherFlow/"><img src="docs/media/hero.webp" width="100%" alt="NetherFlow: turn silence into song. Free and open source for Windows, Linux, Android and Android TV"></a>
+  <a href="https://volodya-rua.github.io/NetherFlow/"><img src="docs/media/hero.webp" width="100%" alt="NetherFlow: turn silence into song. Free and open source"></a>
 </p>
 
 <p align="center">
-  A free, open-source music player for Windows, Linux, Android and Android TV.<br>
+  A free, open-source music player for Windows, Linux and Android.<br>
   Full songs, synced lyrics (word by word where the song has them), and backgrounds that move with the music. Podcasts and audiobooks too.<br>
   No account, no ads of its own, no tracking of what you do. Each install is counted once, with nothing about you (untick Count me once to skip it).
 </p>
@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/pc.webp" width="100%" alt="NetherFlow on Windows: the home screen on Black Hole, Settings over Aurora, the equalizer over Liquid, and the themes and moods">
+  <img src="docs/media/site/theme-netherflow.webp" width="100%" alt="NetherFlow on a computer: synced lyrics over the Julia background in the Glacier mood">
 </p>
 
 <a id="get-it"></a>
@@ -34,13 +34,16 @@ Every build is on the **[latest release](https://github.com/volodya-rua/NetherFl
 
 | Platform | Installer | Portable |
 |:--|:--|:--|
-| **Windows Lite**<br><sub>Recommended</sub> | `NetherFlow-Lite-Setup-<version>.exe`<br><sub>Installs for you only (no admin), with shortcuts and an uninstaller, and updates itself</sub> | `NetherFlow-Lite-<version>-Windows.exe`<br><sub>Runs as it is, nothing to install</sub> |
-| **Windows** | `NetherFlow-Setup-<version>.exe` | `NetherFlow-<version>-Windows.exe` |
-| **Linux** (64-bit) | `NetherFlow-<version>-amd64.deb`<br><sub>Ubuntu, Debian, Mint, Pop!_OS and similar</sub> | `NetherFlow-<version>-x86_64.AppImage`<br><sub>Any distribution, and it updates itself. Ubuntu 24.04 and newer don't let it use Chromium's sandbox, so it runs without one; the .deb keeps it</sub> |
-| **Android** 7.0+<br>**Android TV**, Google TV | `NetherFlow-<version>.apk` | <sub>The same app: on a TV it works with the remote</sub> |
+| **Windows** | `NetherFlow-Setup-<version>.exe`<br><sub>Installs for you only (no admin)</sub> | `NetherFlow-<version>-windows-x64.exe`<br><sub>Runs as it is, nothing to install</sub> |
+| **Linux** (64-bit) | `NetherFlow-<version>-amd64.deb`<br><sub>Ubuntu 24.04, Mint 22, Debian 13, Pop!_OS 24.04 or newer</sub> | `NetherFlow-<version>-x86_64.tar.gz`<br><sub>Other recent distributions</sub> |
+| **Android** 8.0 or newer<br><sub>64-bit phones and tablets</sub> | `NetherFlow-<version>-android.apk` | |
+| **Android TV**, Google TV | `NetherFlow-1.6.5.apk`, on the [1.6.5 release](https://github.com/volodya-rua/NetherFlow/releases/tag/v1.6.5)<br><sub>TVs stay on version 1.6.5</sub> | |
 
-On Windows and not sure which one? **Choose Lite.** It's the same app without Extreme+ (so no Redline races or cars, which
-need a powerful graphics card anyway), about 18 MB smaller, and it updates to Lite.
+Each release has a `SHA256SUMS` file with the checksums.
+
+**Coming from 1.6.5?** The Windows installer and the Linux .deb take the place of 1.6.5, and NetherFlow can bring over
+your playlists, likes and settings. If you installed 1.6.5 for all users on Windows, or use a portable copy, remove the
+old one yourself. On Android it installs as a new app beside 1.6.5, not as an update of it.
 
 <table>
   <tr>
@@ -51,13 +54,18 @@ need a powerful graphics card anyway), about 18 MB smaller, and it updates to Li
 
 <a id="whats-new"></a>
 
-## What's new in 1.6.5
+## What's new in 1.6.6
 
-**A fix release: the Glass search box, and what Search remembers:**
+**NetherFlow rewritten in Rust, with no web engine inside.** Windows and Linux are drawn with egui and wgpu; Android has
+screens of its own in Kotlin and Jetpack Compose over the same Rust core.
 
-- **The Glass search box** keeps its size while you type, instead of the words spilling out of it
-- **Recent searches** keep the search a song was picked from, even if you typed in the box again first
-- **Blocks on a phone:** the search words no longer grow when you start typing
+- **Make it yours:** move, resize or hide the parts of the song page (on a phone, its buttons and controls), and tune the
+  rest in Customize
+- **Gallery:** add new backgrounds, themes and fonts from inside the app
+- **Live radio:** stations from around the world
+- **Your own songs:** add your song files to playlists, give them a cover, and get their lyrics
+- **More ways to see a song:** new lyric animations, 19 timeline styles and, on Windows, lyrics floating over your other
+  apps
 
 The full notes for this release and every earlier one are in the [changelog](CHANGELOG.md).
 
@@ -69,48 +77,55 @@ The full notes for this release and every earlier one are in the [changelog](CHA
 - **Autoplay**: when your list runs out it keeps going with songs like the one playing, in the same language and era,
   and it learns from what you skip, play through and like
 - **Radio** from any song or artist, and **Shuffle** for any playlist, your liked songs, an artist or an album, every
-  song once. A playlist still being imported shuffles in its new songs as they arrive
+  song once
 - **Smooth mix**: songs blend into each other like a DJ set, on the beat. Albums play **gapless**, straight from one song
   into the next
 - **Explore**: charts, new releases, trending, moods and genres with their playlists, and **Your mix**, **Discover** and a
   mix for **the time of day** (morning, afternoon, evening, late night), **Weekly picks** (new every Monday) and
   **Today's mix**, made from what you play
 - **Follow artists**: their new albums and singles show up first in Explore, and you hear when they're out
-- **Podcasts and audiobooks**: follow shows, pick up where you left off, any speed from 0.8× to 2×
+- **Live radio**: stations from around the world, by name, genre or country
+- **Podcasts and audiobooks**: follow shows, pick up where you left off, six speeds from 0.8× to 2×
 - **Live concerts from the Internet Archive's Live Music Archive**: free shows, most of them taped by fans
+- **Your own songs**: add your song files to playlists, give them a cover, and get their lyrics
 - **Equalizer** with presets, a volume booster, **headphone correction** for 6,000+ headphones (AutoEQ), and every song
   at its **original loudness**
-- **Sound tools**: 360 sound, crossfeed for headphones, clarity, loudness at low volume and a night mode, and a line
-  that shows the quality of what's playing
+- **Sound tools**: 360 sound, crossfeed for headphones, clarity, loudness at low volume, a night mode, a sleep timer that
+  fades the music out, and a line that shows the quality of what's playing
 - **Save for offline**: one song, a whole playlist with *Download all*, or podcast episodes and audiobook chapters
-- **Import playlists** of any length from Spotify, Apple Music or YouTube by pasting the link (Spotify's short links
-  too). Even a 10,000-song playlist is there in seconds, ready to play, and it can keep itself in step with the original
-  once a day
+- **Import playlists** from Spotify, Apple Music or YouTube by pasting the link (Spotify's short links too), long ones
+  included, and they can keep themselves in step with the original once a day
 - **Your stats**: minutes, plays, streaks, top songs, artists and genres, and a card to share
 
 ### Lyrics
 
-- **Synced lyrics**, word by word where the song has them, lined up to the exact recording that's playing, with **27 animations**. Eight keep
-  every word big and clear, the word being sung on a block of colour: Tower, Lens, Pop, Drift, Wall, Fisheye, Fisheye Emoji and Emoji Stack.
-  The others: Wave, Spiral, Shatter, Fireworks, Swarm, Black Hole, Cylinder, Globe, Helix, DNA, Tornado, Knot, Möbius, Ribbon, Orbit,
-  Atom, Tunnel, Cube and Classic
-- **Extreme lyrics** (Windows): the lyrics cut like a music video or a lyric edit, every word landing as it's sung
-  <details><summary>58 looks, emoji, and the music video behind it</summary>
+<p align="center">
+  <img src="docs/media/site/words.webp" width="100%" alt="Word-by-word lyrics in NetherFlow on a phone">
+</p>
 
-  Chat bubbles, shattering glass, holographic foil, a slot machine, liquid filling the letters, label tape, grunge block
-  letters, a typewriter, decoding, extruded 3D, Y2K chrome, neon signs, a turning cube, a split-flap board, graffiti, a
-  ransom-note collage, karaoke, a strobe and more, with film scratches, glitches, glow and light leaks on the beat. Mixed
-  (a new look every few words) or one look you pick. All 1,595 of Microsoft's 3D Fluent emoji appear by the words they
-  fit ("fire", "moon", "dil"…). When the song has an official music video, it plays behind the words, smooth and
-  straight through, in one colour grade for the song.
+- **Synced lyrics**, word by word where the song has them, lined up to the recording that's playing, with **27
+  animations**: Classic, NFF, Scroll, Lens, Pop, Drift, Wall, Wave, Spiral, Shatter, Fireworks, Swarm, Black Hole,
+  Cylinder, Globe, Helix, DNA, Tornado, Ribbon, Orbit, Atom, Tunnel, Cube, Echo, Smear, Glitch and Stretch
+- **Extreme lyrics**: the lyrics cut like a music video or a lyric edit, every word landing as it's sung
+  <details><summary>59 looks, emoji, and the music video behind it</summary>
+
+  Chat bubbles, shattering glass, holographic foil, a slot machine, liquid filling the letters, label tape, a typewriter,
+  decoding, extruded 3D, chrome, neon signs, a turning cube, a split-flap board, graffiti, a collage, karaoke, a strobe
+  and more. Mixed (a new look every few words) or one look you pick. On Windows and Android, Microsoft's 3D Fluent emoji
+  appear by the words they fit. When the song has an official music video, it can play behind the words.
   </details>
+- **Lyrics overlay** (Windows): the line being sung, faint, over your other apps
 - **Sing**: karaoke mode, with the voice turned down as far as you like and the lyrics large
 - **32 font pairs** for the lyrics (Poster, Vogue, Neon, Arcade, Vinyl, Glitch, Graffiti, Cyber, Wide, Stencil, Bubble,
   Melt, Gothic, Voxel, Hype, Glaze, Foil, Groove, Epic, Disco, Deco, Haunt, Rodeo, Waltz, Brush, Bounce, Varsity,
-  Marquee, Gummy, Boom, Letter and Laser)
-- **Story clips**: a short video of the song with its lyrics, sized for an Instagram story
+  Marquee, Gummy, Boom, Letter and Laser), and your own fonts
+- **Story clips**: a short video of the song with its lyrics, sized for an Instagram story (on Linux, a picture)
 
 ### With your people
+
+<p align="center">
+  <img src="docs/media/site/together.webp" width="100%" alt="Listen together in NetherFlow">
+</p>
 
 - **Listen together**: up to 30 people hear the same song at the same moment, each on their own phone or PC. Anyone can
   add songs, skip and react. End-to-end encrypted, no account
@@ -120,74 +135,58 @@ The full notes for this release and every earlier one are in the [changelog](CHA
 - **Playlists you make together**: choose *Edit together*, send the link, and everyone with it can add, remove and
   rename, live. End-to-end encrypted, no account
 - **Mix with a friend**: your taste and a friend's in one playlist. Send them your link; they open it
-- **Phone ↔ PC sync**: liked songs, playlists, history and stats over your own Wi-Fi with a 12-number code
+- **Sync**: liked songs, playlists, albums, history and stats stay the same on your devices, encrypted, with one code and
+  no account
 - **Discord status** (Windows and Linux): your song on your Discord profile, with its cover and progress
 
 ### On every screen
 
+<p align="center">
+  <img src="docs/media/site/free.webp" width="100%" alt="NetherFlow on a phone: the record and its beat ring">
+</p>
+
 - **Play on a TV or speaker.** It works with Chromecast and other Google Cast devices, and with DLNA TVs and speakers.
   NetherFlow isn't made, certified or endorsed by Google
-- **Windows**: a **now-playing island** at the top of the screen, over every app. Click it for the cover, timeline,
-  volume and controls, and move it anywhere (Settings › Island position, or Ctrl+Alt+I)
-- **Linux**: the same app as a .deb or an AppImage, with your song in your desktop's media controls
-- **Android**: a home-screen widget, lyrics on the lock screen (and in the notification and on your car's display), and
-  liked songs saving themselves for offline on Wi-Fi
+- **Windows**: a **now-playing island** over your other apps. Click it for the player and its controls, and put it where
+  you like or let it melt into a screen edge (Settings › Island position, or Ctrl+Alt+I)
+- **Linux**: the same app as a .deb or a .tar.gz, with your song in your desktop's media controls
+- **Android**: a home-screen widget, lyrics on the lock screen (and in the notification and on your car's display),
+  Wheel mode for the car, and liked songs saving themselves for offline on Wi-Fi
 - **Android Auto**: your liked songs, recently played and playlists on the car's screen, and voice search. NetherFlow
   plays from your phone, so open it there first. Android Auto shows apps from outside Google Play once its *Unknown
   sources* developer setting is on
-- **Android TV and Google TV**: on the TV's home screen, and everything works with the remote. NetherFlow also runs on
-  Fire TV: install the APK. Phones and computers on your Wi-Fi can then play on it
-- **Updates inside the app**: the Windows installer downloads only what changed, and so does the Linux AppImage.
-  NetherFlow's own Android app does the same, signed and checked first (a store's build is updated by the store). The
-  portable app and the .deb don't update themselves
-- Minimized or in the background, it draws nothing at all, so it's light on the battery
-
-<p align="center">
-  <img src="docs/media/phones.webp" width="100%" alt="NetherFlow on Android: the home screen on Smoke, the Spider theme, Settings, and the Blocks theme">
-</p>
+- **Android TV and Google TV** stay on version 1.6.5
+- **Updates**: the Windows and Android apps look for a newer release on GitHub and, when you choose to get it, download it
+  and check its SHA-256. Windows then asks you to restart to finish (in a folder it can't write to, it opens the release
+  page instead), and Android asks before installing. The Linux app doesn't update itself
+- Minimised, the app's window draws nothing (on Windows the island still shows, unless you turn it off)
 
 ## Themes
 
 One tap changes the whole app: every button, the colours, the fonts, the cursor, the timeline, the background, even how
-the lyrics come in. There are seven (six on Android).
+the lyrics come in. Besides NetherFlow's own look, above, there are six.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><img src="docs/media/themes/stickman.webp" alt="The Stickman theme"><br><b>Stickman</b><br><sub>Notebook paper and ink, with stick figures dancing to the beat</sub></td>
-    <td width="33%" valign="top"><img src="docs/media/themes/spider.webp" alt="The Spider theme"><br><b>Spider</b><br><sub>A comic book at night, a masked hero swinging through the city, POW and WHAM on the beat</sub></td>
-    <td width="33%" valign="top"><img src="docs/media/themes/blocks.webp" alt="The Blocks theme"><br><b>Blocks</b><br><sub>A blocky world at dusk to fly over, stone buttons and an XP bar</sub></td>
+    <td width="33%" valign="top"><img src="docs/media/site/theme-stickman-960.webp" alt="The Stickman theme"><br><b>Stickman</b><br><sub>Notebook paper and ink, with stick figures dancing to the beat</sub></td>
+    <td width="33%" valign="top"><img src="docs/media/site/theme-spider-960.webp" alt="The Spider theme"><br><b>Spider</b><br><sub>A comic book at night, a masked hero swinging through the city, POW and WHAM on the beat</sub></td>
+    <td width="33%" valign="top"><img src="docs/media/site/theme-blocks-960.webp" alt="The Blocks theme"><br><b>Blocks</b><br><sub>A blocky world at dusk to fly over, stone buttons and an XP bar</sub></td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><img src="docs/media/themes/tactical.webp" alt="The Tactical theme"><br><b>Tactical</b><br><sub>One of six agents of its own next to the lyrics, a round timer, ACE and CLUTCH banners</sub></td>
-    <td width="33%" valign="top"><img src="docs/media/themes/ops.webp" alt="The Ops theme"><br><b>Ops</b><br><sub>A desert bomb site, smoke and tracers on the kick, the lyrics as a kill feed</sub></td>
-    <td width="33%" valign="top"><img src="docs/media/themes/redline.webp" alt="The Redline theme"><br><b>Redline</b> <sub>· Windows, Extreme+</sub><br><sub>Real cars on real circuits in 3D, a rev counter round the play button</sub></td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top"><img src="docs/media/themes/glass.webp" alt="The Glass theme"><br><b>Glass</b><br><sub>Clear glass over a dark room of light; on a computer the floating controls bend the light behind them</sub></td>
+    <td width="33%" valign="top"><img src="docs/media/site/theme-tactical-960.webp" alt="The Tactical theme"><br><b>Tactical</b><br><sub>An agent next to the lyrics, a round timer, ACE and CLUTCH banners</sub></td>
+    <td width="33%" valign="top"><img src="docs/media/site/theme-ops-960.webp" alt="The Ops theme"><br><b>Ops</b><br><sub>A desert bomb site, smoke and tracers on the kick</sub></td>
+    <td width="33%" valign="top"><img src="docs/media/site/theme-redline-960.webp" alt="The Redline theme"><br><b>Redline</b> <sub>· Windows</sub><br><sub>Real cars on real circuits in 3D, a rev counter round the play button</sub></td>
   </tr>
 </table>
 
 ## Backgrounds
 
-There are 36, and they take their colours from the album cover: smoke, northern lights, liquid colour, starfields,
-galaxies, kaleidoscopes, fractals and more. A few of them:
+There are 39 moving ones, in the colours of the album cover or of a mood: smoke, northern lights, liquid colour,
+starfields, galaxies, kaleidoscopes, fractals and more. Or use a plain gradient, the song's cover, your own pictures or a
+YouTube video.
 
-<table>
-  <tr>
-    <td width="33%"><img src="docs/media/backgrounds/smoke.webp" alt="Smoke"><br><b>Smoke</b></td>
-    <td width="33%"><img src="docs/media/backgrounds/aurora.webp" alt="Aurora"><br><b>Aurora</b></td>
-    <td width="33%"><img src="docs/media/backgrounds/liquid.webp" alt="Liquid"><br><b>Liquid</b></td>
-  </tr>
-  <tr>
-    <td width="33%"><img src="docs/media/backgrounds/cosmos.webp" alt="Cosmos"><br><b>Cosmos</b></td>
-    <td width="33%"><img src="docs/media/backgrounds/galaxy.webp" alt="Galaxy"><br><b>Galaxy</b></td>
-    <td width="33%"><img src="docs/media/backgrounds/kaleido.webp" alt="Kaleido"><br><b>Kaleido</b></td>
-  </tr>
-</table>
-
-Quality goes from Low to Ultra, and on Windows there are **Extreme** and **Extreme+** for powerful graphics cards. On a
-slower phone it steps down by itself, so it never lags. The look also includes **60 moods**, **12 timeline styles** and a
-**beat ring** with screen edges that move with the music.
+The app picks the background quality to suit the device, and you can switch the movement off. The look also includes
+**73 moods**, **19 timeline styles** and a **beat ring** with screen edges that move with the music.
 
 <a id="vs"></a>
 
@@ -250,7 +249,7 @@ NetherFlow is **first, or tied for first, in seven categories**. The others beat
 | | NetherFlow | Spotify | Apple Music | YouTube Music |
 |:--|:--|:--|:--|:--|
 | Synced lyrics | ✓ word by word | ✓ line by line | ✓ word by word | ~ line by line, on many songs |
-| Lyrics animations | ✓ 27, plus 58 Extreme looks | ✗ | ~ one style (a very good one) | ✗ |
+| Lyrics animations | ✓ 27, plus 59 Extreme looks | ✗ | ~ one style (a very good one) | ✗ |
 | Karaoke | ✓ Sing | ✗ | ✓ Apple Music Sing | ✗ |
 | Lyrics fonts | ✓ 32 | ✗ | ✗ | ✗ |
 | **Score** | **10** | 7 | 9 | 5 |
@@ -259,9 +258,9 @@ NetherFlow is **first, or tied for first, in seven categories**. The others beat
 
 | | NetherFlow | Spotify | Apple Music | YouTube Music |
 |:--|:--|:--|:--|:--|
-| Moving backgrounds | ✓ 36, and they move with the beat | ~ Canvas loops, when the artist made one | ~ animated album covers | ~ music videos |
+| Moving backgrounds | ✓ 39, and they can move with the beat | ~ Canvas loops, when the artist made one | ~ animated album covers | ~ music videos |
 | Themes that change the whole app | ✓ 6 | ✗ | ✗ | ✗ |
-| Colour moods | ✓ 60 | ✗ | ✗ | ✗ |
+| Colour moods | ✓ 73 | ✗ | ✗ | ✗ |
 | **Score** | **10** | 6 | 7 | 6 |
 
 ### Discovery
@@ -287,7 +286,7 @@ NetherFlow is **first, or tied for first, in seven categories**. The others beat
 |:--|:--|:--|:--|:--|
 | Phone | Android | Android, iPhone | iPhone, Android | Android, iPhone |
 | Computer | Windows, Linux | Windows, Mac, Linux, web | Mac, Windows, web | ~ web only |
-| TV, speakers, car, watch | ✓ plays on Chromecast and other Google Cast devices, and on DLNA TVs and speakers; Android TV and Google TV, and NetherFlow also runs on Fire TV (install the APK); Android Auto (NetherFlow has to be open on the phone, and Android Auto lists apps from outside the Play Store only with its Unknown sources developer setting on), and lyrics on your car's display (Android) | ✓ almost everything | ✓ Apple's devices, and plenty more | ✓ many |
+| TV, speakers, car, watch | ✓ plays on Chromecast and other Google Cast devices, and on DLNA TVs and speakers; Android TV and Google TV, and Fire TV (install the APK), on version 1.6.5; Android Auto (NetherFlow has to be open on the phone, and Android Auto lists apps from outside the Play Store only with its Unknown sources developer setting on), and lyrics on your car's display (Android) | ✓ almost everything | ✓ Apple's devices, and plenty more | ✓ many |
 | **Score** | 9 | **10** | 8 | 8 |
 
 ### Offline and together
@@ -295,7 +294,7 @@ NetherFlow is **first, or tied for first, in seven categories**. The others beat
 | | NetherFlow | Spotify | Apple Music | YouTube Music |
 |:--|:--|:--|:--|:--|
 | Download songs | ✓ free, whole playlists at once (but YouTube's terms don't allow it) | ✓ Premium, 10,000 a device | ✓ up to 100,000 in your library | ✓ Premium |
-| Listen together, live | ✓ up to 30 people, any phone or PC, no account, end-to-end encrypted | ✓ Jam | ✓ SharePlay (Apple devices) | ✗ not built in |
+| Listen together, live | ✓ up to 30 people, on Android phones and Windows or Linux PCs, no account, end-to-end encrypted | ✓ Jam | ✓ SharePlay (Apple devices) | ✗ not built in |
 | Share a playlist | ✓ a QR code or a link (the songs show up even without the app) | ✓ a link, or a Spotify Code to scan | ✓ a link | ✓ a link |
 | Playlists you edit together | ✓ anyone with the link, live, end-to-end encrypted, no account | ✓ | ✓ | ✓ |
 | **Offline score** | **10** | 9 | **10** | 9 |
@@ -308,7 +307,7 @@ NetherFlow is **first, or tied for first, in seven categories**. The others beat
 - **It isn't a licensed service.** It plays songs from YouTube, so it depends on YouTube. If YouTube changes something,
   features can break until an update fixes them
 - **The sound tops out around 160 kbps.** On good headphones, Apple Music's and Spotify's lossless is clearly better
-- **No iPhone and no Mac yet.** Windows, Linux, Android and Android TV
+- **No iPhone and no Mac yet.** Windows, Linux and Android; Android TV stays on version 1.6.5
 - **Audiobooks are free classics only** (LibriVox's), not the bestsellers Spotify and Apple have. Spotify's
   recommendations still learn from far more listeners
 - **Artists earn less from your plays** than on the paid apps, since no YouTube ads play. If you love an artist, support
@@ -342,6 +341,7 @@ NetherFlow doesn't host any music, videos or lyrics. It finds them on other serv
 | Playback | FlowStream, NetherFlow's own player: the audio and music videos from YouTube's servers, as YouTube serves them to its own apps; [Audius](https://audius.co) when the artist's own upload is there (320 kbps) |
 | Lyrics | [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) (open, word by word), [LRCLIB](https://lrclib.net), NetEase Cloud Music, Kugou, YouTube Music (lyrics by LyricFind) |
 | Explore | YouTube Music's charts, new releases, moods and genres; your mixes from its radio for the songs you play most |
+| Live radio | [radio-browser.info](https://www.radio-browser.info)'s station list; the sound from each station's own server |
 | Podcasts | Apple's podcast directory and charts; the episodes from each show's own feed and host |
 | Audiobooks | [LibriVox](https://librivox.org)'s recordings (public domain in the US), from the [Internet Archive](https://archive.org) |
 | Live concerts | The Internet Archive's [Live Music Archive](https://archive.org/details/etree): free shows, most of them taped by fans |
@@ -349,52 +349,49 @@ NetherFlow doesn't host any music, videos or lyrics. It finds them on other serv
 | Headphone correction | [AutoEQ](https://github.com/jaakkopasanen/AutoEq)'s published results (MIT), fetched when you pick your headphones |
 | Playlists you make together | NetherFlow's own relay on Cloudflare (public MQTT relays as a backup), end-to-end encrypted with a key from the playlist link |
 | Saving for offline | FlowStream saves the audio from YouTube, as YouTube serves it (its best, usually Opus); podcast episodes and audiobook chapters come as their host serves them |
-| Redline's circuits | [OpenStreetMap](https://www.openstreetmap.org/copyright) map data and NASA's SRTM heights, made into `race/` ahead of time |
+| Redline's circuits | [OpenStreetMap](https://www.openstreetmap.org/copyright) map data and NASA's SRTM heights, made into `pc/assets/race/` ahead of time |
 
-The desktop app (Windows and Linux) is [Electron](https://www.electronjs.org), the Android app (phones and TVs) is
-[Capacitor](https://capacitorjs.com), and both run the same page, `index.html`. FlowStream (`flowstream.js`) is
-NetherFlow's own code; it asks YouTube as two of YouTube's own apps do (the client details credited to
-[yt-dlp](https://github.com/yt-dlp/yt-dlp), which documents them).
-Redline's races are drawn with [three.js](https://threejs.org).
+The app is written in [Rust](https://www.rust-lang.org). On Windows and Linux its screens are drawn with
+[egui](https://github.com/emilk/egui) and [wgpu](https://wgpu.rs) (`pc/`). The Android app (`pc/android/`) has screens in
+Kotlin with [Jetpack Compose](https://developer.android.com/compose) over the same Rust program. The sound engine
+(`sound/`) is NetherFlow's own, and so is FlowStream (`pc/src/flow.rs`); it asks YouTube as YouTube's own apps do (see
+[NOTICE](NOTICE)). Redline's races are a port of the parts of [three.js](https://threejs.org) they need.
 
 ## Building from source
 
-You need [Node.js](https://nodejs.org) 20 or newer.
+You need a current stable [Rust](https://rustup.rs).
 
-**Windows**
-
-```bash
-npm ci
-npm start      # run it
-npm run dist   # build the installer and the portable app into dist/
-npm test       # a quick self-test: plays a song and checks the lyrics sync
-```
-
-NetherFlow Lite: `npx electron-builder --win nsis portable --publish never --config tools/lite-build.js` (into `dist/lite`).
-
-Discord status uses NetherFlow's own application at Discord (its id, public, is `DISCORD_ID` in `main.js`; a fork can
-use its own there or with the `NETHERFLOW_DISCORD_ID` environment variable). Its logo, for Discord, is in `docs/logo/`.
-
-**Linux** (on Linux; GitHub's Ubuntu builds the releases' with `.github/workflows/linux.yml`)
+**Windows** (with the MSVC toolchain and the Windows SDK)
 
 ```bash
-npm ci
-npm run dist:linux   # an AppImage and a .deb into dist/
+cd pc
+cargo build --release    # target/release/netherflow.exe
+cargo test --release     # the unit tests
 ```
 
-**Android**: you also need JDK 21 and the Android SDK (API level 36).
+`python tools/make_setup.py <folder holding NetherFlow.exe> --public` makes the installer from a build.
+
+**Linux.** `pc/linux-build.sh` cross-builds from Windows in Git Bash. It needs the `x86_64-unknown-linux-gnu` Rust
+target, the Android NDK's clang and a sysroot made from Ubuntu 24.04's files (set `NF_LINUX_SYSROOT`; it isn't in the
+repository). It builds offline, so run `cargo fetch` first. Then, on Linux or in WSL:
 
 ```bash
-npm ci
-npm run android:sync              # copies the page into the Android project
-cd android && ./gradlew assembleRelease
+cd pc
+bash linux-build.sh      # in Git Bash on Windows
+bash linux/package.sh    # on Linux or WSL: the .deb and .tar.gz, into target/linux-pkg
 ```
 
-The APK lands in `android/app/build/outputs/apk/release/`. Release builds are signed only if a signing key is set up
-outside the repository, in `~/.netherflow-signing/` (or the folder named by `NETHERFLOW_SIGNING`): a
-`keystore.properties` with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`, next to the key file. Otherwise
-they come out unsigned (as F-Droid wants them). On Windows,
-`android-build.cmd` does all of this.
+**Android**: you also need a JDK 17, the Android SDK with its NDK, the Rust target `aarch64-linux-android` and Gradle
+9.9.3 in `~/.gradle`. The script builds offline, so the crates and Gradle's dependencies must already be downloaded.
+
+```bash
+cd pc/android
+ABIS=arm64-v8a KIND=release bash build.sh
+bash ready.sh app/build/outputs/apk/release/app-release.apk NetherFlow.apk    # sign it
+```
+
+`ready.sh` signs with the key in the folder named by `NETHERFLOW_SIGNING` (kept outside the repository: a
+`keystore.properties` with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`), and with the debug key otherwise.
 
 ## Contributing
 
@@ -422,35 +419,39 @@ app better.
 
 | Tester | Where |
 | --- | --- |
+| **richxoxo** | Discord |
 | **unknown_brain_07** | Discord |
 | **ready2.play** | Discord |
 | **atharvvv.dev** | Discord |
 
+**Co-dev:** richxoxo · **Designing:** richxoxo, Sid <sub>PVT</sub>
+
 ## Privacy
 
 NetherFlow has no accounts and no tracking of what you do, and nothing it sends reaches its developer in a form anyone there can read, apart from one install count: each install adds 1 to a public number, once, with nothing about you, unless you untick Count me once. Your settings, library and saved songs
-stay on your device. When you use it, it talks directly to the services above (GitHub too: to look for a newer NetherFlow, on Android also once a day in the background to tell you one is out, and for word-by-word lyrics from the AMLL TTML DB; podcast hosts and the Internet Archive for podcasts, audiobooks and live concerts), which see your IP address. Play on a TV or speaker talks only to devices on your own Wi-Fi, and the TV or speaker fetches the song itself. A
+stay on your device, unless you turn on Sync, which keeps your library the same on your devices through NetherFlow's relay, encrypted with a key from your library code. When you use it, it talks directly to the services above (GitHub too: to look for a newer NetherFlow, for the Gallery and for word-by-word lyrics from the AMLL TTML DB; radio-browser.info and stations' own servers for live radio; podcast hosts and the Internet Archive for podcasts, audiobooks and live concerts), which see your IP address. On Windows, the optional voice pack and lyrics timing are downloaded from Hugging Face. When you tap the mic on Android, your phone's speech service (usually Google's) turns that sentence into words; on Windows, it goes to Microsoft only if you've turned on Online speech recognition in Windows' settings. Play on a TV or speaker talks only to devices on your own Wi-Fi, and the TV or speaker fetches the song itself. A
 playlist you share travels inside its link or, as a short link, is kept on NetherFlow's relay, encrypted, with the key only in the link (the page it opens, on GitHub Pages, never gets the songs or the key); one you
 edit together is kept on NetherFlow's own relay (on Cloudflare; for now public relays too, as a backup), encrypted with a key from its link, so anyone with the link can read and change it. The full [Privacy Policy](https://volodya-rua.github.io/NetherFlow/legal.html#privacy) is in the app and on the website.
 
 ## Legal
 
 - NetherFlow is an independent project. It is **not affiliated with, funded by, authorized by, endorsed by or sponsored by** YouTube, Google,
-  Apple, Spotify, Audius, LRCLIB, NetEase, Kugou, the AMLL lyrics database, LyricFind, the Internet Archive and its Live Music Archive, LibriVox, AutoEQ, Discord, any podcast or its publisher,
+  Apple, Spotify, Audius, LRCLIB, NetEase, Kugou, the AMLL lyrics database, LyricFind, the Internet Archive and its Live Music Archive, LibriVox, radio-browser.info or any radio station, AutoEQ, Discord, any podcast or its publisher,
   or any artist, label or publisher. All names, trademarks, music,
   videos, lyrics and artwork belong to their respective owners.
-- NetherFlow **hosts no content**. Everything it plays comes straight from the services above to your device.
+- NetherFlow **hosts no music, videos or lyrics**. Everything it plays comes straight from the services above, or your own files, to your device.
 - **Saving for offline downloads from YouTube, which YouTube's Terms of Service don't allow**, and copyright law where
   you live may not allow it either. Whether to use it is your choice and your responsibility: only save what you're
   allowed to keep, for your own personal listening.
-- NetherFlow plays songs straight from YouTube, so no ads play; it doesn't block or skip anything.
+- NetherFlow plays a YouTube song's own stream with its own engine, not YouTube's player, so YouTube's ads don't appear; YouTube's terms may not allow that.
 - The [Terms of Use](https://volodya-rua.github.io/NetherFlow/legal.html#terms) apply to using the app. If you hold rights in something and have a concern,
   contact the developer (below): every notice is reviewed in good faith.
 - Redline's 3D races are built from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)' map data:
-  the circuits and what's round them (ODbL 1.0, as are `race/tracks.json` and `race/maps/`, made from it by
-  `tools/race-tracks.js`), with heights from NASA's SRTM (public domain) through OpenTopoData. The cars are CC BY 4.0
-  models from Sketchfab, credited in `race/cars.json` and the app (they come inside it); the cars' makers don't endorse
-  or sponsor NetherFlow. The race images here show map data © OpenStreetMap contributors.
+  the circuits and what's round them (ODbL 1.0, as are the track files made from it), with heights from NASA's SRTM
+  (public domain) through OpenTopoData. The cars are models from Sketchfab under CC BY 4.0, except the Hoonicorn,
+  which is under CC BY-NC-SA 4.0 (non-commercial use only). Each is credited in `pc/assets/race/cars.json` and the app
+  (they come inside it); the cars' makers don't endorse or sponsor NetherFlow.
+  The race images here show map data © OpenStreetMap contributors.
 - The software is provided **as is**, without warranty of any kind (see the license).
 
 ## License
@@ -466,11 +467,7 @@ terms in [NOTICE](NOTICE):
 
 NetherFlow 1.3.1 and earlier came out under the MIT License, and copies of those keep it.
 
-Third-party code in this repository keeps its own license: the 114 typefaces in `fonts/` (SIL Open Font License 1.1; Permanent Marker, Special
-Elite and Yellowtail under the Apache License 2.0), Microsoft's Fluent Emoji in `emoji/` (MIT), jsQR in `jsqr.js` (Apache 2.0), and three.js in
-`race/three/` (MIT). The three songs on the website in `docs/media/music/` are by HoliznaCC0, in the public domain
-(CC0 1.0). The builds also include Electron (with Chromium, Node.js and FFmpeg), Capacitor and electron-updater, each under its own license. All
-license texts are in [`licenses/`](licenses); the full list of components is in the app under About › Licenses.
+Third-party material keeps its own license: the typefaces in `pc/assets/fonts/` (SIL Open Font License 1.1; Permanent Marker, Special Elite and Yellowtail under the Apache License 2.0), Microsoft's Fluent Emoji in `pc/assets/emoji/` (MIT), one Material Icons icon (Apache 2.0), the race's cars (CC BY 4.0; the Hoonicorn CC BY-NC-SA 4.0, for non-commercial use only, so leave it out of anything you sell), the changed copies of epaint, egui-wgpu and wgpu-hal in `pc/vendor/` (MIT or Apache 2.0), parts carried over from three.js (MIT) and jsQR (Apache 2.0), Star Nest and Hash without Sine (MIT), and Chromium's HRTF data (BSD 3-Clause). The builds also include the Rust libraries listed in the app (and AndroidX and Kotlin on Android), each under its own license. The three songs on the website in `docs/media/music/` are by HoliznaCC0, in the public domain (CC0 1.0). All license texts are in [`pc/assets/about/licenses/`](pc/assets/about/licenses); the full list of components is in the app under About › Licenses.
 
 <a id="hit-me-up"></a>
 

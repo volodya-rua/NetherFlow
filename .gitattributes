@@ -1,3 +1,4 @@
-# Third-party libraries, left out of GitHub's language bar
-race/three/** linguist-vendored
+*.sh text eol=lf
+# Third-party code, left out of GitHub's language bar
 docs/vendor/** linguist-vendored
+pc/vendor/** linguist-vendored

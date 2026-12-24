@@ -1,0 +1,43 @@
+# NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
+# The leftovers' runs (left-c: the lyrics' stage, the artist's and the library's pages, a song's options, the lyric
+# sources, Import), read in by smoke.sh: they use its go, $T, $NET and the stand-in it started.
+# An album of YouTube Music's (Explore's): Save album keeps it as itself in Library › Albums; opened again from there, its
+# page over Explore — Back goes back to the library (Esc: home at once) —; pressed again there, it's out of the library
+go "explore,look,look,xalbum:1,look,look,xsave,look,library,look,xkept:0,look,look,back,look" 7.5 \
+    'said Crystal Clear: saved to your Library' 'albums saved ["yt Crystal Clear"]' 'explore list Crystal Clear | Album | songs 11'
+grep "^   page " "$T/log" | tail -n 1 | grep -qF "page Some(Library)" || { echo "FAILED: Back from a saved album didn't go back to the library"; exit 1; }
+go "library,xkept:0,look,look,xsave,look" 4 'explore list Crystal Clear | Album | songs 11' 'said Crystal Clear: out of your Library'
+# The lyrics' stage, into the chorus: the song map's rows moving (the one left dimming and shrinking, the chorus growing,
+# its dots fading in) and the new line's words blurred as they come in — drawn on, nothing falls over
+go "find:crystal,look,look,look,result:0,look,look,look,look,seek:0.205,look,look,look" 6.5 'line 3 "Nothing here will ever be the same" | shows lines' 'line 4 "Crystal clear, crystal clear" | shows lines'
+# The rows' lyrics marks (the page's .lyb), an album's songs looked up as they show: Lyrics (timed lines, or word timing
+# elsewhere), Unsynced lyrics (plain words only), No lyrics (none anywhere)
+go "search,type:testers,look,look,look,look,artist:0,look,look,album:0,look,look,look,look,look" 7 \
+    'lyrics marks 1001 synced | 1002 plain | 1003 plain | 1004 none | 1005 synced'
+# Imported playlists kept in sync (in a profile of their own): a list imported, then — a day on, as its record is made to
+# say, two of its songs new in it since (out of what was read then, and of the playlist) and one taken out here — read
+# again by the pass that looks after imported lists: the two added, said so, the one taken out stays out. As imported
+# (Settings): never read again
+LEFTC_T=$T
+T=$LEFTC_T/left-c
+mkdir -p "$T"
+day_on() {
+    python - "$T/p/store.json" <<'EOF'
+import json, sys
+f = sys.argv[1]
+s = json.load(open(f, encoding="utf-8"))
+for r in s["netherflow.bridge.lists"].values():
+    r["synced"] = 0
+    r["seen"] = r["seen"][:-2]
+for p in s["netherflow.library"]["playlists"]:
+    p["tracks"] = p["tracks"][1:-2]
+json.dump(s, open(f, "w", encoding="utf-8"))
+EOF
+}
+go "import:https://open.spotify.com/playlist/roadsongs0000000000000,look,look,look,look" 3.5 'bridge said Imported Road songs: 30 songs, ready to play'
+day_on
+go "importauto,look,look,look,look,look" 3.5 'bridge said Road songs: 2 new songs added' 'lists ["Road songs (29)"]'
+day_on
+go "set:Imported playlists=As imported,importauto,look,look,look" 2.5 'lists ["Road songs (26)"]'
+! grep -q "bridge said Road songs" "$T/log" || { echo "FAILED: an imported list was read again with Settings' Imported playlists at As imported"; exit 1; }
+T=$LEFTC_T

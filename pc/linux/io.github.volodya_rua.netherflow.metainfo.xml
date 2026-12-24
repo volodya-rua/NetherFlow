@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- NetherFlow's entry for Linux's software centres (AppStream): what the app is, under its own name. -->
+<component type="desktop-application">
+  <id>io.github.volodya_rua.netherflow</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>NetherFlow</name>
+  <summary>Search any song, hear it in full, read the lyrics in sync</summary>
+  <developer id="io.github.volodya_rua">
+    <name>Volodya.rua</name>
+  </developer>
+  <description>
+    <p>NetherFlow by Volodya.rua: search any song, hear it in full, read the lyrics in sync.</p>
+  </description>
+  <launchable type="desktop-id">netherflow.desktop</launchable>
+  <icon type="stock">netherflow</icon>
+  <url type="homepage">https://volodya-rua.github.io/NetherFlow/</url>
+  <categories>
+    <category>AudioVideo</category>
+  </categories>
+  <provides>
+    <binary>netherflow</binary>
+  </provides>
+</component>

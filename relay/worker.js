@@ -19,6 +19,11 @@
 // sent with a request (an address is held in this Worker's memory only, to stop one sending many: 3 counts an hour,
 // forgotten after an hour unused, or when the Worker is evicted; never stored). And GET /dl, the downloads badge: how many times NetherFlow's installers and APKs were
 // downloaded from its GitHub releases, added up from GitHub's own counts at most once an hour.
+// And Sync everywhere's libraries (/l/<32 hex>, plain HTTP): one person's library (liked songs, playlists, albums,
+// history, stats), encrypted by the app with a key made from their library code, which is never sent here. One copy, which
+// their devices read and replace in turn: each write names the version it was made from, and a stale one is refused (the
+// device merges and writes again). Writing needs a token made from the code (only its hash is kept). Deleted 6 months after
+// it was last used, or at once by any of the devices, which leaves a marker for 6 months so the others stop too.
 // Nothing is logged: no console output, and the Worker's observability off (wrangler.toml). Deploy: npx wrangler deploy
 const TOPIC = /^(nf2\/[0-9a-f]{32}|nf1\/l[0-9a-f]{32})$/;
 const KEEP = 365 * 864e5; // a kept copy, after its last change
@@ -28,7 +33,10 @@ const LIMITS = { // per topic: people at once, the biggest message, and messages
 };
 
 const SHARE = /^\/s\/([A-Za-z0-9]{12})$/, SHARE_MAX = 256 * 1024; // (a short link's copy: the biggest — a 10,000-song playlist of any kind, with room; a bigger one gets the long link)
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Delete-Hash, X-Delete-Token, Authorization', 'Access-Control-Max-Age': '86400' };
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Delete-Hash, X-Delete-Token, Authorization, X-Write, X-Base, X-Have',
+  'Access-Control-Expose-Headers': 'X-Version', 'Access-Control-Max-Age': '86400' };
+// a library's copy: the biggest (a 50,000-song library, packed, with room), kept in parts, and for how long unused
+const LIB = /^\/l\/([0-9a-f]{32})$/, LIB_MAX = 4 * 1024 * 1024, LIB_PART = 512 * 1024, LIB_KEEP = 183 * 864e5;
 // (per address: so many at once, then so many an hour — held only in this Worker's memory, never stored or logged, and
 // forgotten after an hour unused (its allowance whole again anyway) or when the Worker is evicted)
 const limit = (burst, hourly) => {
@@ -43,6 +51,7 @@ const limit = (burst, hourly) => {
 };
 const putOk = limit(20, 20); // (short links made)
 const countOk = limit(3, 3); // (counts: loose — a school's or a phone network's people can share one address)
+const libOk = limit(120, 360); // (library writes and deletes)
 // (an address as the count's limit takes it: IPv4 whole, IPv6 by its first half — a /64, one home's or one phone's, so
 // the countless addresses in it are one)
 const ipKey = ip => {
@@ -79,6 +88,13 @@ export default {
       if (req.method === 'PUT' && !putOk(req.headers.get('CF-Connecting-IP') || '')) return new Response('Slow down', { status: 429, headers: CORS });
       return env.TOPICS.get(env.TOPICS.idFromName('nf3/' + s[1])).fetch(req);
     }
+    const l = url.pathname.match(LIB);
+    if (l) {
+      if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+      if (!['GET', 'PUT', 'DELETE'].includes(req.method)) return new Response('Not found', { status: 404, headers: CORS });
+      if (req.method !== 'GET' && !libOk(ipKey(req.headers.get('CF-Connecting-IP') || ''))) return new Response('Slow down', { status: 429, headers: CORS });
+      return env.TOPICS.get(env.TOPICS.idFromName('nf5/' + l[1])).fetch(req);
+    }
     if (url.pathname === '/c' || url.pathname === '/dl') { // (the install count, POST adding 1; and the README's two badges)
       if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
       const add = req.method === 'POST' && url.pathname === '/c';
@@ -103,6 +119,7 @@ export class Topic {
   async fetch(req) {
     const path = new URL(req.url).pathname;
     if (path.startsWith('/s/')) return this.share(req);
+    if (path.startsWith('/l/')) return this.library(req);
     if (path === '/c') return this.count(req.method === 'POST');
     if (path === '/dl') return this.downloads();
     const t = new URL(req.url).searchParams.get('t'), L = LIMITS[t.slice(0, 3)];
@@ -182,6 +199,46 @@ export class Topic {
     return new Response(null, { status: 201, headers: CORS });
   }
 
+  // a library's copy (object nf5/<32 hex>): meta { v: its version, n: parts, size, w: the write token's hash, changed } in
+  // storage, the copy in parts p0, p1… (or meta { gone, changed }: deleted, so its other devices stop)
+  async library(req) {
+    const st = this.ctx.storage, now = Date.now(), res = (status, body = null, h = {}) => new Response(body, { status, headers: { ...CORS, ...h } });
+    if (req.method === 'GET') {
+      const m = await st.get('meta');
+      if (!m) return res(404, 'Not found');
+      if (m.gone) return res(410, 'Gone');
+      if (now - m.changed > 864e5) { m.changed = now; await st.put('meta', m); await st.setAlarm(now + LIB_KEEP); } // (used: its 6 months start again — written at most once a day)
+      if (req.headers.get('X-Have') === String(m.v)) return res(304, null, { 'X-Version': String(m.v) });
+      const parts = await st.get(Array.from({ length: m.n }, (_, i) => 'p' + i)), out = new Uint8Array(m.size);
+      for (let i = 0, at = 0; i < m.n; i++) { const p = new Uint8Array(parts.get('p' + i)); out.set(p, at); at += p.length; }
+      return res(200, out, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Version': String(m.v) });
+    }
+    const token = req.headers.get('X-Write') || '';
+    if (!/^[0-9a-f]{64}$/.test(token)) return res(403, 'Not yours');
+    const w = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))].map(b => b.toString(16).padStart(2, '0')).join('');
+    if (+req.headers.get('Content-Length') > LIB_MAX) return res(413, 'Too big');
+    const body = req.method === 'PUT' ? new Uint8Array(await req.arrayBuffer()) : null;
+    if (body && (!body.length || body.length > LIB_MAX)) return res(413, 'Too big');
+    // (from here on, storage only: no other request comes between reading the version and writing the next)
+    const m = await st.get('meta');
+    if (m?.gone) return res(410, 'Gone');
+    if (m && m.w !== w) return res(403, 'Not yours');
+    if (req.method === 'DELETE') {
+      if (!m) return res(404, 'Not found');
+      await st.deleteAll(); await st.put('meta', { gone: true, changed: now }); await st.setAlarm(now + LIB_KEEP);
+      return res(204);
+    }
+    if (String(m?.v || 0) !== req.headers.get('X-Base')) return res(409, 'Changed', { 'X-Version': String(m?.v || 0) }); // (stale: merged with this one, and sent again)
+    this.tokens = Math.min(20, (this.tokens ?? 20) + (now - (this.at || now)) / 2000); this.at = now; // (20 at once, then one every 2 s)
+    if (this.tokens < 1) return res(429, 'Slow down');
+    this.tokens -= 1;
+    const n = Math.ceil(body.length / LIB_PART), put = { meta: { v: (m?.v || 0) + 1, n, size: body.length, w, changed: now } };
+    for (let i = 0; i < n; i++) put['p' + i] = body.slice(i * LIB_PART, (i + 1) * LIB_PART).buffer;
+    if (m?.n > n) await st.delete(Array.from({ length: m.n - n }, (_, i) => 'p' + (n + i)));
+    await st.put(put); await st.setAlarm(now + LIB_KEEP);
+    return res(200, null, { 'X-Version': String(put.meta.v) });
+  }
+
   // the install count (object nf4/c): one number, and 1 added to it (never an alarm set here: alarm() below would delete it)
   async count(add) {
     const n = await this.ctx.storage.get('n') || 0;
@@ -201,10 +258,10 @@ export class Topic {
     return n == null ? new Response('GitHub unreachable', { status: 502, headers: CORS }) : badge('downloads', n);
   }
 
-  async alarm() { // a year without a change (a short link's: unopened): the kept copy deleted
-    const changed = await this.ctx.storage.get('changed');
-    if (!changed || Date.now() - changed >= KEEP) await this.ctx.storage.deleteAll();
-    else await this.ctx.storage.setAlarm(changed + KEEP);
+  async alarm() { // a year without a change (a short link's: unopened; a library's: 6 months unused): the kept copy deleted
+    const m = await this.ctx.storage.get('meta'), changed = m ? m.changed : await this.ctx.storage.get('changed'), keep = m ? LIB_KEEP : KEEP;
+    if (!changed || Date.now() - changed >= keep) await this.ctx.storage.deleteAll();
+    else await this.ctx.storage.setAlarm(changed + keep);
   }
 
   webSocketClose(ws) { try { ws.close(1000); } catch {} } // (never the code it closed with: 1005 and 1006 can't be sent)
