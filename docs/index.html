@@ -5,14 +5,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NetherFlow</title>
-<meta name="description" content="NetherFlow is a free, open-source (GPL v3) music player for Windows, Linux, Android and Android TV: full songs, synced lyrics (word by word where the song has them), and backgrounds that move with the music. Podcasts and audiobooks too. No account, no ads of its own, no tracking of what you do.">
+<meta name="description" content="NetherFlow is a free, open-source (GPL v3) music player for Windows, Linux and Android: full songs, synced lyrics (word by word where the song has them), and backgrounds that move with the music. Podcasts and audiobooks too. No account, no ads of its own, no tracking of what you do.">
 <link rel="canonical" href="https://volodya-rua.github.io/NetherFlow/">
 <link rel="icon" href="logo/favicon.png" sizes="128x128">
 <link rel="apple-touch-icon" href="logo/netherflow-logo.png">
 <meta name="theme-color" content="#000000">
 <meta name="color-scheme" content="dark">
 <meta property="og:title" content="NetherFlow: turn silence into song">
-<meta property="og:description" content="A free, open-source music player for Windows, Linux, Android and Android TV. Full songs, synced lyrics word by word, and backgrounds that move with the music.">
+<meta property="og:description" content="A free, open-source music player for Windows, Linux and Android. Full songs, synced lyrics word by word, and backgrounds that move with the music.">
 <meta property="og:image" content="https://volodya-rua.github.io/NetherFlow/social-preview.jpg">
 <meta property="og:url" content="https://volodya-rua.github.io/NetherFlow/">
 <meta name="twitter:card" content="summary_large_image">
@@ -30,22 +30,22 @@
       "@type": "SoftwareApplication",
       "name": "NetherFlow",
       "url": "https://volodya-rua.github.io/NetherFlow/",
-      "description": "A free, open-source music player for Windows, Linux, Android and Android TV: full songs, synced lyrics (word by word where the song has them), and backgrounds that move with the music. Podcasts and audiobooks too. No account, no ads of its own, no tracking of what you do.",
+      "description": "A free, open-source music player for Windows, Linux and Android: full songs, synced lyrics (word by word where the song has them), and backgrounds that move with the music. Podcasts and audiobooks too. No account, no ads of its own, no tracking of what you do.",
       "applicationCategory": "MultimediaApplication",
       "applicationSubCategory": "Music player",
-      "operatingSystem": "Windows 10, Windows 11, Linux, Android 7.0+, Android TV",
+      "operatingSystem": "Windows 10, Windows 11, Linux, Android 8.0+",
       "isAccessibleForFree": true,
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "downloadUrl": "https://github.com/volodya-rua/NetherFlow/releases/latest",
       "license": "https://www.gnu.org/licenses/gpl-3.0.html",
       "image": "https://volodya-rua.github.io/NetherFlow/logo/netherflow-logo.png",
       "screenshot": [
-        "https://raw.githubusercontent.com/volodya-rua/NetherFlow/main/fastlane/metadata/android/en-US/images/phoneScreenshots/1-one-word-at-a-time.png",
-        "https://raw.githubusercontent.com/volodya-rua/NetherFlow/main/fastlane/metadata/android/en-US/images/phoneScreenshots/2-36-backgrounds.png",
-        "https://raw.githubusercontent.com/volodya-rua/NetherFlow/main/fastlane/metadata/android/en-US/images/phoneScreenshots/4-netherflow.png",
-        "https://raw.githubusercontent.com/volodya-rua/NetherFlow/main/fastlane/metadata/android/en-US/images/phoneScreenshots/5-listen-together.png"
+        "https://volodya-rua.github.io/NetherFlow/media/site/theme-netherflow.webp",
+        "https://volodya-rua.github.io/NetherFlow/media/site/words.webp",
+        "https://volodya-rua.github.io/NetherFlow/media/site/theme-redline.webp",
+        "https://volodya-rua.github.io/NetherFlow/media/site/together.webp"
       ],
-      "featureList": "Full songs, synced lyrics (word by word where the song has them), backgrounds that move with the music, whole-app themes, Sing (karaoke), Listen together, play on a TV or speaker, equalizer, podcasts and audiobooks, playlists shared as QR codes",
+      "featureList": "Full songs, synced lyrics (word by word where the song has them), backgrounds that move with the music, whole-app themes, Sing (karaoke), Listen together, play on a TV or speaker, equalizer, podcasts and audiobooks, playlists shared as QR codes, radio, your own song files, sync between your devices",
       "author": { "@type": "Person", "name": "Volodya.rua", "url": "https://github.com/volodya-rua" },
       "sameAs": ["https://github.com/volodya-rua/NetherFlow"]
     }
@@ -437,7 +437,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
       <div class="hero-in">
         <div class="hero-copy">
           <h1 id="h1"><span class="hl">Turn silence</span> <span class="hl">into song.</span></h1>
-          <p class="lede">A free, open-source music player for Windows, Linux, Android and Android TV. Full songs, synced lyrics and backgrounds that move with the music.</p>
+          <p class="lede">A free, open-source music player for Windows, Linux and Android. Full songs, synced lyrics and backgrounds that move with the music.</p>
           <div class="acts"><a class="btn" id="heroDl" href="#download">Download</a><a class="go" href="#download">Every platform</a></div>
         </div>
       </div>
@@ -447,7 +447,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
         <div class="strip">
           <div class="strip-copy">
             <h2 class="bh mh" id="bgs-h">Backgrounds that move with the music.</h2>
-            <p><span class="live-only">Live in your browser, as they look in the next version. </span><span class="plain-only">These are the backgrounds of the next version. </span><span class="more">In the app they take their colours from the album cover, or from a mood you pick.</span></p>
+            <p><span class="live-only">Live in your browser, as they look in the app. </span><span class="plain-only">These are the backgrounds in the app. </span><span class="more">In the app they take their colours from the album cover, or from a mood you pick.</span></p>
           </div>
           <p class="mood-now" id="moodNow" aria-hidden="true"></p>
           <div class="reel-box" aria-hidden="true"><ol class="reel" id="reel"></ol></div>
@@ -460,7 +460,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
   <section class="lyr" id="lyrics" aria-labelledby="lyr-h">
     <div class="grid head">
       <h2 class="h2 mh" id="lyr-h">Every word, right on time.</h2>
-      <p class="rv">Synced lyrics, word by word where the song has them, lined up to the exact recording that's playing. And in Sing, the voice turns down as far as you like and the lyrics go big.</p>
+      <p class="rv">Synced lyrics, word by word where the song has them. In Sing, the voice turns down as far as you like and the lyrics go big. Extreme lyrics turns them into a show, and on Windows they can float over your other apps.</p>
     </div>
     <figure class="bleed"><img src="media/site/words.webp" srcset="media/site/words-1200.webp 1200w, media/site/words.webp 2400w" sizes="100vw" width="2400" height="1350" alt="Close up on a phone: the line Hold on, the night is young, with night lit in orange over the Black Hole background" loading="lazy"></figure>
   </section>
@@ -468,7 +468,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
   <section class="th" id="themes" aria-labelledby="th-h">
     <div class="grid head">
       <h2 class="h2 mh" id="th-h">Themes that change the whole app.</h2>
-      <p class="rv">One tap changes everything: every button, the colours, the fonts, the background, even how the lyrics come in.</p>
+      <p class="rv">One tap changes everything: every button, the colours, the fonts, the background and the timeline.</p>
     </div>
     <div class="grid th-body">
       <div class="th-side rv">
@@ -490,14 +490,18 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
   <section class="grid more" id="more" aria-labelledby="more-h">
     <h2 class="h2 mh" id="more-h">There's a lot more in it.</h2>
     <dl class="feats">
+      <div><dt>A new app</dt><dd>Version 1.6.6 is NetherFlow rebuilt in Rust, with no web engine inside.</dd></div>
+      <div><dt>Make it yours</dt><dd>Move, resize or hide the parts of the song page, and tune the rest in Customize.</dd></div>
+      <div><dt>Gallery</dt><dd>Add new backgrounds, themes and fonts from inside the app.</dd></div>
+      <div><dt>Island on Windows</dt><dd>The song in a small island at the top of your screen, over your other apps.</dd></div>
+      <div><dt>Your own songs</dt><dd>Add your song files to playlists, give them a cover, and get their lyrics.</dd></div>
       <div><dt>Play on a TV or speaker</dt><dd>It works with Chromecast and other Google Cast devices, and with DLNA TVs and speakers.</dd></div>
-      <div><dt>Android TV and Google TV</dt><dd>On the TV's home screen, and everything works with the remote.</dd></div>
-      <div><dt>On your phone</dt><dd>A home-screen widget, lyrics on the lock screen, and liked songs saving themselves for offline on Wi-Fi.</dd></div>
-      <div><dt>Bring your playlists</dt><dd>Import playlists of any length from Spotify, Apple Music or YouTube by pasting the link.</dd></div>
+      <div><dt>On your phone</dt><dd>A home-screen widget, lyrics on the lock screen, Wheel mode for the car, and liked songs saving themselves for offline on Wi-Fi.</dd></div>
+      <div><dt>Bring your playlists</dt><dd>Import long playlists from Spotify, Apple Music or YouTube by pasting the link.</dd></div>
       <div><dt>Share with a QR code</dt><dd>Tap Share on any playlist and a friend points their phone camera at it.</dd></div>
       <div><dt>Equalizer</dt><dd>Presets, a volume booster, and headphone correction for 6,000+ headphones.</dd></div>
-      <div><dt>Podcasts and audiobooks</dt><dd>Follow shows, pick up where you left off, any speed from 0.8× to 2×.</dd></div>
-      <div><dt>Phone and PC in step</dt><dd>Liked songs, playlists, history and stats, over your own Wi-Fi with a 12-number code.</dd></div>
+      <div><dt>Radio, podcasts and audiobooks</dt><dd>Live stations from around the world. Follow shows, pick up where you left off, and set the speed from 0.8× to 2×.</dd></div>
+      <div><dt>Sync</dt><dd>Liked songs, playlists, albums, history and stats stay the same on all your devices, encrypted, with one code and no account.</dd></div>
     </dl>
   </section>
 
@@ -513,15 +517,15 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
   <section class="dl" id="download" aria-labelledby="dl-h">
     <div class="grid head">
       <h2 class="h2 mh" id="dl-h">Download NetherFlow.</h2>
-      <p class="rv" id="ver">Version 1.6.5, out 2 November 2026.</p>
+      <p class="rv" id="ver">Version 1.6.6.</p>
     </div>
     <ul class="rows" id="rows">
-      <li class="row" data-k="windows"><div><h3>Windows Lite</h3><p>The one I'd pick: everything except the Extreme+ 3D races, which need a beefy graphics card anyway.</p></div><div class="file"><code>NetherFlow-Lite-Setup-1.6.5.exe</code><span>171 MB</span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/download/v1.6.5/NetherFlow-Lite-Setup-1.6.5.exe" aria-label="Download for Windows Lite">Download</a></li>
-      <li class="row" data-k="full"><div><h3>Windows</h3><p>The whole app, with Extreme+ and its Redline races.</p></div><div class="file"><code>NetherFlow-Setup-1.6.5.exe</code><span>188 MB</span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/download/v1.6.5/NetherFlow-Setup-1.6.5.exe" aria-label="Download for Windows">Download</a></li>
-      <li class="row" data-k="linux"><div><h3>Linux</h3><p>Ubuntu, Debian, Mint, Pop!_OS and similar. On any other distribution, take the AppImage from all the builds below.</p></div><div class="file"><code>NetherFlow-1.6.5-amd64.deb</code><span>129 MB</span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/download/v1.6.5/NetherFlow-1.6.5-amd64.deb" aria-label="Download for Linux">Download</a></li>
-      <li class="row" data-k="android"><div><h3>Android and Android TV</h3><p>Android 7.0 and up, phones and Android TV. Signed, and it updates itself.</p></div><div class="file"><code>NetherFlow-1.6.5.apk</code><span>22 MB</span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/download/v1.6.5/NetherFlow-1.6.5.apk" aria-label="Download for Android and Android TV">Download</a></li>
+      <li class="row" data-k="windows"><div><h3>Windows</h3><p>The whole app, Redline's 3D races included. Coming from 1.6.5? It installs beside it, and can bring your library over.</p></div><div class="file"><code>NetherFlow-Setup.exe</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Windows">Download</a></li>
+      <li class="row" data-k="linux"><div><h3>Linux</h3><p>Ubuntu 24.04, Mint 22, Debian 13, Pop!_OS 24.04 or newer. On other recent distributions, take the .tar.gz from all the builds below.</p></div><div class="file"><code>NetherFlow-1.6.6-amd64.deb</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Linux">Download</a></li>
+      <li class="row" data-k="android"><div><h3>Android</h3><p>Android 8.0 or newer, on 64-bit phones and tablets. It downloads its own updates, and Android asks before installing. If you have 1.6.5, this is a new app beside it.</p></div><div class="file"><code>NetherFlow-1.6.6-android.apk</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Android">Download</a></li>
+      <li class="row" data-k="tv"><div><h3>Android TV and Google TV</h3><p>TVs stay on version 1.6.5.</p></div><div class="file"><code>NetherFlow-1.6.5.apk</code><span>22 MB</span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/download/v1.6.5/NetherFlow-1.6.5.apk" aria-label="Download for Android TV">Download</a></li>
     </ul>
-    <p class="dl-more rv"><a class="go" href="https://github.com/volodya-rua/NetherFlow/releases/latest">Portable builds, the AppImage and checksums</a></p>
+    <p class="dl-more rv"><a class="go" href="https://github.com/volodya-rua/NetherFlow/releases/latest">Portable builds and checksums</a></p>
   </section>
 </main>
 
@@ -556,12 +560,12 @@ function words(el, cls) { const ws = el.textContent.trim().split(/\s+/); el.text
 
 // ============ downloads: the rows are in the page; the newest release from GitHub updates them ============
 const DL = {
-  windows: { os: 'Windows', re: /^NetherFlow-Lite-Setup-[\d.]+\.exe$/ },
-  full: { re: /^NetherFlow-Setup-[\d.]+\.exe$/ },
+  windows: { os: 'Windows', re: /^NetherFlow-Setup(-[\d.]+)?\.exe$/ },
   linux: { os: 'Linux', re: /^NetherFlow-[\d.]+-amd64\.deb$/ },
-  android: { os: 'Android', re: /^NetherFlow-[\d.]+\.apk$/ },
+  android: { os: 'Android', re: /^NetherFlow-[\d.]+(-android)?\.apk$/ },
+  tv: { os: 'Android TV', re: /(?!)/ }, // TVs stay on 1.6.5: its row's link never changes
 };
-const ua = nav.userAgent, mine = /android/i.test(ua) ? 'android' : /cros/i.test(ua) ? '' : /linux|x11/i.test(ua) ? 'linux' : /windows/i.test(ua) ? 'windows' : '';
+const ua = nav.userAgent, mine = /android.*(\btv\b|bravia|\baft)|googletv/i.test(ua) ? 'tv' : /android/i.test(ua) ? 'android' : /cros/i.test(ua) ? '' : /linux|x11/i.test(ua) ? 'linux' : /windows/i.test(ua) ? 'windows' : '';
 const rowOf = k => $(`.row[data-k="${k}"]`);
 function heroLink() {
   if (!mine) return;
@@ -618,8 +622,8 @@ const THEMES = [
   ['spider', 'Spider', 'A comic book at night: a masked hero swinging through the city, POW and WHAM on the beat.', 'Windows | Linux | Android', 'the Spider theme: comic lettering over a night city under a big moon'],
   ['blocks', 'Blocks', 'A blocky world at dusk to fly over, stone buttons, an XP bar.', 'Windows | Linux | Android', 'the Blocks theme: blocky lyrics over a blocky world at dusk'],
   ['tactical', 'Tactical', 'Signal red on deep navy: an agent by the lyrics, a round timer, ACE and CLUTCH banners.', 'Windows | Linux | Android', 'the Tactical theme: an agent beside the lyrics, a round timer up top'],
-  ['ops', 'Ops', 'A desert bomb site in the afternoon: smoke and tracers on the kick, the lyrics as a kill feed.', 'Windows | Linux | Android', 'the Ops theme: a desert site in the afternoon, a round timer up top'],
-  ['redline', 'Redline', 'Real cars on real circuits in 3D, filmed like a broadcast, a rev counter round the play button.', 'Windows, with Extreme+', 'the Redline theme: a night race, the lyrics over a blur of tail lights'],
+  ['ops', 'Ops', 'A desert bomb site in the afternoon: drifting smoke, and tracers on the kick.', 'Windows | Linux | Android', 'the Ops theme: a desert site in the afternoon, a round timer up top'],
+  ['redline', 'Redline', 'Real cars on real circuits in 3D, filmed like a broadcast, a rev counter round the play button.', 'Windows', 'the Redline theme: a night race in 3D, a speed readout up top'],
 ];
 const thTabs = $('#thTabs'), thImg = $('#thImg'), thNote = $('#thNote'), thPic = $('.th-pic');
 const src = k => ({ src: `media/site/theme-${k}.webp`, srcset: `media/site/theme-${k}-960.webp 960w, media/site/theme-${k}.webp 1920w` });
@@ -882,7 +886,9 @@ function plan(s, b) {
   const A = b[2] * b[3] / 1e6, M = Math.min(9, period * .55) / ((s.hot || s.cost * slow) * pen), rho = s.rho = room = M / A, qmin = Math.max(.4, .55 / L.cs), hz = Math.max(1, Math.round(16.7 / period)), r60 = rho * hz;
   // it can't be kept moving here (or mustn't move): one sharp picture of it, drawn a piece a frame
   if (FORCE && FORCE !== 'held') { s.k = +FORCE.split(',')[0]; s.q = +FORCE.split(',')[1]; return; }
-  if (still || s.held || FORCE === 'held' || 2 * Math.sqrt(r60) < qmin * .9) { s.held = true; s.q = still ? 1 : Math.max(qmin, .75); s.k = Math.min(60, Math.max(1, Math.ceil(A * s.q * s.q / Math.max(M, 1e-4)))); return; }
+  // (one of the others is judged by its own room above the strip, also while it has the whole screen for a moment:
+  // else it would be held there, and stand still for the whole of its next turn)
+  if (still || s.held || FORCE === 'held' || 2 * Math.sqrt(r60 * (s.i ? Math.max(1, b[3] / Math.max(16, L.reelH)) : 1)) < qmin * .9) { s.held = true; s.q = still ? 1 : Math.max(qmin, .75); s.k = Math.min(60, Math.max(1, Math.ceil(A * s.q * s.q / Math.max(M, 1e-4)))); return; }
   // all of it each frame while that's sharp enough; else a frame in two, three, four pieces (30, 20, 15 a second), then softer
   const k60 = r60 >= .72 ? 1 : r60 >= .25 ? 2 : r60 >= .12 ? 3 : 4, q = Math.min(1, Math.max(qmin, Math.sqrt(k60 * r60)));
   let k = 1; while (k < k60 * hz && k * rho < q * q) k++;
@@ -902,6 +908,9 @@ function job(v, story, ts) {
     // (before this device's card has been timed: as a quarter of the pixels, so a weak one isn't stopped by it)
     const pieces = first ? Math.max(s.k, best ? 1 : 4) : rush ? s.k : 1, q = pieces > 1 ? Math.max(.16, s.q / Math.sqrt(pieces)) : s.q;
     s.one = rush; s.soft = pieces > 1; if (first && !s.made) { s.made = true; quietAt = ts; }
+    // (a soft one put in place of a sharp one: the sharp one's marks go, so it is made sharp again, on the screen
+    // and where it is kept ready, and a still isn't left soft)
+    if (s.soft) { s.full = false; s.sig = ''; }
     s.w = Math.max(2, Math.round(b[2] * q)); s.h = Math.max(8, Math.round(b[3] * q)); s.sigNext = sig(v); s.boxNext = b;
     // (Soul's moment: the second its clock is at, the step of the loop its film's round starts at, as the app counts
     // them, and whether that film is over: past its end the loop is the one before the next film. Where it can't be
@@ -1192,6 +1201,10 @@ function showFrame(ts, dt, raw) {
       if (!soul || two) { root.classList.add('now'); poster.hidden = true; } else { const q = ts < riseEnd || y > 8; if (q) root.classList.add('quick'); if (ts < riseEnd) root.classList.add('early'); setTimeout(() => { poster.hidden = live; }, q ? 400 : 900); }
     } else if (pre || preOn) {
       root.classList.toggle('pre', preOn = pre); stageC.style.clipPath = pre ? `inset(${Math.round(edge / cs)}px 0 0)` : ''; poster.style.clipPath = pre ? `inset(0 0 ${Math.round((yEnd - edge) / cs)}px)` : '';
+      // (under the edge the cut is the hand-over: the canvas doesn't go out softly there, or the picture under the edge
+      // would be back over the still, whole, the moment the edge has gone. And with the edge gone the canvas has nothing
+      // left to show: the picture that was there is let go, so nothing is drawn behind the still)
+      backAt = 0; root.classList.remove('back'); if (!pre) under = null;
     }
   // (and where the page is scrolled on while the canvas is still coming in over the still: it is there at once)
   } else if (!poster.hidden && (!soul || two)) { root.classList.add('now'); poster.hidden = true; }
