@@ -24,7 +24,7 @@
 
 <table>
   <tr>
-    <td width="50%" valign="top"><a href="#privacy"><img alt="Counted installs" src="https://img.shields.io/endpoint?url=https://netherflow-relay.netherflow.workers.dev/c&style=flat-square&color=ff4a1c&labelColor=1a1210"></a><br><sub>Counted once per install when NetherFlow's terms are accepted, unless Count me once is unticked. Reinstalls and each device count again, and anyone can send a count, so it's a rough figure.</sub></td>
+    <td width="50%" valign="top"><a href="#privacy"><img alt="Installs since 1.6.6" src="https://img.shields.io/endpoint?url=https://netherflow-relay.netherflow.workers.dev/c6&style=flat-square&color=ff4a1c&labelColor=1a1210"></a><br><sub>This count started again with 1.6.6, on 25 December 2026. Counted once per install when NetherFlow's terms are accepted, unless Count me once is unticked. Reinstalls and each device count again, and anyone can send a count, so it's a rough figure.</sub></td>
     <td width="50%" valign="top"><a href="https://github.com/volodya-rua/NetherFlow/releases"><img alt="Total downloads" src="https://img.shields.io/endpoint?url=https://netherflow-relay.netherflow.workers.dev/dl&style=flat-square&color=ff4a1c&labelColor=1a1210"></a><br><sub>Every download of NetherFlow's apps from GitHub Releases, all versions and platforms, updates included.</sub></td>
   </tr>
 </table>

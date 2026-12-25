@@ -65,7 +65,7 @@ const badge = (label, n) => new Response(JSON.stringify({ schemaVersion: 1, labe
 // maps and SHA256SUMS, which update checks fetch: most of GitHub's own total). GITHUB_TOKEN, if it's set (a Worker secret:
 // npx wrangler secret put GITHUB_TOKEN — never in this repository), lifts GitHub's limit for asking without one, which
 // the addresses Cloudflare shares with others can use up.
-const INSTALLERS = /\.(exe|apk|deb|AppImage)$/;
+const APPS = /\.(exe|apk|deb|AppImage|tar\.gz|zip|msi|dmg|rpm)$/; // (every app file of every release: installers, portable apps, APKs, Linux packages)
 const sumDownloads = async token => {
   let n = 0;
   for (let page = 1; page <= 10; page++) { // ponytail: 1,000 releases at most, each page read whole; GitHub's GraphQL (with the token) if it ever has that many
@@ -73,7 +73,7 @@ const sumDownloads = async token => {
       { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'netherflow-relay', ...(token ? { Authorization: 'Bearer ' + token } : {}) } });
     if (!r.ok) throw new Error('GitHub ' + r.status);
     const list = await r.json();
-    for (const rel of list) for (const a of rel.assets) if (INSTALLERS.test(a.name)) n += a.download_count;
+    for (const rel of list) for (const a of rel.assets) if (APPS.test(a.name)) n += a.download_count;
     if (list.length < 100) break;
   }
   return n;
@@ -95,11 +95,12 @@ export default {
       if (req.method !== 'GET' && !libOk(ipKey(req.headers.get('CF-Connecting-IP') || ''))) return new Response('Slow down', { status: 429, headers: CORS });
       return env.TOPICS.get(env.TOPICS.idFromName('nf5/' + l[1])).fetch(req);
     }
-    if (url.pathname === '/c' || url.pathname === '/dl') { // (the install count, POST adding 1; and the README's two badges)
+    if (url.pathname === '/c' || url.pathname === '/c6' || url.pathname === '/dl') { // (the install count, POST adding 1; and the README's two badges: /c6, /dl)
       if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
       const add = req.method === 'POST' && url.pathname === '/c';
       if (!add && req.method !== 'GET') return new Response('Not found', { status: 404, headers: CORS });
       if (add && !countOk(ipKey(req.headers.get('CF-Connecting-IP') || ''))) return new Response('Slow down', { status: 429, headers: CORS });
+      if (add) await env.TOPICS.get(env.TOPICS.idFromName('nf4/c6')).fetch(new Request(url.origin + '/c6', { method: 'POST' })); // (the count since 1.6.6, 25 Dec 2026: the README's badge; nf4/c goes on as the all-time one)
       // (handed on bare, the method alone: nothing the app or its connection sent reaches the object that keeps the number)
       return env.TOPICS.get(env.TOPICS.idFromName('nf4' + url.pathname)).fetch(new Request(url.origin + url.pathname, { method: req.method }));
     }
@@ -120,7 +121,7 @@ export class Topic {
     const path = new URL(req.url).pathname;
     if (path.startsWith('/s/')) return this.share(req);
     if (path.startsWith('/l/')) return this.library(req);
-    if (path === '/c') return this.count(req.method === 'POST');
+    if (path === '/c' || path === '/c6') return this.count(req.method === 'POST', path === '/c6' ? 'installs since 1.6.6' : 'counted installs');
     if (path === '/dl') return this.downloads();
     const t = new URL(req.url).searchParams.get('t'), L = LIMITS[t.slice(0, 3)];
     if (this.ctx.getWebSockets().length >= L.conns) return new Response('Full', { status: 429 });
@@ -240,9 +241,9 @@ export class Topic {
   }
 
   // the install count (object nf4/c): one number, and 1 added to it (never an alarm set here: alarm() below would delete it)
-  async count(add) {
+  async count(add, label) {
     const n = await this.ctx.storage.get('n') || 0;
-    if (!add) return badge('counted installs', n);
+    if (!add) return badge(label, n);
     await this.ctx.storage.put('n', n + 1);
     return new Response(null, { status: 204, headers: CORS });
   }
@@ -251,11 +252,11 @@ export class Topic {
   // can't be reached)
   async downloads() {
     const kept = await this.ctx.storage.get('dl');
-    if (kept && Date.now() - kept.at < 3600e3) return badge('downloads', kept.n);
+    if (kept && Date.now() - kept.at < 3600e3) return badge('total downloads', kept.n);
     this.summing ||= sumDownloads(this.env.GITHUB_TOKEN).then(async n => { await this.ctx.storage.put('dl', { n, at: Date.now() }); return n; })
       .finally(() => { this.summing = null; }); // (asked again meanwhile: the same look at GitHub)
     const n = await this.summing.catch(() => kept?.n);
-    return n == null ? new Response('GitHub unreachable', { status: 502, headers: CORS }) : badge('downloads', n);
+    return n == null ? new Response('GitHub unreachable', { status: 502, headers: CORS }) : badge('total downloads', n);
   }
 
   async alarm() { // a year without a change (a short link's: unopened; a library's: 6 months unused): the kept copy deleted
