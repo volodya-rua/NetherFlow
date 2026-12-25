@@ -47,6 +47,11 @@ old one yourself. On Android it installs as a new app beside 1.6.5, not as an up
 - **Your own songs:** add your song files to playlists, give them a cover, and get their lyrics
 - **More ways to see a song:** new lyric animations, 19 timeline styles and, on Windows, lyrics floating over your other
   apps
+- **Sync:** your library stays the same on your devices, encrypted, with one code and no account
+- **Paste a song's link** into Search and it plays
+- **Your library:** save albums, and find a song inside a playlist, your liked songs or your downloads
+- **Sound:** an equalizer that follows each song's style, starred headphones, new 360 motions, a sleep timer and sound
+  profiles
 
 The full notes for this release and every earlier one are in the [changelog](CHANGELOG.md).
 
@@ -54,7 +59,8 @@ The full notes for this release and every earlier one are in the [changelog](CHA
 
 ### Listening
 
-- **Search anything** (songs, artists, albums) and play it in full. Typos get fixed and suggestions appear as you type
+- **Search anything** (songs, artists, albums) and play it in full. Typos get fixed and suggestions appear as you type.
+  Paste a single song's link and it plays
 - **Autoplay**: when your list runs out it keeps going with songs like the one playing, in the same language and era,
   and it learns from what you skip, play through and like
 - **Radio** from any song or artist, and **Shuffle** for any playlist, your liked songs, an artist or an album, every
@@ -69,11 +75,13 @@ The full notes for this release and every earlier one are in the [changelog](CHA
 - **Podcasts and audiobooks**: follow shows, pick up where you left off, six speeds from 0.8× to 2×
 - **Live concerts from the Internet Archive's Live Music Archive**: free shows, most of them taped by fans
 - **Your own songs**: add your song files to playlists, give them a cover, and get their lyrics
-- **Equalizer** with presets, a volume booster, **headphone correction** for 6,000+ headphones (AutoEQ), and every song
-  at its **original loudness**
+- **Equalizer** with presets that can follow each song's style, **headphone correction** for 6,000+ headphones (AutoEQ;
+  star the ones you use), and every song at its **original loudness**
+- **Volume booster** up to 300% (past 200% it's very loud: go easy on your ears and speakers)
 - **Sound tools**: 360 sound, crossfeed for headphones, clarity, loudness at low volume, a night mode, a sleep timer that
   fades the music out, and a line that shows the quality of what's playing
 - **Save for offline**: one song, a whole playlist with *Download all*, or podcast episodes and audiobook chapters
+- **Your library**: liked songs, playlists and saved albums, with a search inside each playlist
 - **Import playlists** from Spotify, Apple Music or YouTube by pasting the link (Spotify's short links too), long ones
   included, and they can keep themselves in step with the original once a day
 - **Your stats**: minutes, plays, streaks, top songs, artists and genres, and a card to share
@@ -164,7 +172,20 @@ the lyrics come in. Besides NetherFlow's own look, above, there are six.
 
 There are 39 moving ones, in the colours of the album cover or of a mood: smoke, northern lights, liquid colour,
 starfields, galaxies, kaleidoscopes, fractals and more. Or use a plain gradient, the song's cover, your own pictures or a
-YouTube video.
+YouTube video. A few of them:
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/media/backgrounds/smoke.webp" alt="Smoke"><br><b>Smoke</b></td>
+    <td width="33%"><img src="docs/media/backgrounds/aurora.webp" alt="Aurora"><br><b>Aurora</b></td>
+    <td width="33%"><img src="docs/media/backgrounds/liquid.webp" alt="Liquid"><br><b>Liquid</b></td>
+  </tr>
+  <tr>
+    <td width="33%"><img src="docs/media/backgrounds/cosmos.webp" alt="Cosmos"><br><b>Cosmos</b></td>
+    <td width="33%"><img src="docs/media/backgrounds/galaxy.webp" alt="Galaxy"><br><b>Galaxy</b></td>
+    <td width="33%"><img src="docs/media/backgrounds/kaleido.webp" alt="Kaleido"><br><b>Kaleido</b></td>
+  </tr>
+</table>
 
 The app picks the background quality to suit the device, and you can switch the movement off. The look also includes
 **73 moods**, **19 timeline styles** and a **beat ring** with screen edges that move with the music.
