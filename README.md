@@ -409,8 +409,7 @@ The idea and the vision are Volodya.rua's: what NetherFlow should be, how it loo
 background. Every build was tested on a PC and a phone and sent back until it was right.
 
 Most of the code was written by **[Claude](https://www.anthropic.com/claude)**, Anthropic's AI: the player, the lyrics
-engine, every shader behind the backgrounds, the 3D races, the Android app, and most of this README. Every commit
-Claude worked on says so with a `Co-Authored-By: Claude` line.
+engine, every shader behind the backgrounds, the 3D races, the Android app, and most of this README.
 
 ## Active testers
 
