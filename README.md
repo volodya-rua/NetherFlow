@@ -198,12 +198,12 @@ All four apps scored on the ten things that matter most to listeners. NetherFlow
 every category.
 
 <p align="center">
-  <img src="docs/media/score.png" width="100%" alt="The score, out of 100: NetherFlow 92.5, Apple Music 78.5, Spotify 78.0, YouTube Music 66.5">
+  <img src="docs/media/score.png" width="100%" alt="The score, out of 100: NetherFlow 94.0, Apple Music 78.5, Spotify 78.0, YouTube Music 66.5">
 </p>
 
 | Rank | App | Score | Best at |
 |:-:|:--|:-:|:--|
-| 1 | **NetherFlow** | **92.5** | price, lyrics, the look, privacy, offline, together, discovery |
+| 1 | **NetherFlow** | **94.0** | price, lyrics, the look, privacy, offline, together, discovery |
 | 2 | **Apple Music** | **78.5** | sound quality, offline, catalog |
 | 3 | **Spotify** | **78.0** | discovery, devices, catalog |
 | 4 | **YouTube Music** | **66.5** | catalog (covers, live versions, remixes) |
@@ -229,20 +229,20 @@ NetherFlow is **first, or tied for first, in seven categories**. The others beat
 
 | | NetherFlow | Spotify | Apple Music | YouTube Music |
 |:--|:--|:--|:--|:--|
-| Songs | everything on YouTube, found through Apple's catalog | 100M+ | 100M+ | 100M+, plus YouTube's covers, live versions and remixes |
+| Songs | everything on YouTube, found through Apple's catalog; plus live radio from around the world and your own song files | 100M+ | 100M+ | 100M+, plus YouTube's covers, live versions and remixes |
 | Officially licensed | ✗ it plays the songs from YouTube | ✓ | ✓ | ✓ |
 | Podcasts | ✓ podcasts from Apple's directory, saved for offline too | ✓ | ~ in a separate app | ✓ |
 | Live concerts | ✓ live concerts from the Internet Archive's Live Music Archive, most of them taped by fans | ✓ official live albums | ✓ official live albums | ✓ official live albums, and YouTube's live versions |
 | Audiobooks | ~ free classics only (LibriVox, public domain in the US) | ✓ the bestsellers | ~ in Apple Books | ✗ |
 | Can break when YouTube changes something | ~ yes, until an update fixes it | ✓ no | ✓ no | ✓ no |
-| **Score** | 7 | **10** | **10** | **10** |
+| **Score** | 8 | **10** | **10** | **10** |
 
 ### Sound quality
 
 | | NetherFlow | Spotify | Apple Music | YouTube Music |
 |:--|:--|:--|:--|:--|
 | Best quality | ~160 kbps Opus (320 kbps from Audius when the artist uploaded it there) | Lossless, up to 24-bit/44.1 kHz | Hi-Res Lossless up to 24-bit/192 kHz, plus Dolby Atmos | 256 kbps |
-| Equalizer & sound tools | ✓ built in, presets and a volume booster, plus Crossfeed, Clarity, Loudness at low volume, Night mode and 360 sound | ~ on phones | ✓ presets | ~ the phone's own (Android) |
+| Equalizer & sound tools | ✓ built in: presets that can follow each song's style, a volume booster, sound profiles, Crossfeed, Clarity, Loudness at low volume, Night mode and 360 sound | ~ on phones | ✓ presets | ~ the phone's own (Android) |
 | Headphone correction | ✓ 6,000+ headphones (AutoEQ) | ✗ | ~ Apple's own headphones | ✗ |
 | **Score** | 8 | 8 | **10** | 6 |
 
@@ -251,7 +251,7 @@ NetherFlow is **first, or tied for first, in seven categories**. The others beat
 | | NetherFlow | Spotify | Apple Music | YouTube Music |
 |:--|:--|:--|:--|:--|
 | Synced lyrics | ✓ word by word | ✓ line by line | ✓ word by word | ~ line by line, on many songs |
-| Lyrics animations | ✓ 27, plus 59 Extreme looks | ✗ | ~ one style (a very good one) | ✗ |
+| Lyrics animations | ✓ 27, plus 59 Extreme looks; on Windows the line can float over your other apps | ✗ | ~ one style (a very good one) | ✗ |
 | Karaoke | ✓ Sing | ✗ | ✓ Apple Music Sing | ✗ |
 | Lyrics fonts | ✓ 32 | ✗ | ✗ | ✗ |
 | **Score** | **10** | 7 | 9 | 5 |
@@ -260,8 +260,8 @@ NetherFlow is **first, or tied for first, in seven categories**. The others beat
 
 | | NetherFlow | Spotify | Apple Music | YouTube Music |
 |:--|:--|:--|:--|:--|
-| Moving backgrounds | ✓ 39, and they can move with the beat | ~ Canvas loops, when the artist made one | ~ animated album covers | ~ music videos |
-| Themes that change the whole app | ✓ 6 | ✗ | ✗ | ✗ |
+| Moving backgrounds | ✓ 39, and they can move with the beat; more in the Gallery | ~ Canvas loops, when the artist made one | ~ animated album covers | ~ music videos |
+| Themes that change the whole app | ✓ 6, and the song page's parts can be moved, resized or hidden | ✗ | ✗ | ✗ |
 | Colour moods | ✓ 73 | ✗ | ✗ | ✗ |
 | **Score** | **10** | 6 | 7 | 6 |
 
@@ -288,6 +288,7 @@ NetherFlow is **first, or tied for first, in seven categories**. The others beat
 |:--|:--|:--|:--|:--|
 | Phone | Android | Android, iPhone | iPhone, Android | Android, iPhone |
 | Computer | Windows, Linux | Windows, Mac, Linux, web | Mac, Windows, web | ~ web only |
+| Same library on all your devices | ✓ encrypted, with one code and no account | ✓ with an account | ✓ with your Apple ID | ✓ with your Google account |
 | TV, speakers, car, watch | ✓ plays on Chromecast and other Google Cast devices, and on DLNA TVs and speakers; Android TV and Google TV, and Fire TV (install the APK), on version 1.6.5; Android Auto (NetherFlow has to be open on the phone, and Android Auto lists apps from outside the Play Store only with its Unknown sources developer setting on), and lyrics on your car's display (Android) | ✓ almost everything | ✓ Apple's devices, and plenty more | ✓ many |
 | **Score** | 9 | **10** | 8 | 8 |
 
@@ -328,7 +329,7 @@ it's in.
 
 <sub>**How it's scored:** each app gets 0–10 in each category. Price and catalog count ×15 (they matter most to most
 people); sound, lyrics, look, discovery, privacy and devices ×10; offline and listening together ×5. That adds up to a
-total out of 100. US prices as of October 2026, from [Spotify](https://www.spotify.com/us/premium/),
+total out of 100. NetherFlow was scored again in December 2026, for version 1.6.6. US prices as of October 2026, from [Spotify](https://www.spotify.com/us/premium/),
 [Apple](https://www.apple.com/apple-music/) and [YouTube](https://www.youtube.com/musicpremium). Spotify, Apple Music and
 YouTube Music are trademarks of their respective owners. NetherFlow is not affiliated with, funded by, authorized by, endorsed by or sponsored by
 any of them. The scores are the author's own opinion.</sub>
