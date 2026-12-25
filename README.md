@@ -22,14 +22,10 @@
   <a href="LICENSE"><img alt="License: GPL v3" src="https://img.shields.io/badge/license-GPL%20v3-f6ede4?style=flat-square&labelColor=1a1210"></a>
 </p>
 
-<p align="center">
-  <img src="docs/media/site/theme-netherflow.webp" width="100%" alt="NetherFlow on a computer: synced lyrics over the Julia background in the Glacier mood">
-</p>
-
 <table>
   <tr>
     <td width="50%" valign="top"><a href="#privacy"><img alt="Counted installs" src="https://img.shields.io/endpoint?url=https://netherflow-relay.netherflow.workers.dev/c&style=flat-square&color=ff4a1c&labelColor=1a1210"></a><br><sub>Counted once per install when NetherFlow's terms are accepted, unless Count me once is unticked. Reinstalls and each device count again, and anyone can send a count, so it's a rough figure.</sub></td>
-    <td width="50%" valign="top"><a href="https://github.com/volodya-rua/NetherFlow/releases"><img alt="Downloads" src="https://img.shields.io/endpoint?url=https://netherflow-relay.netherflow.workers.dev/dl&style=flat-square&color=ff4a1c&labelColor=1a1210"></a><br><sub>Downloads of NetherFlow's installers and app from GitHub Releases, updates included.</sub></td>
+    <td width="50%" valign="top"><a href="https://github.com/volodya-rua/NetherFlow/releases"><img alt="Total downloads" src="https://img.shields.io/endpoint?url=https://netherflow-relay.netherflow.workers.dev/dl&style=flat-square&color=ff4a1c&labelColor=1a1210"></a><br><sub>Every download of NetherFlow's apps from GitHub Releases, all versions and platforms, updates included.</sub></td>
   </tr>
 </table>
 
