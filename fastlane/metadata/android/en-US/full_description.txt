@@ -7,7 +7,7 @@ NetherFlow is a free, open-source music player with a look of its own. Search an
 <li>39 moving backgrounds in the colors of the album cover or of a mood, 73 moods and 19 timeline styles</li>
 <li>GoFlow: a background made of light, with a word you choose</li>
 <li>Themes that change the whole app: Stickman, Spider, Blocks, Tactical and Ops</li>
-<li>Make it yours: move, resize or hide the parts of the song page, and tune the rest in Customize</li>
+<li>Make it yours: move, resize or hide the song page's buttons and controls, and tune the rest in Customize</li>
 <li>Gallery: add new backgrounds, themes and fonts from inside the app</li>
 <li>Explore: charts, new releases, moods and genres with their playlists, and mixes made from what you play</li>
 <li>Live radio from around the world</li>
