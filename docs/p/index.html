@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>A playlist for you · NetherFlow</title>
-<meta name="description" content="A playlist shared from NetherFlow, the free music player for Windows and Android.">
+<meta name="description" content="A playlist shared from NetherFlow, the free music player for Windows, Linux and Android.">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#050302">
 <meta property="og:title" content="A playlist for you, from NetherFlow">
@@ -67,7 +67,7 @@ h1 { margin: 14px 0 6px; font: 400 clamp(44px, 11vw, 92px)/.95 Anton, Impact, sa
     <a class="btn" href="https://github.com/volodya-rua/NetherFlow/releases/latest">Get NetherFlow</a>
   </div>
   <div class="how"><b>Open it in NetherFlow</b>
-    <ol><li>Get NetherFlow, free for Windows and Android</li><li>Copy this link</li><li>In NetherFlow, paste it in the search and tap <b id="tap">Import this playlist</b></li></ol>
+    <ol><li>Get NetherFlow, free for Windows, Linux and Android</li><li>Copy this link</li><li>In NetherFlow, paste it in the search and tap <b id="tap">Import this playlist</b></li></ol>
   </div>
   <ul class="list" id="list"></ul>
   <p class="foot" id="foot">NetherFlow is a free, open-source music player. No account, no ads of its own, no analytics.<br>
@@ -155,6 +155,17 @@ async function readTogether(code) {
   return null;
 }
 (async () => {
+  // a Listen together invite (#t.<code>, the app's QR): nothing to fetch, its code is typed into the app
+  const room = location.hash.match(/^#t\.([A-Z0-9]{9})$/i);
+  if (room) {
+    const code = room[1].toUpperCase().match(/.{3}/g).join('-');
+    $('kick').textContent = 'LISTEN TOGETHER'; $('name').textContent = code; $('meta').textContent = 'The code to listen along in NetherFlow';
+    document.title = 'Listen together · NetherFlow'; $('where').textContent = 'The code is only in this link.';
+    document.querySelector('.how ol').replaceChildren(...['Get NetherFlow, free for Windows, Linux and Android', 'In NetherFlow, open Listen together', `Type ${code} and tap Join`].map(t => el('li', '', t)));
+    $('copy').textContent = 'Copy code';
+    $('copy').onclick = () => navigator.clipboard.writeText(code).then(() => toast('Code copied'), () => toast('Type it in by hand'));
+    return;
+  }
   const together = location.hash.match(/^#e\.([A-Z0-9]{16})$/i);
   if (together) {
     $('kick').textContent = 'A PLAYLIST WE EDIT TOGETHER'; $('tap').textContent = 'Join this playlist';

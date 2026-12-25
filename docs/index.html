@@ -12,7 +12,7 @@
 <meta name="theme-color" content="#000000">
 <meta name="color-scheme" content="dark">
 <meta property="og:title" content="NetherFlow: turn silence into song">
-<meta property="og:description" content="A free, open-source music player for Windows, Linux and Android. Full songs, synced lyrics word by word, and backgrounds that move with the music.">
+<meta property="og:description" content="A free, open-source music player for Windows, Linux and Android. Full songs, synced lyrics (word by word where the song has them), and backgrounds that move with the music.">
 <meta property="og:image" content="https://volodya-rua.github.io/NetherFlow/social-preview.jpg">
 <meta property="og:url" content="https://volodya-rua.github.io/NetherFlow/">
 <meta name="twitter:card" content="summary_large_image">
@@ -447,7 +447,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
         <div class="strip">
           <div class="strip-copy">
             <h2 class="bh mh" id="bgs-h">Backgrounds that move with the music.</h2>
-            <p><span class="live-only">Live in your browser, as they look in the app. </span><span class="plain-only">These are the backgrounds in the app. </span><span class="more">In the app they take their colours from the album cover, or from a mood you pick.</span></p>
+            <p><span class="live-only">Live in your browser, as they look in the app. </span><span class="plain-only">Some of the backgrounds in the app. </span><span class="more">In the app they take their colours from the album cover, or from a mood you pick.</span></p>
           </div>
           <p class="mood-now" id="moodNow" aria-hidden="true"></p>
           <div class="reel-box" aria-hidden="true"><ol class="reel" id="reel"></ol></div>
@@ -501,7 +501,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
       <div><dt>Share with a QR code</dt><dd>Tap Share on any playlist and a friend points their phone camera at it.</dd></div>
       <div><dt>Equalizer</dt><dd>Presets, a volume booster, and headphone correction for 6,000+ headphones.</dd></div>
       <div><dt>Radio, podcasts and audiobooks</dt><dd>Live stations from around the world. Follow shows, pick up where you left off, and set the speed from 0.8× to 2×.</dd></div>
-      <div><dt>Sync</dt><dd>Liked songs, playlists, albums, history and stats stay the same on all your devices, encrypted, with one code and no account.</dd></div>
+      <div><dt>Sync</dt><dd>Liked songs, playlists, albums, history and stats stay the same on your computers and phones, encrypted, with one code and no account.</dd></div>
     </dl>
   </section>
 
@@ -520,7 +520,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
       <p class="rv" id="ver">Version 1.6.6.</p>
     </div>
     <ul class="rows" id="rows">
-      <li class="row" data-k="windows"><div><h3>Windows</h3><p>The whole app, Redline's 3D races included. Coming from 1.6.5? It takes its place, and can bring over your playlists, likes and settings.</p></div><div class="file"><code>NetherFlow-Setup.exe</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Windows">Download</a></li>
+      <li class="row" data-k="windows"><div><h3>Windows</h3><p>The whole app, Redline's 3D races included. Coming from 1.6.5? It takes its place, and can bring over your playlists, likes and settings. If you installed 1.6.5 for all users, or use its portable copy, remove the old one yourself.</p></div><div class="file"><code>NetherFlow-Setup-1.6.6.exe</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Windows">Download</a></li>
       <li class="row" data-k="linux"><div><h3>Linux</h3><p>Ubuntu 24.04, Mint 22, Debian 13, Pop!_OS 24.04 or newer. On other recent distributions, take the .tar.gz from all the builds below. Coming from 1.6.5? The .deb takes its place, and NetherFlow can bring over your playlists, likes and settings.</p></div><div class="file"><code>NetherFlow-1.6.6-amd64.deb</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Linux">Download</a></li>
       <li class="row" data-k="android"><div><h3>Android</h3><p>Android 8.0 or newer, on 64-bit phones and tablets. It downloads its own updates, and Android asks before installing. If you have 1.6.5, this is a new app beside it.</p></div><div class="file"><code>NetherFlow-1.6.6-android.apk</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Android">Download</a></li>
       <li class="row" data-k="tv"><div><h3>Android TV and Google TV</h3><p>TVs stay on version 1.6.5.</p></div><div class="file"><code>NetherFlow-1.6.5.apk</code><span>22 MB</span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/download/v1.6.5/NetherFlow-1.6.5.apk" aria-label="Download for Android TV">Download</a></li>
@@ -565,7 +565,7 @@ const DL = {
   android: { os: 'Android', re: /^NetherFlow-[\d.]+(-android)?\.apk$/ },
   tv: { os: 'Android TV', re: /(?!)/ }, // TVs stay on 1.6.5: its row's link never changes
 };
-const ua = nav.userAgent, mine = /android.*(\btv\b|bravia|\baft)|googletv/i.test(ua) ? 'tv' : /android/i.test(ua) ? 'android' : /cros/i.test(ua) ? '' : /linux|x11/i.test(ua) ? 'linux' : /windows/i.test(ua) ? 'windows' : '';
+const ua = nav.userAgent, mine = /android.*(\btv\b|bravia|chromecast|mibox|\baft)|googletv/i.test(ua) ? 'tv' : /android/i.test(ua) ? 'android' : /cros/i.test(ua) ? '' : /linux|x11/i.test(ua) ? (coarse ? 'android' : 'linux') : /windows/i.test(ua) ? 'windows' : '';
 const rowOf = k => $(`.row[data-k="${k}"]`);
 function heroLink() {
   if (!mine) return;
