@@ -26,25 +26,6 @@
   <img src="docs/media/site/theme-netherflow.webp" width="100%" alt="NetherFlow on a computer: synced lyrics over the Julia background in the Glacier mood">
 </p>
 
-<a id="get-it"></a>
-
-## Download
-
-Every build is on the **[latest release](https://github.com/volodya-rua/NetherFlow/releases/latest)** page. NetherFlow is free.
-
-| Platform | Installer | Portable |
-|:--|:--|:--|
-| **Windows** | `NetherFlow-Setup-<version>.exe`<br><sub>Installs for you only (no admin)</sub> | `NetherFlow-<version>-windows-x64.exe`<br><sub>Runs as it is, nothing to install</sub> |
-| **Linux** (64-bit) | `NetherFlow-<version>-amd64.deb`<br><sub>Ubuntu 24.04, Mint 22, Debian 13, Pop!_OS 24.04 or newer</sub> | `NetherFlow-<version>-x86_64.tar.gz`<br><sub>Other recent distributions</sub> |
-| **Android** 8.0 or newer<br><sub>64-bit phones and tablets</sub> | `NetherFlow-<version>-android.apk` | |
-| **Android TV**, Google TV | `NetherFlow-1.6.5.apk`, on the [1.6.5 release](https://github.com/volodya-rua/NetherFlow/releases/tag/v1.6.5)<br><sub>TVs stay on version 1.6.5</sub> | |
-
-Each release has a `SHA256SUMS` file with the checksums.
-
-**Coming from 1.6.5?** The Windows installer and the Linux .deb take the place of 1.6.5, and NetherFlow can bring over
-your playlists, likes and settings. If you installed 1.6.5 for all users on Windows, or use a portable copy, remove the
-old one yourself. On Android it installs as a new app beside 1.6.5, not as an update of it.
-
 <table>
   <tr>
     <td width="50%" valign="top"><a href="#privacy"><img alt="Counted installs" src="https://img.shields.io/endpoint?url=https://netherflow-relay.netherflow.workers.dev/c&style=flat-square&color=ff4a1c&labelColor=1a1210"></a><br><sub>Counted once per install when NetherFlow's terms are accepted, unless Count me once is unticked. Reinstalls and each device count again, and anyone can send a count, so it's a rough figure.</sub></td>
@@ -58,6 +39,10 @@ old one yourself. On Android it installs as a new app beside 1.6.5, not as an up
 
 **NetherFlow rewritten in Rust, with no web engine inside.** Windows and Linux are drawn with egui and wgpu; Android has
 screens of its own in Kotlin and Jetpack Compose over the same Rust core.
+
+**Coming from 1.6.5?** The Windows installer and the Linux .deb take the place of 1.6.5, and NetherFlow can bring over
+your playlists, likes and settings. If you installed 1.6.5 for all users on Windows, or use a portable copy, remove the
+old one yourself. On Android it installs as a new app beside 1.6.5, not as an update of it.
 
 - **Make it yours:** move, resize or hide the parts of the song page (on a phone, its buttons and controls), and tune the
   rest in Customize
