@@ -212,8 +212,9 @@ async function read() {
   } else z = unb64(location.hash.slice(1));
   const r = new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(), parts = [];
   for (let size = 0; ;) { const { done, value } = await r.read(); if (done) break; if ((size += value.length) > 4e6) throw new Error('too big'); parts.push(value); }
-  const { n, s, t } = JSON.parse(await new Blob(parts).text());
-  return { name: String(n || 'Shared playlist').slice(0, 80), store: /^[A-Z]{2}$/.test(s) ? s : 'US',
+  const { n, s, t, o } = JSON.parse(await new Blob(parts).text());
+  // (o: 1, a song's own link: NetherFlow plays it straight away; a short link it imports, like any list)
+  return { one: !SHORT && o === 1 && Array.isArray(t) && t.length === 1, name: String(n || 'Shared playlist').slice(0, 80), store: /^[A-Z]{2}$/.test(s) ? s : 'US',
     tracks: (Array.isArray(t) ? t : []).map(x => Array.isArray(x) ? (/^[\w-]{11}$/.test(x[0]) || x[0] === '' && x[1]) && { yt: x[0], title: String(x[1] || ''), artist: String(x[2] || '') } // ('' : a song by its name only, not looked up yet)
       : Number.isSafeInteger(x) && x > 0 && { apple: x }).filter(Boolean) };
 }
@@ -405,6 +406,7 @@ async function readTogether(code) {
   }
   title(pl.name); document.title = pl.name + ' | NetherFlow';
   $('meta').textContent = `${songs(pl.tracks.length)} | shared from NetherFlow`;
+  if (pl.one) { $('kick').textContent = 'A song for you'; $('tap').parentNode.textContent = 'In NetherFlow, paste it in the search and it plays'; }
   // Apple's songs by their ids, from the store they were shared from (150 at a time)
   const ids = pl.tracks.filter(x => x.apple).map(x => x.apple), found = new Map();
   for (let k = 0; k < ids.length; k += 150) {
