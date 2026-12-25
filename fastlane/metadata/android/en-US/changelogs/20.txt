@@ -1,0 +1,1 @@
+NetherFlow, rewritten in Rust, with a new Android app. It installs beside 1.6.5 as a new app, not as an update. Move, resize or hide the parts of the song page, add backgrounds, themes and fonts from the Gallery, play live radio and your own song files. New lyric animations and 19 timeline looks. The Glass theme is gone, and Android TV stays on 1.6.5.
