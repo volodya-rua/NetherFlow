@@ -67,8 +67,8 @@ h1.code { font: 700 clamp(30px, 5vw, 72px)/1.1 var(--mono); letter-spacing: -.02
 .side { position: sticky; top: 88px; }
 [hidden] { display: none !important; }
 .note { max-width: 48ch; margin: 14px 0 0; color: var(--soft); font-size: 12.5px; line-height: 1.5; }
-.note a { text-decoration: underline; text-underline-offset: 3px; }
-.note a:hover { color: var(--ink); }
+.note a, .foot a { text-decoration: underline; text-underline-offset: 3px; }
+.note a:hover, .foot a:hover { color: var(--ink); }
 .playing .hero .note { visibility: hidden; }
 .group { display: flex; flex-wrap: wrap; gap: 12px; }
 /* listening here: YouTube's own player, nothing over it, kept on screen */
@@ -133,6 +133,7 @@ h1.code { font: 700 clamp(30px, 5vw, 72px)/1.1 var(--mono); letter-spacing: -.02
   .player > :not(.frame) { margin-inline: var(--m); }
   .how { margin-bottom: 36px; }
   .playing .player { scroll-margin-top: 0; }
+  .player + .note { margin: -28px 0 28px; font-size: 11.5px; line-height: 1.4; }
 }
 @media (max-width: 820px), (max-height: 560px) { /* small screens: the notice stays under the video, set smaller */
   .now { margin-top: 8px; }
@@ -190,6 +191,7 @@ h1.code { font: 700 clamp(30px, 5vw, 72px)/1.1 var(--mono); letter-spacing: -.02
     <p id="foot">NetherFlow is a free, open-source music player. No account, no ads of its own, no analytics.<br>
       <span id="where">This playlist lives only in its link: NetherFlow stores nothing about it.</span></p>
     <p class="fine">Shared through NetherFlow, a free, independent music player. NetherFlow hosts no music and isn't affiliated with Apple, YouTube or any service; covers, songs and names belong to their owners.</p>
+    <p class="fine"><a href="../legal.html#privacy">Privacy Policy</a></p>
   </footer>
 </main>
 <div class="toast" id="toast"></div>
@@ -252,10 +254,15 @@ function failed() { // a video that can't play here: a link to it on YouTube, th
   queue[at].li.classList.add('off'); $('watch').hidden = false;
   if (++fails < 3) skip = setTimeout(() => auto(at + 1), 4000);
 }
+// on an upright phone Legal's notice sits under the player and scrolls away with the list; else it stays with the player
+const upright = matchMedia('(max-width: 820px) and (orientation: portrait)');
+let said;
+const place = () => { if (said) upright.matches ? $('player').after(said) : $('player').append(said); };
+upright.addEventListener('change', place);
 function start(i) {
   const first = $('player').hidden;
   if (first) {
-    const note = $('note').cloneNode(true); note.removeAttribute('id'); $('player').hidden = false; $('player').append(note);
+    said = $('note').cloneNode(true); said.removeAttribute('id'); $('player').hidden = false; place();
     document.body.classList.add('playing'); $('cols').classList.add('live'); $('list').classList.add('live');
   }
   play(i);
