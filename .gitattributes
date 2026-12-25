@@ -1,4 +1,7 @@
 *.sh text eol=lf
-# Third-party code, left out of GitHub's language bar
+# Third-party code and files, left out of GitHub's language bar
 docs/vendor/** linguist-vendored
 pc/vendor/** linguist-vendored
+pc/assets/emoji/** linguist-vendored
+pc/assets/fonts/** linguist-vendored
+pc/assets/about/licenses/** linguist-vendored
