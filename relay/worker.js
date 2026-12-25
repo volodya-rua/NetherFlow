@@ -61,11 +61,10 @@ const ipKey = ip => {
 };
 // a badge's number, as shields.io's endpoint badge takes it (the README's), kept an hour by whoever passes it on
 const badge = (label, n) => new Response(JSON.stringify({ schemaVersion: 1, label, message: String(n) }), { headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' } });
-// NetherFlow's downloads from its GitHub releases: its installers and APKs only (not update.json, latest.yml, the block
-// maps and SHA256SUMS, which update checks fetch: most of GitHub's own total). GITHUB_TOKEN, if it's set (a Worker secret:
+// NetherFlow's total downloads from its GitHub releases: every file of every release, as GitHub counts them (update.json,
+// latest.yml and the block maps that update checks fetch included, at the user's word). GITHUB_TOKEN, if it's set (a Worker secret:
 // npx wrangler secret put GITHUB_TOKEN — never in this repository), lifts GitHub's limit for asking without one, which
 // the addresses Cloudflare shares with others can use up.
-const APPS = /\.(exe|apk|deb|AppImage|tar\.gz|zip|msi|dmg|rpm)$/; // (every app file of every release: installers, portable apps, APKs, Linux packages)
 const sumDownloads = async token => {
   let n = 0;
   for (let page = 1; page <= 10; page++) { // ponytail: 1,000 releases at most, each page read whole; GitHub's GraphQL (with the token) if it ever has that many
@@ -73,7 +72,7 @@ const sumDownloads = async token => {
       { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'netherflow-relay', ...(token ? { Authorization: 'Bearer ' + token } : {}) } });
     if (!r.ok) throw new Error('GitHub ' + r.status);
     const list = await r.json();
-    for (const rel of list) for (const a of rel.assets) if (APPS.test(a.name)) n += a.download_count;
+    for (const rel of list) for (const a of rel.assets) n += a.download_count;
     if (list.length < 100) break;
   }
   return n;
@@ -252,8 +251,8 @@ export class Topic {
   // can't be reached)
   async downloads() {
     const kept = await this.ctx.storage.get('dl');
-    if (kept && Date.now() - kept.at < 3600e3) return badge('total downloads', kept.n);
-    this.summing ||= sumDownloads(this.env.GITHUB_TOKEN).then(async n => { await this.ctx.storage.put('dl', { n, at: Date.now() }); return n; })
+    if (kept?.all && Date.now() - kept.at < 3600e3) return badge('total downloads', kept.n); // (one kept from before every file counted: asked again at once)
+    this.summing ||= sumDownloads(this.env.GITHUB_TOKEN).then(async n => { await this.ctx.storage.put('dl', { n, at: Date.now(), all: true }); return n; })
       .finally(() => { this.summing = null; }); // (asked again meanwhile: the same look at GitHub)
     const n = await this.summing.catch(() => kept?.n);
     return n == null ? new Response('GitHub unreachable', { status: 502, headers: CORS }) : badge('total downloads', n);
