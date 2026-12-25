@@ -5343,14 +5343,17 @@ async function updCheck(quiet) {
       Object.assign(upd, !r?.can ? { state: r?.portable ? 'portable' : r?.deb ? 'deb' : 'none', next: r?.next || '' } : r.error ? { state: 'error', err: updErr(r.error) } : r.next ? { state: 'ready', next: r.next, kind: 'app' } : { state: 'none' });
     } else if (Upd) {
       const i = await Upd.info();
-      upd.version = i.web;
+      upd.version = i.web.split('.').slice(0, 3).join('.'); // (1.6.5.1, the small fix that sends phones on to 1.6.6, is still 1.6.5 to see)
       if (!i.ours) upd.state = 'store';
       else {
         const body = await nativeGet(RELEASES + '/download/update.json'); // (no connection: an error, not "the latest")
         let u = null;
         try { u = JSON.parse(body); } catch {} // (none in the latest release, GitHub's "Not Found": nothing for Android in it)
-        const web = u?.min <= i.code;
-        Object.assign(upd, { u }, u?.version && newer(u.version, i.web) ? { state: 'ready', next: u.version, kind: web ? 'web' : 'apk', size: web ? 0 : u.apk.size } : { state: 'none' });
+        // the new NetherFlow (1.6.6 on) is a new app with its own APK: phones get it from u.phone; a TV stays on 1.6.5 until there's one for TVs (u.tv)
+        const onTv = document.body.classList.contains('tv') || !!(await Capacitor.Plugins.Immersive?.tv?.().catch(() => null))?.tv;
+        const p = onTv ? u?.tv : u?.phone, web = u?.min <= i.code;
+        Object.assign(upd, { u, p }, p?.version && newer(p.version, i.web) ? { state: 'ready', next: p.version, kind: 'new', size: p.size }
+          : u?.version && newer(u.version, i.web) ? { state: 'ready', next: u.version, kind: web ? 'web' : 'apk', size: web ? 0 : u.apk.size } : { state: 'none' });
       }
     } else upd.state = 'none'; // (in a browser: always the latest)
   } catch (e) { Object.assign(upd, { state: 'error', err: updErr(e.message) }); }
@@ -5370,7 +5373,7 @@ async function updGet() {
   try {
     if (window.netherflowApp?.updateGet) { await netherflowApp.updateGet(); upd.state = 'got'; }
     else if (upd.kind === 'web') { await Upd.web({ manifest: upd.u.manifest, sig: upd.u.sig }); upd.state = 'none'; } // (and the app reloads with it, by itself)
-    else { await Upd.apk({ url: upd.u.apk.url, sha256: upd.u.apk.sha256 }); upd.state = 'ready'; } // (Android's installer takes it from there)
+    else { const a = upd.kind === 'new' ? upd.p : upd.u.apk; await Upd.apk({ url: a.url, sha256: a.sha256 }); upd.state = 'ready'; } // (Android's installer takes it from there)
   } catch (e) { Object.assign(upd, { state: 'error', err: String(e.message || e) }); }
   updShow();
 }
@@ -5393,7 +5396,7 @@ Upd?.launch().then(r => {
 }).catch(() => {});
 Upd?.addListener('open', m => { if (m.open === 'update') openUpdate(); });
 window.netherflowApp?.onNotifyClick?.(t => { if (t === 'update') openUpdate(); });
-const updDaily = () => { if (navigator.onLine && !(Upd && updNotify && upd.notes) && Date.now() - (+store.get('netherflow.updchecked') || 0) > 20 * 3600e3) updCheck(true); }; // (once a day at most, quietly; offline: not tried)
+const updDaily = () => { if (navigator.onLine && !(Upd && updNotify && upd.notes) && (Date.now() - (+store.get('netherflow.updchecked') || 0) > 20 * 3600e3 || (Upd && !store.get('netherflow.updnew')))) { if (Upd) store.set('netherflow.updnew', '1'); updCheck(true); } }; // (and once right after 1.6.5.1 comes in: a phone hears of 1.6.6 at once) // (once a day at most, quietly; offline: not tried)
 setTimeout(updDaily, 12000); setInterval(updDaily, 3 * 3600e3); // (and again in a day for an app left open)
 // ---------- Glass: each setting a row of its own kind — an on/off a switch; two to four choices (six short ones) a
 // segmented control; more a value row opening their list in the panel; an action a button — its title, a short line
@@ -5585,6 +5588,7 @@ function updRow() {
   const note = {
     '': has + 'It updates itself, downloading only what changed.', checking: has + 'Looking for a newer one…', none: `NetherFlow${v} is the latest.`,
     ready: `NetherFlow ${upd.next} is out (this is${v}). ` + (upd.kind === 'web' ? 'Only the files that changed come down, and the app restarts with them.'
+      : upd.kind === 'new' ? `The new NetherFlow, remade from the ground up: it comes down (${mb(upd.size)}) and Android installs it as a new app, beside this one.`
       : upd.kind === 'apk' ? `This one changes the app itself: the new app comes down (${mb(upd.size)}) and Android installs it over this one, keeping everything.`
       : 'Only the parts that changed come down; then NetherFlow restarts into it, keeping everything.'),
     getting: `Downloading NetherFlow ${upd.next}…`, got: 'Downloaded. Restart NetherFlow to finish: it opens again by itself.',
