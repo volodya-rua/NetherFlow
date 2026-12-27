@@ -572,10 +572,10 @@ const ua = nav.userAgent, mine = /android.*(\btv\b|bravia|chromecast|mibox|\baft
 const rowOf = k => $(`.row[data-k="${k}"]`);
 function heroLink() {
   if (!mine) return;
-  const a = rowOf(mine).querySelector('a'), b = $('#heroDl');
+  const a = rowOf(mine).querySelector('.btn'), b = $('#heroDl');
   b.href = a.href; b.textContent = `Download for ${DL[mine].os}`;
 }
-if (mine) { rowOf(mine).classList.add('mine'); rowOf(mine).querySelector('a').classList.remove('quiet'); heroLink(); }
+if (mine) { rowOf(mine).classList.add('mine'); rowOf(mine).querySelector('.btn').classList.remove('quiet'); heroLink(); }
 fetch('https://api.github.com/repos/volodya-rua/NetherFlow/releases/latest').then(r => r.ok ? r.json() : null).then(rel => {
   if (!rel || !rel.assets) return;
   for (const [k, d] of Object.entries(DL)) {
@@ -583,7 +583,7 @@ fetch('https://api.github.com/repos/volodya-rua/NetherFlow/releases/latest').the
     const row = rowOf(k);
     row.querySelector('code').textContent = f.name;
     row.querySelector('.file span').textContent = `${Math.round(f.size / 1048576)} MB`;
-    row.querySelector('a').href = f.browser_download_url;
+    row.querySelector('.btn').href = f.browser_download_url;
   }
   heroLink();
   $('#ver').textContent = `Version ${rel.tag_name.replace(/^v/, '')}, out ${new Date(rel.published_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}.`;
