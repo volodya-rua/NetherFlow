@@ -1188,11 +1188,22 @@ impl App {
         }
         self.explore.got.insert(key.into(), (self.t, None));
         let (tx, ctx, key) = (self.tx.clone(), self.ctx.clone(), key.to_string());
-        std::thread::spawn(move || {
+        std::thread::spawn(net::as_here(move || {
             let r = job.run();
             let _ = tx.send(crate::Msg::Explore(Msg::Got(key, r, keep)));
             ctx.request_repaint();
-        });
+        }));
+    }
+
+    // what the page itself asks for — only pointed at (net::behind), its lists alone: the new music of the artists played is
+    // twenty questions to Apple and more
+    pub(crate) fn x_first(&mut self) {
+        self.x_want("explore", Job::Explore, None);
+        self.x_want("charts", Job::Charts, None);
+        if !net::unwaited() {
+            let names = self.x_names();
+            self.x_want("fresh", Job::Fresh(names), None);
+        }
     }
 
     // the page shown, its parts asked for (what failed: again)
@@ -1201,12 +1212,7 @@ impl App {
         self.explore.when = (daypart(hour), week_from(days, 1), week_from(days, 5), day_key(days));
         self.explore.kinds = taste_kinds(&self.x_taste());
         match self.explore.stack.last().map(|x| x.0.clone()) {
-            None => {
-                self.x_want("explore", Job::Explore, None);
-                self.x_want("charts", Job::Charts, None);
-                let names = self.x_names();
-                self.x_want("fresh", Job::Fresh(names), None);
-            }
+            None => self.x_first(),
             Some(Sub::Mood { params, .. }) => self.x_want(&format!("mood:{params}"), Job::Mood(params.clone()), None),
             Some(Sub::List(spec)) => {
                 let w = self.explore.when.clone();
@@ -1637,6 +1643,7 @@ impl App {
             let key = format!("x-{id}-{i}");
             let keys = ui::keys_at(&ctx);
             let hr = ui::hit(ui, &key, seen, &card.name);
+            self.near_page(&hr, || card.act.clone());
             if ui::keys_came(&ctx, keys) {
                 self.page_scroll += ui::into_view(r, l.list);
                 let side = (r.right() - band.right()).max(0.) - (band.left() - r.left()).max(0.);

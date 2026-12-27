@@ -6,8 +6,14 @@
 // the pictures — go at a listener's pace: sixty a minute at most, a burst of twenty, three at once, so a connection is
 // never taken for a bot's. And if YouTube limits it anyway (its "unusual traffic" page): seen on the first, and from
 // then on only a request now and then to see if it's over — the rest refused at once, as 'limited'. Over when one is
-// answered, or after two quiet minutes. In the queue for those: what the song someone picked needs goes first (front),
-// and a search or suggestion whose words have since changed leaves it, spending nothing (text_unless).
+// answered, or after two quiet minutes. The searches and a song's stream stopped each by its own first refusal: songs
+// already looked up play on while searches are refused. In the queue for those: what the song someone picked needs goes
+// first (front), and a search or suggestion whose words have since changed leaves it, spending nothing (text_unless).
+//
+// What nobody pressed — an imported song looked up ahead (in_turn), a list read again by itself — has a ceiling on top,
+// kept between runs: none while the last hour holds 260 requests to YouTube of any kind; none for ten minutes after a
+// refusal, longer each time, and then a lookup every 30 seconds for an hour. Under it the guard's own pace is the pace.
+// What someone plays or searches is never held back for them: it has places and turns of its own in the guard.
 //
 // A request that hangs is asked once more alongside, and the first answer wins (the page's lib.hedged): raced. The
 // computer's own proxy is used, as the old app's browser did: agent.
@@ -15,10 +21,14 @@
 // The tests never reach the real internet: --net <address> sends every request to a stand-in there (its host first in
 // the path: https://itunes.apple.com/search → <address>/itunes.apple.com/search); off screen with no --net, every
 // request fails at once; --net real is the one that asks for the real thing.
-use std::collections::HashMap;
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+mod lines;
+pub use lines::{ready, way};
 
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 pub const LIMITED: &str = "limited: YouTube is limiting this connection for now";
@@ -55,11 +65,12 @@ fn agent(to: &str) -> ureq::Agent {
         .unwrap()
         .entry(pick)
         .or_insert_with_key(|pick| {
-            let mut c = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(8))).timeout_global(Some(Duration::from_secs(30))).http_status_as_error(false);
+            // (its lines kept while their hosts keep them, and what each may hold less than ureq's 256 KB: lines.rs)
+            let mut c = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(8))).timeout_global(Some(Duration::from_secs(30))).http_status_as_error(false).max_idle_age(lines::LIVE).max_idle_connections(16).max_idle_connections_per_host(4).output_buffer_size(32 << 10);
             if let Some(p) = pick {
                 c = c.proxy(p.as_deref().and_then(|p| ureq::Proxy::new(p).ok()));
             }
-            c.build().new_agent()
+            ureq::Agent::with_parts(c.build(), lines::Lines::default(), lines::Names::default())
         })
         .clone()
 }
@@ -181,23 +192,72 @@ pub fn front<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
+thread_local!(static BEHIND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// What `f` asks on this thread nobody is waiting for (a song looked up ahead, a list read again by itself): never sent
+/// twice, and never the check now and then that a refusal is over — that one's left for what someone picked.
+pub fn behind<T>(f: impl FnOnce() -> T) -> T {
+    let was = BEHIND.replace(true);
+    let out = f();
+    BEHIND.set(was);
+    out
+}
+
+/// `f`, about to run on a thread of its own, asks as this one does: what nobody's waiting for here, nobody is there.
+pub fn as_here<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let unwaited = unwaited();
+    move || if unwaited { behind(f) } else { f() }
+}
+
+thread_local!(static SAVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// The turns of the minute that songs being saved leave to one picked meanwhile (saved.rs: none once the last is on its way).
+pub static LEAVE: AtomicU32 = AtomicU32::new(0);
+
+/// What `f` asks on this thread is for a song being saved: it leaves LEAVE turns.
+pub fn saving<T>(f: impl FnOnce() -> T) -> T {
+    let was = SAVING.replace(true);
+    let out = f();
+    SAVING.set(was);
+    out
+}
+
 struct Guard {
     /// How many at the front are waiting: nothing else takes a turn meanwhile.
     front: u32,
     tokens: f64,
     at: Instant,
+    /// On their way: what someone asked for, and what nobody's waiting for.
     live: u32,
-    until: Option<Instant>,
-    probe: Option<Instant>,
+    back: u32,
+    /// Refused till then, and when it was last checked: the searches (LOOK), a song's stream (PLAY).
+    until: [Option<Instant>; 2],
+    probe: [Option<Instant>; 2],
 }
 
-const PER_MINUTE: f64 = 60.;
+const PER_MINUTE: f64 = 60.; // (the tests' knob: NETHERFLOW_YT_MINUTE)
 const BURST: f64 = 20.;
 const TOGETHER: u32 = 3;
+const LEFT: f64 = 4.; // (turns that what nobody's waiting for leaves: a song picked meanwhile goes at once)
+const LOOK: usize = 0;
+pub const PLAY: usize = 1;
+
+impl Guard {
+    fn new(tokens: f64) -> Self {
+        Self { front: 0, tokens, at: Instant::now(), live: 0, back: 0, until: [None; 2], probe: [None; 2] }
+    }
+    fn closed(&self, what: usize) -> bool {
+        self.until[what].is_some_and(|u| Instant::now() < u)
+    }
+    fn close(&mut self, what: usize) {
+        self.until[what] = Some(Instant::now() + Duration::from_secs_f64(knobs().1.min(120.)));
+        self.probe[what] = Some(Instant::now());
+    }
+}
 
 fn guard() -> &'static (Mutex<Guard>, Condvar) {
     static G: OnceLock<(Mutex<Guard>, Condvar)> = OnceLock::new();
-    G.get_or_init(|| (Mutex::new(Guard { front: 0, tokens: BURST, at: Instant::now(), live: 0, until: None, probe: None }), Condvar::new()))
+    G.get_or_init(|| (Mutex::new(Guard::new(BURST)), Condvar::new()))
 }
 
 fn youtube(url: &str) -> bool {
@@ -205,45 +265,96 @@ fn youtube(url: &str) -> bool {
     host == "youtube.com" || host.ends_with(".youtube.com")
 }
 
-/// YouTube limiting this connection (in the last two minutes): only the song someone's waiting for is asked about.
-pub fn limited() -> bool {
-    guard().0.lock().unwrap().until.is_some_and(|u| Instant::now() < u)
+// which of the two a request is: a song's stream (the player, and the visitor id it's asked with), or a search
+fn what(url: &str) -> usize {
+    usize::from(url.contains("/youtubei/v1/player") || url.contains("/youtubei/v1/visitor_id"))
 }
 
-fn guarded(url: &str, f: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+/// YouTube limiting this connection (in the last two minutes): only the song someone's waiting for is asked about.
+pub fn limited() -> bool {
+    let g = guard().0.lock().unwrap();
+    g.closed(LOOK) || g.closed(PLAY)
+}
+
+/// Songs' streams refused (the searches may be, or not): PLAY, as limited().
+pub fn limited_playing() -> bool {
+    guard().0.lock().unwrap().closed(PLAY)
+}
+
+/// Whether YouTube has turns to spare this very moment, for a song nobody has pressed yet (ahead.rs: near): it isn't
+/// limiting the connection, nothing's waiting, and half the turns, the hour's too, are left for what someone does press.
+pub fn idle() -> bool {
+    let g = guard().0.lock().unwrap();
+    let turns = g.tokens + g.at.elapsed().as_secs_f64() * knobs().3 / 60.;
+    let free = !g.closed(LOOK) && !g.closed(PLAY) && g.front == 0 && g.live + g.back < TOGETHER - 1 && turns >= BURST / 2.;
+    drop(g);
+    free && pace(|p| p.room(now(), hour() / 2).is_ok() && !p.slow(now(), knobs().1))
+}
+
+/// YouTube refused this connection in words of its own (the player's "confirm you're not a bot": flow.rs): as its
+/// "unusual traffic" page would have. The error to give.
+pub fn refused(what: usize) -> String {
+    guard().0.lock().unwrap().close(what);
+    pace(|p| p.refused(now(), knobs().1));
+    LIMITED.into()
+}
+
+// a request to YouTube: its turn waited for, and a refusal seen — its "unusual traffic" page, or `f` said so (no())
+fn guarded(url: &str, stale: &dyn Fn() -> bool, f: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
     if !youtube(url) {
         return f();
     }
-    paced(guard(), &|| false, f)
+    // (what nobody's waiting for: only while the hour has room for it, and counted at once — in_turn's has been)
+    if BEHIND.get() && !COUNTED.get() && pace(|p| p.room(now(), hour()).map(|_| p.asked(now()))).is_err() {
+        return Err(LIMITED.into());
+    }
+    paced(guard(), what(url), stale, || {
+        let r = f().and_then(|t| if is_limited(&t) { Err(LIMITED.to_string()) } else { Ok(t) });
+        if r.as_ref().is_err_and(|e| e == LIMITED) {
+            pace(|p| p.refused(now(), knobs().1));
+        }
+        r
+    })
 }
 
-fn paced((m, cv): &(Mutex<Guard>, Condvar), stale: &dyn Fn() -> bool, f: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+// an answer that's YouTube refusing the connection, not answering: "too many requests" (429), or a "forbidden" (403)
+// that isn't an answer of its API's
+fn no(status: u16, text: &str) -> bool {
+    status == 429 || status == 403 && !text.trim_start().starts_with('{')
+}
+
+fn paced((m, cv): &(Mutex<Guard>, Condvar), what: usize, stale: &dyn Fn() -> bool, f: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
     if stale() {
         return Err(STALE.into());
     }
-    let front = FRONT.get();
+    let (front, behind, saving, minute) = (FRONT.get(), BEHIND.get(), SAVING.get(), knobs().3);
     let mut g = m.lock().unwrap();
-    if g.until.is_some_and(|u| Instant::now() < u) {
-        if g.probe.is_some_and(|p| p.elapsed() < Duration::from_secs(8)) {
+    if g.closed(what) {
+        if behind || g.probe[what].is_some_and(|p| p.elapsed() < Duration::from_secs(8)) {
             return Err(LIMITED.into());
         }
-        g.probe = Some(Instant::now()); // (a check now and then)
+        g.probe[what] = Some(Instant::now()); // (a check now and then)
     }
     g.front += u32::from(front);
     loop {
-        if stale() {
+        // (passed over while it waited; or, wanted by nobody yet, YouTube refused something meanwhile)
+        let no = if stale() { STALE } else if behind && resting() { LIMITED } else { "" };
+        if !no.is_empty() {
             g.front -= u32::from(front);
-            return Err(STALE.into());
+            return Err(no.into());
         }
         let now = Instant::now();
-        g.tokens = (g.tokens + now.duration_since(g.at).as_secs_f64() * PER_MINUTE / 60.).min(BURST);
+        g.tokens = (g.tokens + now.duration_since(g.at).as_secs_f64() * minute / 60.).min(BURST);
         g.at = now;
-        if g.live < TOGETHER && g.tokens >= 1. && (front || g.front == 0) {
+        // (what nobody's waiting for goes only while less than three of any kind are out, and leaves a few turns; the
+        // rest doesn't count it)
+        let (out, need) = if behind { (g.live + g.back, 1. + LEFT) } else { (g.live, if saving { 1. + LEAVE.load(Relaxed) as f64 } else { 1. }) };
+        if out < TOGETHER && g.tokens >= need && (front || g.front == 0) {
             g.tokens -= 1.;
-            g.live += 1;
+            *(if behind { &mut g.back } else { &mut g.live }) += 1;
             break;
         }
-        let wait = if g.live >= TOGETHER { 5. } else { ((1. - g.tokens) * 60. / PER_MINUTE).max(0.05) };
+        let wait = if out >= TOGETHER { 5. } else { ((need - g.tokens) * 60. / minute).clamp(0.05, 1.) }; // (1: LEAVE may be less by then)
         g = cv.wait_timeout(g, Duration::from_secs_f64(wait)).unwrap().0;
     }
     g.front -= u32::from(front);
@@ -251,19 +362,171 @@ fn paced((m, cv): &(Mutex<Guard>, Condvar), stale: &dyn Fn() -> bool, f: impl Fn
     drop(g);
     let r = f();
     let mut g = m.lock().unwrap();
-    g.live -= 1;
+    *(if behind { &mut g.back } else { &mut g.live }) -= 1;
     cv.notify_all();
-    match r {
-        Ok(t) if is_limited(&t) => {
-            g.until = Some(Instant::now() + Duration::from_secs(120));
-            g.probe = Some(Instant::now());
-            Err(LIMITED.into())
+    match &r {
+        Err(e) if e == LIMITED => g.close(what),
+        Ok(_) => g.until[what] = None, // (answered: it's over)
+        Err(_) => {}
+    }
+    r
+}
+
+// ---------- the ceiling of what nobody pressed ----------
+
+// (requests to YouTube in the last hour, of any kind, from which on these wait: a list of about four hundred songs is
+// looked up whole, in about four minutes; YouTube has refused at some three hundred an hour)
+pub(crate) const HOUR: usize = 260;
+const REST: f64 = 600.; // (seconds without one after a refusal; twice as long at each other one within a day)
+const REST_MOST: f64 = 28800.;
+const EACH: f64 = 30.; // (seconds between two lookups in the hour after such a rest)
+
+struct Pace {
+    /// When each request to YouTube of the last hour went, of any kind (seconds since 1970, the oldest first).
+    asked: VecDeque<f64>,
+    /// When a lookup last went; till when none does, and when and how many times (within a day) YouTube has refused.
+    took: f64,
+    until: f64,
+    last: f64,
+    times: u32,
+    changed: bool,
+    /// Till when the lookups leave a fifth of the hour alone: a YouTube list waits to be read (leave_room).
+    leave: f64,
+}
+
+static PACE: Mutex<Pace> = Mutex::new(Pace::new());
+fn pace<T>(f: impl FnOnce(&mut Pace) -> T) -> T {
+    f(&mut PACE.lock().unwrap())
+}
+fn now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64())
+}
+
+// the tests' knobs: the hour's most (NETHERFLOW_YT_HOUR), the rest's seconds (NETHERFLOW_YT_REST; the slow while after
+// it six times as long), those between two lookups then (NETHERFLOW_SLOW_GAP), and how many the guard lets through a
+// minute (NETHERFLOW_YT_MINUTE)
+fn knobs() -> (usize, f64, f64, f64) {
+    static K: OnceLock<(usize, f64, f64, f64)> = OnceLock::new();
+    *K.get_or_init(|| {
+        let n = |k: &str, d: f64| std::env::var(k).ok().and_then(|s| s.parse().ok()).filter(|x: &f64| *x > 0.).unwrap_or(d);
+        (n("NETHERFLOW_YT_HOUR", HOUR as f64) as usize, n("NETHERFLOW_YT_REST", REST), n("NETHERFLOW_SLOW_GAP", EACH), n("NETHERFLOW_YT_MINUTE", PER_MINUTE))
+    })
+}
+fn hour() -> usize {
+    knobs().0
+}
+
+impl Pace {
+    const fn new() -> Self {
+        Self { asked: VecDeque::new(), took: 0., until: 0., last: 0., times: 0, changed: false, leave: 0. }
+    }
+
+    fn asked(&mut self, now: f64) {
+        self.asked.push_back(now);
+        self.asked.drain(..self.asked.len().saturating_sub(400)); // (guard() lets more through in an hour; these are enough to say no by)
+        self.changed = true;
+    }
+
+    fn refused(&mut self, now: f64, rest: f64) {
+        if now < self.until {
+            self.until = self.until.max(now + rest); // (still resting, and what someone played was refused: not over yet)
+        } else {
+            self.times = if now - self.last < 86400. { self.times + 1 } else { 0 };
+            self.until = now + (rest * 2f64.powi(self.times.min(10) as i32)).min(REST_MOST);
         }
-        Ok(t) => {
-            g.until = None; // (answered: it's over)
-            Ok(t)
+        (self.last, self.changed) = (now, true);
+    }
+
+    // whether the hour has room for one; or in how many seconds to see again
+    fn room(&mut self, now: f64, hour: usize) -> Result<(), f64> {
+        self.asked.iter_mut().for_each(|t| *t = t.min(now)); // (a clock set back: what's ahead of it went just now)
+        self.asked.retain(|t| now - t < 3600.);
+        self.until = self.until.min(now + REST_MOST);
+        if now < self.until {
+            return Err(self.until - now);
         }
-        e => e,
+        match self.asked.len().checked_sub(hour) {
+            Some(over) => Err(self.asked.get(over).map_or(3600., |t| t + 3600. - now)),
+            None => Ok(()),
+        }
+    }
+
+    // the hour after a rest, when lookups go one at a time
+    fn slow(&self, now: f64, rest: f64) -> bool {
+        now < self.until + 6. * rest
+    }
+
+    fn turn(&mut self, now: f64, (hour, rest, each, _): (usize, f64, f64, f64)) -> Result<(), f64> {
+        self.room(now, if now < self.leave { hour - hour / 5 } else { hour })?;
+        let next = self.took.min(now) + each;
+        if self.slow(now, rest) && now < next {
+            return Err(next - now);
+        }
+        self.took = now;
+        self.asked(now); // (counted as it's given: two at once never take the hour's last)
+        Ok(())
+    }
+}
+
+thread_local!(static COUNTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// `f`, a lookup nobody pressed that asks YouTube once, in its turn (behind()) — or in how many seconds to ask again.
+pub fn in_turn<T>(f: impl FnOnce() -> T) -> Result<T, f64> {
+    pace(|p| p.turn(now(), knobs()))?;
+    let was = COUNTED.replace(true);
+    let out = behind(f);
+    COUNTED.set(was);
+    Ok(out)
+}
+
+/// Whether YouTube may be asked for a whole list nobody pressed just now (one read again by itself, page after page): the
+/// hour has room, and it's not the slow one after a refusal.
+pub fn room() -> bool {
+    pace(|p| p.room(now(), hour()).is_ok() && !p.slow(now(), knobs().1))
+}
+
+/// In how many seconds YouTube may be asked for one of many, if not now — the hour is full, or it refused and rests: a long
+/// list is saved (saved.rs) without a refusal half-way, and what's played meanwhile goes on.
+pub fn room_in() -> Option<f64> {
+    pace(|p| p.room(now(), hour()).err())
+}
+
+/// YouTube refused this connection and rests: nothing that nobody pressed is asked of it.
+pub fn resting() -> bool {
+    pace(|p| now() < p.until)
+}
+
+/// The streams of songs being saved refused, whatever they're asked with (flow::in_vain), or the player's "confirm you're
+/// not a bot" met before anyone pressed (flow::ask_as): such a rest — what's pressed is still asked.
+pub fn rest() {
+    pace(|p| p.refused(now(), knobs().1));
+}
+
+/// Whether what's asked on this thread is something nobody is waiting for (behind()).
+pub fn unwaited() -> bool {
+    BEHIND.get()
+}
+
+/// A YouTube list is due a read and the hour has no room: the lookups, which take every turn that comes free, leave it
+/// some of the next one.
+pub fn leave_room() {
+    pace(|p| p.leave = now() + 4500.);
+}
+
+/// The pace kept between runs, put in as the app starts; and what to keep, when it has changed (main.rs).
+pub fn pace_load(v: &Value) {
+    let n = |k: &str| v[k].as_f64().filter(|x| x.is_finite() && *x >= 0.).unwrap_or(0.);
+    pace(|p| {
+        p.asked = v["asked"].as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+        (p.took, p.until, p.last, p.times) = (n("took"), n("until"), n("last"), n("times") as u32);
+    });
+}
+pub fn pace_changed() -> Option<Value> {
+    pace(|p| std::mem::take(&mut p.changed).then(|| p.kept()))
+}
+impl Pace {
+    fn kept(&self) -> Value {
+        json!({ "asked": self.asked.iter().map(|t| *t as u64).collect::<Vec<_>>(), "took": self.took, "until": self.until, "last": self.last, "times": self.times })
     }
 }
 
@@ -278,38 +541,76 @@ pub fn text_unless(url: &str, headers: &[(&str, &str)], body: Option<&str>, stal
     // (asked twice when it hangs: what the old app asked so — YouTube's reads, and the lookups by GET; not Apple's,
     // which counts them, nor a POST of our own, which would count twice)
     let apple = host_of(url) == "itunes.apple.com";
-    let kind = if url.contains("/youtubei/v1/player") || url.contains("/youtubei/v1/visitor_id") { 2 } else { usize::from(body.is_some()) };
-    let twice = !apple && (body.is_none() || youtube(url));
+    let (yt, counted) = (youtube(url), BEHIND.get()); // (what nobody's waiting for is counted before it's sent: guarded)
+    let kind = if what(url) == PLAY { 2 } else { usize::from(body.is_some()) };
+    let twice = !apple && (body.is_none() || yt) && !BEHIND.get();
     let headers: Vec<(String, String)> = headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let body = body.map(str::to_string);
     let once = move |head: &dyn Fn()| -> Result<String, String> {
+        if apple {
+            apples().push(Instant::now());
+        }
         let e = |e: ureq::Error| e.to_string();
+        if yt && !counted {
+            pace(|p| p.asked(now()));
+        }
         // (a lookup: twelve seconds for the whole of it — a search waits no longer for a source that hangs)
-        let mut res = match &body {
+        let send = || match &body {
             Some(b) => {
-                let mut r = agent(&to).post(&to).config().timeout_global(Some(Duration::from_secs(12))).build();
+                let mut r = agent(&to).post(&to).config().timeout_global(Some(Duration::from_secs(12))).max_idle_age(lines::idle(host_of(&to))).build();
                 for (k, v) in &headers {
                     r = r.header(k, v);
                 }
-                r.send(b.as_str()).map_err(e)?
+                r.send(b.as_str())
             }
             None => {
-                let mut r = agent(&to).get(&to).config().timeout_global(Some(Duration::from_secs(12))).build();
+                let mut r = agent(&to).get(&to).config().timeout_global(Some(Duration::from_secs(12))).max_idle_age(lines::idle(host_of(&to))).build();
                 for (k, v) in &headers {
                     r = r.header(k, v);
                 }
-                r.call().map_err(e)?
+                r.call()
             }
         };
+        // (a kept line that had broken: asked at once on a new one)
+        let mut res = match send() {
+            Err(ureq::Error::Io(_)) if body.is_none() || yt => {
+                lines::doubt(host_of(&to));
+                send()
+            }
+            r => r,
+        }
+        .map_err(e)?;
         head();
         // (Apple saying no, or not so fast: an error, not "no songs" — asked no more for now: search.rs)
         if apple && matches!(res.status().as_u16(), 403 | 429) {
+            *APPLE_NO.lock().unwrap() = Some(Instant::now());
             return Err(format!("HTTP {}", res.status().as_u16()));
         }
-        res.body_mut().read_to_string().map_err(e)
+        let status = res.status().as_u16();
+        let text = res.body_mut().read_to_string().map_err(e)?;
+        if yt && no(status, &text) {
+            return Err(LIMITED.into());
+        }
+        Ok(text)
     };
-    let run = || if twice { raced(kind, once) } else { once(&|| {}) };
-    reached(if youtube(url) { paced(guard(), stale, run) } else { run() })
+    reached(guarded(url, stale, || if twice { raced(host_of(&at(url)?), kind, once) } else { once(&|| {}) }))
+}
+
+// (when Apple's catalogue was asked in the last minute)
+fn apples() -> std::sync::MutexGuard<'static, Vec<Instant>> {
+    static A: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+    let mut a = A.lock().unwrap();
+    a.retain(|t| t.elapsed() < Duration::from_secs(60));
+    a
+}
+
+// (when it last said no, or not so fast)
+static APPLE_NO: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Whether Apple's catalogue may be asked for a page nobody has pressed yet (ahead.rs: page_room): it answers about twenty
+/// questions a minute, and half of them are left for what someone does ask; none for ten minutes once it said no.
+pub fn apple_room() -> bool {
+    apples().len() < 10 && APPLE_NO.lock().unwrap().is_none_or(|t| t.elapsed() > Duration::from_secs(600))
 }
 
 // (how long an answer of each kind takes to start: the last 20 of each — a slow connection is given three times its
@@ -317,18 +618,17 @@ pub fn text_unless(url: &str, headers: &[(&str, &str)], body: Option<&str>, stal
 static TOOK: Mutex<[Vec<u64>; 3]> = Mutex::new([Vec::new(), Vec::new(), Vec::new()]);
 
 // how long a request is waited on before its second: the page's (a lookup by GET 1.5 s, by POST 1.2 s, a stream's
-// address 0.9 s), three times the usual if that's longer, half its old limit at most
+// address 0.9 s) till five have told the usual; then three times that, 0.7 s at least, half its old limit at most
 fn patience(kind: usize, took: &[u64]) -> Duration {
     let (after, most) = [(1500, 4000), (1200, 4000), (900, 2250)][kind];
     let mut t = took.to_vec();
     t.sort_unstable();
-    let usual = if t.len() >= 5 { t[t.len() / 2] } else { 0 };
-    Duration::from_millis((usual * 3).max(after).min(most))
+    Duration::from_millis(if t.len() >= 5 { (t[t.len() / 2] * 3).clamp(700, most) } else { after })
 }
 
 // `once` run; nothing begun after the patience: run once more alongside, the first good answer taken (the other's left
 // to end unread). One turn of the guard's for both. Never twice while YouTube is limiting.
-fn raced(kind: usize, once: impl Fn(&dyn Fn()) -> Result<String, String> + Send + Sync + 'static) -> Result<String, String> {
+fn raced(host: &str, kind: usize, once: impl Fn(&dyn Fn()) -> Result<String, String> + Send + Sync + 'static) -> Result<String, String> {
     let once = std::sync::Arc::new(once);
     let (tx, rx) = std::sync::mpsc::channel::<Option<Result<String, String>>>(); // (None: an answer has begun)
     let send = || {
@@ -353,6 +653,7 @@ fn raced(kind: usize, once: impl Fn(&dyn Fn()) -> Result<String, String> + Send 
         Ok(Some(r)) => return r,
         Ok(None) => {}
         Err(_) if !limited() => {
+            lines::doubt(host); // (the second on a line of its own)
             send();
             out = 2;
         }
@@ -372,12 +673,47 @@ fn raced(kind: usize, once: impl Fn(&dyn Fn()) -> Result<String, String> + Send 
     }
 }
 
+/// A long text (a podcast's feed) read only till `enough` says so of what has come: 64 MB at most, and twelve seconds for
+/// each read of it, not for the whole.
+pub fn till(url: &str, headers: &[(&str, &str)], mut enough: impl FnMut(&[u8]) -> bool) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let (to, wait) = (at(url)?, Some(Duration::from_secs(12)));
+    let send = || {
+        let mut r = agent(&to).get(&to).config().timeout_global(None).timeout_recv_response(wait).timeout_per_read(wait).max_idle_age(lines::idle(host_of(&to))).build();
+        for (k, v) in headers {
+            r = r.header(*k, *v);
+        }
+        r.call()
+    };
+    // (a kept line that had broken: asked at once on a new one)
+    let mut res = reached(match send() {
+        Err(ureq::Error::Io(_)) => {
+            lines::doubt(host_of(&to));
+            send()
+        }
+        r => r,
+    }
+    .map_err(|e| e.to_string()))?;
+    if res.status().as_u16() != 200 {
+        return Err(format!("HTTP {}", res.status().as_u16()));
+    }
+    let mut r = res.body_mut().with_config().limit(64 << 20).reader();
+    let (mut out, mut buf) = (Vec::new(), vec![0u8; 64 << 10]);
+    loop {
+        let n = r.read(&mut buf).map_err(|e| e.to_string())?;
+        out.extend_from_slice(&buf[..n]);
+        if n == 0 || enough(&out) {
+            return Ok(out);
+        }
+    }
+}
+
 /// A whole file's bytes (Gallery's: gallery.rs), `most` at most, read a piece at a time: `each` told how much has come,
 /// and stopping it when it says false.
 pub fn fetch(url: &str, most: u64, mut each: impl FnMut(u64) -> bool) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let to = at(url)?;
-    let mut res = agent(&to).get(&to).header("User-Agent", "NetherFlow").config().timeout_global(Some(Duration::from_secs(600))).build().call().map_err(|e| e.to_string())?;
+    let mut res = agent(&to).get(&to).header("User-Agent", "NetherFlow").config().timeout_global(Some(Duration::from_secs(600))).max_idle_age(lines::idle(host_of(&to))).build().call().map_err(|e| e.to_string())?;
     if res.status().as_u16() != 200 {
         return Err(format!("HTTP {}", res.status().as_u16()));
     }
@@ -403,32 +739,47 @@ pub fn get(url: &str, headers: &[(&str, &str)]) -> Result<String, String> {
 /// — cut off at twelve seconds, a long list was said to be private — and room for 32 MB.
 pub fn long(url: &str, headers: &[(&str, &str)], body: Option<&str>) -> Result<String, String> {
     let to = at(url)?;
-    guarded(url, || {
+    let (yt, idle) = (youtube(url), lines::idle(host_of(&to)));
+    guarded(url, &|| false, || {
         let e = |e: ureq::Error| e.to_string();
+        if yt && !BEHIND.get() {
+            pace(|p| p.asked(now()));
+        }
         let mut res = match body {
             Some(b) => {
-                let mut r = agent(&to).post(&to).config().timeout_global(Some(Duration::from_secs(60))).build();
+                let mut r = agent(&to).post(&to).config().timeout_global(Some(Duration::from_secs(60))).max_idle_age(idle).build();
                 for (k, v) in headers {
                     r = r.header(*k, *v);
                 }
                 r.send(b).map_err(e)?
             }
             None => {
-                let mut r = agent(&to).get(&to).config().timeout_global(Some(Duration::from_secs(60))).build();
+                let mut r = agent(&to).get(&to).config().timeout_global(Some(Duration::from_secs(60))).max_idle_age(idle).build();
                 for (k, v) in headers {
                     r = r.header(*k, *v);
                 }
                 r.call().map_err(e)?
             }
         };
-        res.body_mut().with_config().limit(32 << 20).read_to_string().map_err(e)
+        let status = res.status().as_u16();
+        let text = res.body_mut().with_config().limit(32 << 20).read_to_string().map_err(e)?;
+        if yt && no(status, &text) {
+            return Err(LIMITED.into());
+        }
+        if status == 429 {
+            return Err("HTTP 429".into()); // (told to slow down: its reader waits)
+        }
+        Ok(text)
     })
 }
 
 /// A picture's bytes (a cover: 4 MB at most).
 pub fn bytes(url: &str) -> Result<Vec<u8>, String> {
     let to = at(url)?;
-    let mut res = reached(agent(&to).get(&to).header("User-Agent", UA).call().map_err(|e| e.to_string()))?;
+    let mut res = reached(agent(&to).get(&to).header("User-Agent", UA).config().max_idle_age(lines::idle(host_of(&to))).build().call().map_err(|e| {
+        lines::doubt(host_of(&to));
+        e.to_string()
+    }))?;
     if res.status().as_u16() != 200 {
         return Err(format!("HTTP {}", res.status().as_u16()));
     }
@@ -443,29 +794,64 @@ pub fn ask(method: &str, url: &str, headers: &[(&str, &str)], body: &[u8], want:
     for (k, v) in headers {
         req = req.header(*k, *v);
     }
-    let (e, within) = (|e: ureq::Error| e.to_string(), Some(Duration::from_secs(secs)));
+    let (e, within, idle) = (|e: ureq::Error| e.to_string(), Some(Duration::from_secs(secs)), lines::idle(host_of(&to)));
     let mut res = if body.is_empty() {
-        agent(&to).run(agent(&to).configure_request(req.body(()).map_err(|e| e.to_string())?).timeout_global(within).build()).map_err(e)?
+        agent(&to).run(agent(&to).configure_request(req.body(()).map_err(|e| e.to_string())?).timeout_global(within).max_idle_age(idle).build()).map_err(e)?
     } else {
-        agent(&to).run(agent(&to).configure_request(req.body(body).map_err(|e| e.to_string())?).timeout_global(within).build()).map_err(e)?
+        agent(&to).run(agent(&to).configure_request(req.body(body).map_err(|e| e.to_string())?).timeout_global(within).max_idle_age(idle).build()).map_err(e)?
     };
     let head = res.headers().get(want).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let b = res.body_mut().with_config().limit(8 << 20).read_to_vec().map_err(e)?;
     Ok((res.status().as_u16(), head, b))
 }
 
-/// Bytes from..=to of a stream: (status, its whole length if told, the bytes). Thirty seconds for each read and no
+// a file asked for (`ask`, its redirects' history kept): from its start (`first`) always by its own address — an episode's
+// goes by its counters, and each time one's played or saved is theirs to count —, a later part of it where that led, not
+// round by there again (a release's comes by GitHub's own page at 0.23 s a piece); refused there: its own address, but
+// never after a "too many requests". `live`: a station's, always by its own
+fn straight(at: &str, first: bool, live: bool, ask: impl Fn(&str) -> Result<ureq::http::Response<ureq::Body>, String>) -> Result<ureq::http::Response<ureq::Body>, String> {
+    let led = if first || live { at.to_string() } else { lines::led(at) };
+    let mut res = ask(&led);
+    if led != at && !res.as_ref().is_ok_and(|r| matches!(r.status().as_u16(), 200 | 206 | 416 | 429)) {
+        lines::lost(at);
+        res = ask(at);
+    }
+    let res = reached(res)?;
+    if !live && matches!(res.status().as_u16(), 200 | 206) {
+        lines::went(at, ureq::ResponseExt::get_redirect_history(&res));
+    }
+    Ok(res)
+}
+
+/// Bytes from..=last of a stream: (status, its whole length if told, the bytes). Thirty seconds for each read and no
 /// limit on the whole, as open() has: a part coming slowly finishes instead of being thrown away and asked again.
-pub fn part(url: &str, from: u64, to: u64) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+pub fn part(url: &str, from: u64, last: u64) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+    part_in(url, from, last, 30, false)
+}
+
+/// part(), with `secs` for each read — and with `some`, a range that stops part-way (its host hangs up, or gives nothing for
+/// that long) is what came of it: its reader asks for the rest from there, on a new connection.
+pub fn part_in(url: &str, from: u64, last: u64, secs: u64, some: bool) -> Result<(u16, Option<u64>, Vec<u8>), String> {
     let at = at(url)?;
-    let res = agent(&at).get(&at).header("Range", format!("bytes={from}-{to}")).config().timeout_global(None).timeout_per_read(Some(Duration::from_secs(30))).build().call();
-    let mut res = reached(res.map_err(|e| e.to_string()))?;
+    let mut res = straight(&at, from == 0, false, |to| {
+        let r = agent(to).get(to).header("Range", format!("bytes={from}-{last}")).config();
+        r.timeout_global(None).timeout_per_read(Some(Duration::from_secs(secs))).max_idle_age(lines::idle(host_of(to))).save_redirect_history(true).build().call().map_err(|e| {
+            lines::doubt(host_of(to));
+            e.to_string()
+        })
+    })?;
     let code = res.status().as_u16();
     let head = |k: &str| res.headers().get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
     let total = head("content-range").and_then(|s| s.rsplit('/').next().and_then(|n| n.trim().parse().ok()));
     let total = if code == 200 { total.or(head("content-length").and_then(|n| n.parse().ok())) } else { total };
-    let b = res.body_mut().with_config().limit(64 << 20).read_to_vec().map_err(|e| e.to_string())?;
-    Ok((code, total, b))
+    let mut b = Vec::new();
+    let Err(e) = std::io::Read::read_to_end(&mut res.body_mut().with_config().limit(64 << 20).reader(), &mut b) else { return Ok((code, total, b)) };
+    lines::doubt(host_of(&lines::led(&at)));
+    if some && code == 206 && !b.is_empty() {
+        Ok((code, total, b))
+    } else {
+        Err(ureq::Error::from(e).to_string())
+    }
 }
 
 // ---------- the connection coming back (the page's "online" event) ----------
@@ -518,8 +904,15 @@ pub fn backs() -> u32 {
     BACKS.load(Relaxed)
 }
 
+/// Another network, and never offline between the two (a phone's Wi-Fi and its paid data): the lines made on the one
+/// before go nowhere.
+pub fn other() {
+    lines::forget();
+}
+
 /// The connection back (the system said so, or a test): counted, and the app woken to see it.
 pub fn back() {
+    lines::forget();
     BACKS.fetch_add(1, Relaxed);
     if let Some(wake) = WAKE.get() {
         wake();
@@ -593,14 +986,21 @@ fn routed(v4: &str, v6: &str) -> bool {
 
 /// A stream as its host answers it, its bytes read as they come (an episode's, passed straight through: stream.rs):
 /// the status, the headers that say what came — its length, its range, whether it takes ranges — and the bytes. Eight
-/// seconds to connect and thirty for each read, but no limit on the whole: it's read at the song's own pace.
-pub fn open(url: &str, range: Option<&str>) -> Result<(u16, Vec<(&'static str, String)>, impl std::io::Read), String> {
+/// seconds to connect and thirty for each read, but no limit on the whole: it's read at the song's own pace. `live`: a
+/// station's, which has no parts.
+pub fn open(url: &str, range: Option<&str>, live: bool) -> Result<(u16, Vec<(&'static str, String)>, impl std::io::Read), String> {
     let at = at(url)?;
-    let mut r = agent(&at).get(&at).header("Accept-Encoding", "identity"); // (its bytes as they are: its length is theirs)
-    if let Some(range) = range {
-        r = r.header("Range", range);
-    }
-    let res = reached(r.config().timeout_global(None).timeout_per_read(Some(Duration::from_secs(30))).build().call().map_err(|e| e.to_string()))?;
+    let ask = |to: &str| {
+        let mut r = agent(to).get(to).header("Accept-Encoding", "identity"); // (its bytes as they are: its length is theirs)
+        if let Some(range) = range {
+            r = r.header("Range", range);
+        }
+        r.config().timeout_global(None).timeout_per_read(Some(Duration::from_secs(30))).max_idle_age(lines::idle(host_of(to))).save_redirect_history(true).build().call().map_err(|e| {
+            lines::doubt(host_of(to));
+            e.to_string()
+        })
+    };
+    let res = straight(&at, range.is_none_or(|r| r.starts_with("bytes=0-")), live, ask)?;
     let head = ["content-length", "content-range", "accept-ranges"].into_iter().filter_map(|k| Some((k, res.headers().get(k)?.to_str().ok()?.to_string()))).collect();
     Ok((res.status().as_u16(), head, res.into_body().into_reader()))
 }
@@ -670,12 +1070,12 @@ mod tests {
     fn the_picked_song_first_and_old_words_never() {
         use std::sync::atomic::AtomicBool;
         use std::sync::Arc;
-        let gd = Arc::new((Mutex::new(Guard { front: 0, tokens: 0., at: Instant::now(), live: 0, until: None, probe: None }), Condvar::new()));
+        let gd = Arc::new((Mutex::new(Guard::new(0.)), Condvar::new()));
         let (changed, sent) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::new())));
         let ask = |name: &'static str, first: bool, can_go_stale: bool| {
             let (gd, changed, sent) = (gd.clone(), changed.clone(), sent.clone());
             std::thread::spawn(move || {
-                let go = || paced(&gd, &|| can_go_stale && changed.load(Relaxed), || Ok(sent.lock().unwrap().push(name)).map(|_| String::new()));
+                let go = || paced(&gd, LOOK, &|| can_go_stale && changed.load(Relaxed), || Ok(sent.lock().unwrap().push(name)).map(|_| String::new()));
                 if first { front(go) } else { go() }
             })
         };
@@ -694,13 +1094,136 @@ mod tests {
         assert_eq!(gd.0.lock().unwrap().front, 0);
     }
 
+    // searches refused: a song's stream is still asked for, and a check now and then sees when it's over — made for what
+    // someone picked, never for a lookup nobody waits for
+    #[test]
+    fn searches_and_streams_stop_by_themselves() {
+        let gd = (Mutex::new(Guard::new(BURST)), Condvar::new());
+        let ask = |what: usize, r: Result<String, String>| paced(&gd, what, &|| false, || r);
+        let yes = || Ok::<_, String>("{}".to_string());
+        assert_eq!(ask(LOOK, Err(LIMITED.into())), Err(LIMITED.into()));
+        assert_eq!((ask(LOOK, yes()), ask(PLAY, yes())), (Err(LIMITED.into()), yes()));
+        assert!(gd.0.lock().unwrap().closed(LOOK), "a song that played says nothing of the searches");
+        gd.0.lock().unwrap().probe[LOOK] = Instant::now().checked_sub(Duration::from_secs(9));
+        assert_eq!(behind(|| ask(LOOK, yes())), Err(LIMITED.into()));
+        assert_eq!((ask(LOOK, yes()), ask(LOOK, yes())), (yes(), yes()));
+        assert!(no(429, "{}") && no(403, "<html>") && !no(403, " {\"error\":{}}") && !no(200, "<html>"));
+    }
+
+    // what nobody's waiting for leaves room: a song picked while two lookups are out, and all the turns they may take are
+    // taken, goes at once
+    #[test]
+    fn lookups_leave_room_for_what_someone_picks() {
+        let gd = std::sync::Arc::new((Mutex::new(Guard::new(LEFT + 2.)), Condvar::new()));
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Arc::new(Mutex::new(wait));
+        let out: Vec<_> = (0..2)
+            .map(|_| {
+                let (gd, wait) = (gd.clone(), wait.clone());
+                std::thread::spawn(move || behind(|| paced(&gd, LOOK, &|| false, || wait.lock().unwrap().recv().map(|_| String::new()).map_err(|e| e.to_string()))))
+            })
+            .collect();
+        while gd.0.lock().unwrap().back < 2 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(gd.0.lock().unwrap().tokens < 1. + LEFT);
+        let t = Instant::now();
+        for _ in 0..3 {
+            assert_eq!(paced(&gd, PLAY, &|| false, || Ok(String::new())), Ok(String::new()));
+        }
+        assert!(t.elapsed() < Duration::from_millis(900), "{:?}", t.elapsed());
+        go.send(()).unwrap();
+        go.send(()).unwrap();
+        assert!(out.into_iter().all(|t| t.join().unwrap().is_ok()));
+        let g = gd.0.lock().unwrap();
+        assert_eq!((g.live, g.back), (0, 0));
+    }
+
+    // songs being saved leave two turns to one picked meanwhile, till the last of them is on its way
+    #[test]
+    fn songs_being_saved_leave_turns_to_one_picked() {
+        let gd = std::sync::Arc::new((Mutex::new(Guard::new(2.)), Condvar::new()));
+        LEAVE.store(2, Relaxed);
+        let (g, t) = (gd.clone(), Instant::now());
+        let saved = std::thread::spawn(move || saving(|| paced(&g, PLAY, &|| false, || Ok(String::new()))));
+        std::thread::sleep(Duration::from_millis(50));
+        for _ in 0..2 {
+            assert_eq!(front(|| paced(&gd, PLAY, &|| false, || Ok(String::new()))), Ok(String::new()));
+        }
+        assert!(t.elapsed() < Duration::from_millis(900) && !saved.is_finished(), "{:?}", t.elapsed());
+        LEAVE.store(0, Relaxed);
+        assert!(saved.join().unwrap().is_ok() && t.elapsed() < Duration::from_millis(2500), "{:?}", t.elapsed());
+    }
+
+    const K: (usize, f64, f64, f64) = (HOUR, REST, EACH, PER_MINUTE);
+
+    // under the ceiling a lookup goes whenever it's asked for; at 260 requests in the hour, of any kind, none till the
+    // oldest is an hour old — the app started again or not
+    #[test]
+    fn lookups_nobody_pressed_wait_for_the_hour() {
+        let (mut p, z) = (Pace::new(), 1e6);
+        for i in 0..120 {
+            p.asked(z + 1000. + f64::from(i)); // (played and searched)
+        }
+        for i in 120..HOUR {
+            assert_eq!(p.turn(z + 1100. + i as f64 / 2., K), Ok(()));
+        }
+        let kept = p.kept();
+        for mut p in [p, Pace { asked: kept["asked"].as_array().unwrap().iter().filter_map(Value::as_f64).collect(), ..Pace::new() }] {
+            assert_eq!((p.turn(z + 1300., K), p.asked.len()), (Err(3300.), HOUR));
+            assert_eq!((p.turn(z + 4600., K), p.turn(z + 4600., K), p.turn(z + 4601., K)), (Ok(()), Err(1.), Ok(())));
+            p.leave = z + 9000.; // (a list waiting to be read: from four fifths of it on none goes)
+            assert!(p.turn(z + 4602., K).is_err() && p.room(z + 4602., HOUR + 1).is_ok());
+            assert_eq!((p.room(z + 900., HOUR - 1), p.asked.len()), (Err(3600.), HOUR - 1), "a clock set back: they went just now");
+        }
+        // (a whole day of lookups asked for as fast as they go: never more than its most in any hour)
+        let (mut p, mut now, mut went) = (Pace::new(), 1e6, Vec::new());
+        while now < 1e6 + 86400. {
+            match p.turn(now, K) {
+                Ok(()) => went.push(now),
+                Err(wait) => now += wait,
+            }
+            now += 0.5;
+        }
+        assert!(went.windows(HOUR + 1).all(|w| w[HOUR] - w[0] >= 3600.) && went.len() > 23 * HOUR, "{}", went.len());
+    }
+
+    // refused: none for ten minutes, then one every 30 seconds for an hour, then as before; refused again, twice as long —
+    // forgotten after a day without one. All of it kept between runs
+    #[test]
+    fn a_refusal_rests_the_lookups_longer_each_time() {
+        let mut p = Pace::new();
+        let turn = |p: &mut Pace, at: f64| p.turn(1e6 + at, K).map_err(f64::round);
+        assert_eq!((turn(&mut p, -2.), turn(&mut p, -2.)), (Ok(()), Ok(())), "none refused yet: no pace of its own");
+        p.refused(1e6, REST);
+        assert_eq!(turn(&mut p, 10.), Err(590.));
+        p.refused(1e6 + 500., REST); // (what someone played, refused still)
+        assert_eq!(turn(&mut p, 1000.), Err(100.));
+        let k = p.kept();
+        let n = |x: &str| k[x].as_f64().unwrap();
+        p = Pace { took: n("took"), until: n("until"), last: n("last"), times: n("times") as u32, ..p };
+        assert_eq!((turn(&mut p, 1130.), turn(&mut p, 1131.), turn(&mut p, 1160.)), (Ok(()), Err(29.), Ok(())), "one every 30 seconds");
+        assert!(p.slow(1e6 + 4690., REST) && !p.slow(1e6 + 4701., REST));
+        assert_eq!((turn(&mut p, 4701.), turn(&mut p, 4701.)), (Ok(()), Ok(())), "an hour later, as before");
+        p.refused(1e6 + 5000., REST);
+        assert_eq!(p.room(1e6 + 5000., HOUR), Err(1200.));
+        p.refused(1e6 + 7000., REST);
+        assert_eq!(p.room(1e6 + 7000., HOUR), Err(2400.));
+        for i in 0..9 {
+            p.refused(1e6 + 40000. * f64::from(i + 1), REST);
+        }
+        assert_eq!(p.room(1e6 + 360000., HOUR), Err(REST_MOST));
+        p.refused(1e6 + 460000., REST);
+        assert_eq!(p.room(1e6 + 460000., HOUR), Err(600.));
+    }
+
     // a hung request is asked once more, after the page's wait, and the second's answer is taken
     #[test]
     fn a_hung_request_asked_again() {
         use std::sync::atomic::AtomicU32;
         let n = std::sync::Arc::new(AtomicU32::new(0));
         let (m, t) = (n.clone(), Instant::now());
-        let r = raced(2, move |head| {
+        let r = raced("", 2, move |head| {
             if m.fetch_add(1, Relaxed) == 0 {
                 std::thread::sleep(Duration::from_secs(5));
                 return Err("late".into());
@@ -710,7 +1233,7 @@ mod tests {
         });
         assert_eq!((r, n.load(Relaxed)), (Ok("second".to_string()), 2));
         assert!(t.elapsed() >= Duration::from_millis(900) && t.elapsed() < Duration::from_millis(1800), "{:?}", t.elapsed());
-        assert_eq!((patience(0, &[]).as_millis(), patience(1, &[100; 5]).as_millis(), patience(1, &[900; 5]).as_millis(), patience(2, &[9000; 5]).as_millis()), (1500, 1200, 2700, 2250));
+        assert_eq!((patience(0, &[]).as_millis(), patience(1, &[100; 5]).as_millis(), patience(1, &[900; 5]).as_millis(), patience(2, &[9000; 5]).as_millis()), (1500, 700, 2700, 2250));
     }
 
     #[test]
@@ -741,7 +1264,11 @@ mod tests {
 pub fn open_stream(url: &str, range: &str) -> Result<(u16, Vec<(&'static str, String)>, impl std::io::Read), String> {
     let at = at(url)?;
     let r = agent(&at).get(&at).header("Accept-Encoding", "identity").header("Range", range);
-    let res = reached(r.config().timeout_global(None).timeout_per_read(Some(Duration::from_secs(10))).build().call().map_err(|e| e.to_string()))?;
+    let res = r.config().timeout_global(None).timeout_per_read(Some(Duration::from_secs(10))).max_idle_age(lines::idle(host_of(&at))).build().call();
+    let res = reached(res.map_err(|e| {
+        lines::doubt(host_of(&at));
+        e.to_string()
+    }))?;
     let head = ["content-length", "content-range", "accept-ranges"].into_iter().filter_map(|k| Some((k, res.headers().get(k)?.to_str().ok()?.to_string()))).collect();
     Ok((res.status().as_u16(), head, res.into_body().into_reader()))
 }

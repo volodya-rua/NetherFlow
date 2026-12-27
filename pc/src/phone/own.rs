@@ -24,7 +24,7 @@ const ROWS: &[(&str, &[&str], &str, &str)] = &[
 #[derive(Default)]
 pub struct Own {
     auto: bool,  // (Android Auto running)
-    bt: String,  // (the Bluetooth the sound goes to: its name)
+    pub bt: String, // (the Bluetooth the sound goes to: its name)
     pub notes: bool, // (it lets the app notify)
     alone: bool, // (the phone lets the app open by itself: "Display over other apps")
     pub car: bool,
@@ -46,19 +46,22 @@ impl App {
 
     /// Settings' own of its section `n`: after the computer's there.
     pub(super) fn own_rows(&self, n: &str) -> Vec<Value> {
-        let row = |n: &str| ROWS.iter().find(|r| r.0 == n).map_or(Value::Null, |r| json!({ "k": "choice", "t": r.0, "s": r.2, "cur": self.own(n), "opts": r.1, "do": format!("own:{n}") }));
+        let row = |n: &str| ROWS.iter().find(|r| r.0 == n).map_or(Value::Null, |r| json!({ "k": "choice", "t": r.0, "s": if tv() { r.2.replace(", on the widget too", "").replace("Bluetooth, a cable or Android Auto", "Bluetooth or a cable") } else { r.2.into() }, "cur": self.own(n), "opts": r.1, "do": format!("own:{n}") }));
         let ask = |t: &str, s: &str, w: &str| json!({ "k": "btns", "t": t, "s": s, "items": [{ "t": w, "do": format!("own:{t}={w}") }] });
         match n {
             "Basics" => return vec![row(SIZE)],
-            "Lyric extras" => return vec![row(ROWS[0].0)],
+            "Lyric extras" if !tv() => return vec![row(ROWS[0].0)], // (a TV has no lock screen)
             // (home's two: the computer's one row, "Home", said as each by itself)
             "Home" => {
                 let pick = self.home_rows();
                 let two = [("Recently played", "The songs you played last, at the foot of home.", "ongs"), ("Albums", "The albums you opened last, before those songs.", "lbums")];
                 let mut b = two.map(|(t, s, w)| json!({ "k": "choice", "t": t, "s": s, "cur": if pick.contains(w) { "On" } else { "Off" }, "opts": ["On", "Off"], "do": format!("own:{t}") })).to_vec();
-                b.push(ask("Home-screen widget", "The song and its buttons on your home screen.", "Add"));
+                if !tv() {
+                    b.push(ask("Home-screen widget", "The song and its buttons on your home screen.", "Add"));
+                }
                 return b;
             }
+            "Car" if tv() => return vec![row("Play when connected")], // (no car, nothing to turn a wheel with)
             "Car" => {}
             _ => return Vec::new(),
         }
@@ -157,7 +160,7 @@ impl App {
         if carried {
             self.act(ctx, Act::Toggle);
         }
-        if added == "bt" && !bt.is_empty() && !auto && cars[&bt].is_null() && !self.phone.own.asked.contains(&bt) {
+        if !tv() && added == "bt" && !bt.is_empty() && !auto && cars[&bt].is_null() && !self.phone.own.asked.contains(&bt) {
             self.toast = Some((format!("Connected to {bt} | Your car? Settings › Car"), self.t, self.t + 6.));
             self.phone.own.asked.push(bt);
         } else if carried && !noted {
@@ -175,6 +178,12 @@ impl App {
     /// The line for the lock screen and the widget now; in the car the singer, not a line to read.
     pub(super) fn own_line(&self) -> String {
         if self.own(ROWS[0].0) == "On" && !self.phone.own.car { self.lyrics_line().trim().to_string() } else { String::new() }
+    }
+
+    /// How long till that line is the next one: out of sight the app wakes then (android.rs). None: nothing to wake for.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(crate) fn phone_next_line(&self) -> Option<std::time::Duration> {
+        self.lyrics_next_line().filter(|_| self.own(ROWS[0].0) == "On" && !self.phone.own.car)
     }
 }
 

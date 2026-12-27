@@ -2,8 +2,10 @@
 package io.github.volodya_rua.netherflow
 
 import android.content.Context
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
@@ -43,6 +45,7 @@ class Leaf(val t: String, val of: String, val l: List<Block>, val high: Float)
 class Fit { var h by mutableStateOf<(() -> Float)?>(null) }
 
 private val STRIP = 45.dp
+private val STILL = Near(-1f) // (the pages, never moved to show what a TV's remote is on)
 val LEAF_ROOM = PaddingValues(top = 4.dp, bottom = 12.dp)
 
 // A style's letter — all as wide as each other, in the app's mono faces — and its lines, measured once: what a page holds
@@ -99,7 +102,7 @@ private fun Density.high(b: Block, w: Float, n: Int, t: Types): Float {
         "grid" -> rows(n) * ((w - d(22) * (n - 1)) / n + d(78))
         "songs" -> b.items.size * d(55)
         "input" -> d(64)
-        "eq" -> d(268)
+        "eq" -> d(if (Core.tv) 228 else 268)
         "colour" -> d(156)
         "line" -> d(1)
         "gap" -> d(14)
@@ -138,7 +141,7 @@ private fun Density.leaves(l: List<Block>, w: Float, h: Float, n: Int, t: Types,
         val bits = if (by == 0) listOf(b) else b.items.chunked(by).map { b.copy(items = it) }
         for (x in bits) {
             val a = high(x, w, n, t)
-            if (part.isEmpty() || room.last() + a > h) { part.add(ArrayList()); room.add(0f) }
+            if (part.isEmpty() || room.last() + a > h && !(Core.tv && x.k == "eq")) { part.add(ArrayList()); room.add(0f) } // (a TV: the curve under its presets, scrolled to — 1.6.5's)
             val p = part.last()
             if (by > 0 && p.isNotEmpty() && p.last().k == b.k && p.last().go == b.go && p.last().t == b.t) p[p.lastIndex] = b.copy(items = p.last().items + x.items) else p.add(x)
             room[room.lastIndex] += a
@@ -193,7 +196,8 @@ fun Slides(p: Page, w: Dp, h: Dp, over: Dp, n: Int, fit: Fit, modifier: Modifier
         LaunchedEffect(Unit) { delay(700); near = 1 }
         Column(modifier) {
             Strip(l.map { it.t }, pager, w, strip)
-            HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = near, verticalAlignment = Alignment.Top, key = { it },
+            val spec = LocalBringIntoViewSpec.current
+            CompositionLocalProvider(LocalBringIntoViewSpec provides if (Core.tv) STILL else spec) { HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = near, verticalAlignment = Alignment.Top, key = { it },
                 flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = spring(1f, 900f, 1f))) { i ->
                 // (a page beside the one seen is made as the slide has come to rest, one side after the other: made in the
                 // middle of it, it held the finger's own pictures up; one slid to sooner than that, at once)
@@ -202,10 +206,20 @@ fun Slides(p: Page, w: Dp, h: Dp, over: Dp, n: Int, fit: Fit, modifier: Modifier
                 if (!made) LaunchedEffect(Unit) {
                     snapshotFlow { pager.isScrollInProgress }.collectLatest { if (!it) { delay(if (i > pager.currentPage) 60 else 160); made = true } }
                 }
-                if (made || seen) LazyColumn(Modifier.fillMaxSize().then(bitwise()), contentPadding = LEAF_ROOM) { blocks(l[i % m].l, n) }
-            }
+                if (made || seen) {
+                    val list = rememberLazyListState()
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides spec) { LazyColumn(Modifier.fillMaxSize().then(bitwise()).scrolls(list), list, LEAF_ROOM) { blocks(l[i % m].l, n) } }
+                }
+            } }
         }
     }
+}
+
+// (a TV: the open page's name has the remote, left and right turn the pages)
+@Composable
+private fun turns(pager: PagerState): Modifier {
+    val scope = rememberCoroutineScope()
+    return Modifier.ring(8.dp, 5.dp).spot(wide = true, arrow = { x, _, _ -> x != 0 && true.also { if (abs(pager.targetPage - pager.currentPage) < 2) { val to = pager.targetPage + x; scope.launch { pager.animateScrollToPage(to) } } } }) {}
 }
 
 // The names of the pages: the one before, this one with its line, the next; a dot for each.
@@ -222,7 +236,7 @@ private fun Strip(l: List<String>, pager: PagerState, across: Dp, show: String =
         Row(Modifier.requiredWidth(w * 5).graphicsLayer { translationX = -pager.currentPageOffsetFraction * w.toPx() }) {
             for (d in -2..2) {
                 val k = { (1f - abs(d - pager.currentPageOffsetFraction)).coerceIn(0f, 1f) }
-                Box(Modifier.width(w).height(34.dp).graphicsLayer { alpha = ((half - w * abs(d - pager.currentPageOffsetFraction)) / 40.dp).coerceIn(0f, 1f) }.tap(on = d != 0) { scope.launch { pager.animateScrollToPage(pager.currentPage + d) } }, Alignment.Center) { // (the open page's own name: no press)
+                Box(Modifier.width(w).height(34.dp).graphicsLayer { alpha = ((half - w * abs(d - pager.currentPageOffsetFraction)) / 40.dp).coerceIn(0f, 1f) }.then(if (Core.tv) (if (d == 0) turns(pager) else Modifier) else Modifier.tap(on = d != 0) { scope.launch { pager.animateScrollToPage(pager.currentPage + d) } }), Alignment.Center) { // (the open page's own name: no press)
                     Caps(l[(pager.currentPage + d).mod(m)], Modifier.wrapContentWidth(unbounded = true).drawBehind {
                         val x = k(); if (x > 0f) drawRoundRect(pal.a(x), Offset(0f, size.height + 2.dp.toPx()), Size(size.width, 2.dp.toPx()), CornerRadius(1.dp.toPx()))
                     }, 10.5.sp, ls = 0.1f, color = { lerp(pal.ink(0.5f), pal.a, k()) })
@@ -230,7 +244,7 @@ private fun Strip(l: List<String>, pager: PagerState, across: Dp, show: String =
             }
         }
     }
-    Spacer(Modifier.fillMaxWidth().padding(top = 3.dp).height(8.dp).drawBehind {
+    Spacer(Modifier.fillMaxWidth().then(if (Core.tv && show == "Dots only") turns(pager) else Modifier).padding(top = 3.dp).height(8.dp).drawBehind {
         if (show == "Names only") return@drawBehind
         val gap = minOf(9.dp.toPx(), (size.width - 24.dp.toPx()) / m); val x = size.width / 2 - gap * (m - 1) / 2
         for (i in 0 until m) drawCircle(if (i == pager.currentPage % m) pal.a else pal.ink(0.22f), (if (i == pager.currentPage % m) 2.3f else 1.8f).dp.toPx(), Offset(x + i * gap, size.height / 2))

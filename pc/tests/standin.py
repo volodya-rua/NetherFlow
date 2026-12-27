@@ -15,7 +15,7 @@
 #   crystal          many songs, three artists, albums: every block of the results
 #   cristal cleer    a misspelling: nothing in the catalogue, YouTube Music says "crystal clear"
 #   nointernet       every source fails (HTTP 500)
-#   robotcheck       YouTube answers with its "unusual traffic" page
+#   robotcheck       YouTube answers with its "unusual traffic" page (all it's asked: the file yt-refuse)
 # and by song: "Paper Moons" has an upload that's gone, "Harbour Lights" one behind an age check (the app never
 # passes one: both fall back to the 30-second preview).
 import http.server, json, math, random, struct, sys, threading, time, urllib.parse, zlib, os
@@ -73,6 +73,9 @@ def itunes(path, q):
             out = [artist(i)] + [album(a) for a in ALBUMS if ALBUMS[a][1] == i] if i in ARTISTS else []
         else:
             out = [album(i)] + [song(s, n + 1) for n, s in enumerate(x for x in SONGS if x[2] == i)] if i in ALBUMS else []
+    elif "," in entity:  # (songs, artists and albums by one question, as Apple's search answers one)
+        out = [x for e in entity.split(",") for x in itunes(path, {**q, "entity": e, "limit": {"song": str(limit), "album": "10"}.get(e, "8")})["results"]]
+        return {"resultCount": len(out), "results": out}
     elif entity == "musicArtist":
         out = [artist(a) for a in ARTISTS if has(ARTISTS[a][0], term)]
     elif entity == "album":
@@ -100,7 +103,7 @@ def ytm_search(query):
     fixed = FIXES.get(" ".join(words(query)))
     term = fixed or query
     items = [ytm_item(vid_of(s[0]), s[1], ARTISTS[ALBUMS[s[2]][1]][0], ALBUMS[s[2]][0], s[3]) for s in SONGS if has(s[1] + " " + ARTISTS[ALBUMS[s[2]][1]][0], term)][:6]
-    items += [ytm_item(*y) for y in YTM_ONLY + (YTM_MORE if more_ytm() else []) if has(y[1] + " " + y[2], term)]
+    items += [ytm_item(*y) for y in YTM_ONLY + (YTM_MORE if more_ytm() else []) + [y for x in EXTRA if hasattr(x, "ytm") for y in x.ytm(term)] if has(y[1] + " " + y[2], term)]
     shelf = [{"musicShelfRenderer": {"contents": items}}]
     if fixed:
         shelf.insert(0, {"itemSectionRenderer": {"contents": [{"showingResultsForRenderer": {"correctedQuery": {"runs": [{"text": fixed}]}}}]}})
@@ -120,12 +123,46 @@ PICS = {}
 PIC_N = [0]
 
 
+def youtubes(data):  # (an MP4 in pieces with the edit list YouTube's own have, which Windows' reader takes for the song's end; its index at the end, now 36 bytes off, left out)
+    d = bytearray(data[:data.index(b"mfra") - 4])
+    for box in (b"moov", b"trak"):
+        i = d.index(box) - 4
+        d[i:i + 4] = (int.from_bytes(d[i:i + 4], "big") + 36).to_bytes(4, "big")
+    i = d.index(b"tkhd") - 4
+    i += int.from_bytes(d[i:i + 4], "big")
+    d[i:i] = struct.pack(">I4sI4s5I", 36, b"edts", 28, b"elst", 0, 1, 100 * 44100, 1600, 1 << 16)
+    return bytes(d)
+
+
 def knob(name, kind=float):  # (a value in the file `name` beside the port file; none: 0, or "")
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), name)) as f:
             return kind(f.read().strip() or kind())
     except (OSError, ValueError):
         return kind()
+
+
+ASKED = [0, 0.0]  # (requests to YouTube since yt-most was there, and when it first refused one)
+
+
+def refused():  # (yt-most beside the port file, "<n> <seconds>": YouTube answers n requests, then refuses this connection for so long — smoke-many.sh)
+    n, _, secs = knob("yt-most", str).partition(" ")
+    with LOCK:
+        ASKED[0] = ASKED[0] + 1 if n else 0
+        if not n or ASKED[0] <= int(n):
+            return False
+        ASKED[1] = time.time() if ASKED[0] == int(n) + 1 else ASKED[1]
+        return time.time() < ASKED[1] + float(secs)
+
+
+IDS = [0]  # (visitor ids given since vis-stale was there)
+
+
+def visitor():  # (vis-stale beside the port file, "<n>": the first n ids given aren't trusted by the streams' host, as about one new id in four wasn't on 27 Dec)
+    n = knob("vis-stale", int)
+    with LOCK:
+        IDS[0] = IDS[0] + 1 if n else 0
+        return "Stale%d%%3D%%3D" % IDS[0] if IDS[0] and IDS[0] <= n else "StandInVisitor%3D%3D"
 
 
 def picture(seed, n=160):  # a cover that isn't one: two colours across it and a lighter disc, as a PNG
@@ -206,6 +243,7 @@ def tune(secs=20, rate=22050):  # a made-up tune, as a WAV (make_tune.sh: what t
 
 
 MEDIA = {}  # (a format's number: its bytes, its kind)
+YT140 = [b""]  # (format 140 as YouTube's host has it: youtubes)
 LAST = [time.time()]
 LOG = [None]
 LOCK = threading.Lock()
@@ -238,6 +276,51 @@ def slow_ytm():  # (the seconds in ytm-slow beside the port file: YouTube Music'
 
 
 CUTOFF = os.environ.get("NETHERFLOW_CUTOFF") == "1"
+
+# STANDIN_REAL=1: each answer as late, and its bytes as slow, as the real internet's were from one PC on 27 Dec 2026
+# (measured with a few requests; Wi-Fi, about 90 Mbit/s): how fast a thing is, timed with nobody's servers asked.
+# STANDIN_IDLE: for how many seconds the app keeps a connection for its host's next request (net.rs) — older, or more at
+# once than are kept, and connecting is waited for again. STANDIN_AHEAD=<hosts, by commas>: connected to ahead of time.
+REAL = os.environ.get("STANDIN_REAL") == "1"
+IDLE = float(os.environ.get("STANDIN_IDLE") or 15)
+WAITS = [  # (the host's end, in its path, seconds to connect, an answer's least and most seconds)
+    ("itunes.apple.com", "/lookup", 0.34, 0.35, 0.55), ("itunes.apple.com", "", 0.34, 0.6, 1.25),
+    ("music.youtube.com", "suggestions", 0.14, 0.12, 0.19), ("music.youtube.com", "/browse", 0.14, 0.6, 0.9), ("music.youtube.com", "", 0.14, 0.34, 0.40),
+    ("www.youtube.com", "/player", 0.12, 0.12, 0.16), ("www.youtube.com", "/visitor_id", 0.12, 0.09, 0.12), ("www.youtube.com", "", 0.12, 0.5, 0.9),
+    ("googlevideo.com", "", 0.11, 0.022, 0.03), ("api.audius.co", "/search", 0.08, 1.15, 1.3), ("mzstatic.com", "", 0.06, 0.02, 0.05), ("ytimg.com", "", 0.06, 0.02, 0.05), ("googleusercontent.com", "", 0.06, 0.02, 0.05),
+    ("amp-api.music.apple.com", "", 0.2, 0.3, 0.45), ("music.apple.com", "/assets/", 0.2, 0.5, 0.9), ("music.apple.com", "", 0.2, 1.2, 2.0),  # (lists' pages: standin_bridge.py adds each song's)
+    ("open.spotify.com", "/embed/", 0.12, 0.25, 0.5), ("open.spotify.com", "", 0.12, 0.15, 0.3), ("spotifycdn.com", "", 0.06, 0.05, 0.15), ("api-partner.spotify.com", "", 0.12, 0.25, 0.4),
+    ("", "", 0.25, 0.2, 0.45),  # (any other: a lyric service's, say)
+]
+LINE, EACH = 11e6, 6.5e6  # (bytes a second: the whole line's, one connection's)
+KEPT, SENT = {}, [0.0]  # (each host's connections, when each was last used; till when the line is taken)
+
+
+def connected(host, path):  # the wait before an answer's first byte; its connection is one more kept once it's answered
+    _, _, new, least, most = next(w for w in WAITS if host.endswith(w[0]) and w[1] in path)
+    now, had = time.time(), False
+    with LOCK:
+        k = KEPT.setdefault(host, [now] * 2 if host in (os.environ.get("STANDIN_AHEAD") or "").split(",") else [])
+        k[:] = [t for t in k if now - t < IDLE][-3:]
+        if k:
+            k.pop()
+            had = True
+    time.sleep((0 if had else new) + random.uniform(least, most))
+
+
+class Slowly:  # (bytes written at the line's pace, shared by all that write at once)
+    def __init__(self, f):
+        self.f, self.t = f, time.time()
+
+    def write(self, b):
+        for i in range(0, len(b), 32768):
+            p = b[i:i + 32768]
+            with LOCK:
+                SENT[0] = max(SENT[0], time.time()) + len(p) / LINE
+                at = SENT[0]
+            self.t = max(self.t, time.time() - 0.02) + len(p) / EACH
+            time.sleep(max(0, max(at, self.t) - time.time()))
+            self.f.write(p)
 # each part's own hosts: a file tests/standin_<part>.py beside this one, with route(h, me, host, path, q, sent, body) —
 # it answers with h.answer(...) and returns True, or returns None for what isn't its own. `me` is this file (its
 # SONGS, ARTISTS, ALBUMS, MEDIA, words, has, vid_of...); `sent`: a JSON body read, `body`: the bytes as they came
@@ -265,6 +348,11 @@ class H(http.server.BaseHTTPRequestHandler):
         for k, v in more:
             self.send_header(k, v)
         self.end_headers()
+        if REAL:
+            Slowly(self.wfile).write(body)
+            with LOCK:
+                KEPT.setdefault(getattr(self, "real_host", ""), []).append(time.time())
+            return
         self.wfile.write(body)
 
     def do_GET(self):
@@ -286,9 +374,14 @@ class H(http.server.BaseHTTPRequestHandler):
         if LOG[0]:
             with LOCK, open(LOG[0], "a", encoding="utf-8") as f:
                 f.write("%s %s%s %s %s\n" % (self.command, host, path, json.dumps(q, ensure_ascii=False) if q else "", said))
+        if REAL:
+            self.real_host = host
+            connected(host, path)
         term = " ".join(words(q.get("term") or q.get("search_query") or said))
         if "nointernet" in term:
             return self.answer(500, "no")
+        if host.endswith("youtube.com") and refused():
+            return self.answer(429, SORRY, "text/html; charset=utf-8")
         if host == "itunes.apple.com" and (q.get("media") == "podcast" or "/rss/toppodcasts/" in path):  # (Apple's podcast directory: standin_shows.py)
             for extra in EXTRA:
                 if extra.route(self, sys.modules[__name__], host, path, q, sent, body):
@@ -304,18 +397,31 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.answer(302, "", "text/plain", [("Location", "http://%s/release-assets.githubusercontent.com/%s" % (self.headers["Host"], path.rsplit("/", 1)[1]))])
         if host == "release-assets.githubusercontent.com":
             return big(self, path[1:])
-        if host.endswith("youtube.com") and "robotcheck" in term:
+        # (yt-refuse beside the port file: YouTube refuses this connection while it's there — "all" it asks, or "search", its
+        # searches and lists alone, the songs' streams still answered; "pages": it answers a list's next pages with an
+        # error of its own)
+        no = knob("yt-refuse", str) if host.endswith("youtube.com") else ""
+        if no == "pages" and sent.get("continuation"):
+            return self.answer(503, json.dumps({"error": {"code": 503, "message": "The service is currently unavailable."}}))
+        if host.endswith("youtube.com") and "robotcheck" in term or no == "all" or no == "search" and not path.endswith(("/player", "/visitor_id")):
             return self.answer(429, SORRY, "text/html; charset=utf-8")
         if host == "music.youtube.com" and path.endswith("/search"):
             time.sleep(slow_ytm())
-            return self.answer(200, json.dumps(ytm_search(said)))
+            own = next((r for x in EXTRA if hasattr(x, "searched") for r in [x.searched(sys.modules[__name__], said)] if r), None)  # (a part's own: standin_many.py's)
+            return self.answer(200, json.dumps(own or ytm_search(said)))
         if host == "music.youtube.com" and path.endswith("/get_search_suggestions"):
-            guess = [s[1] for s in SONGS if has(s[1], said)][:8]
-            return self.answer(200, json.dumps({"contents": [{"searchSuggestionsSectionRenderer": {"contents": [{"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": g.lower()}]}}} for g in guess]}}]}))
+            guess = [s for s in SONGS if has(s[1], said)][:8]
+            col = lambda runs: {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": runs}}}
+            by = lambda s: ARTISTS[ALBUMS[s[2]][1]][0]
+            # (and the songs it would play, as the real one has them: no lengths, "Song • artist • plays", an album's column)
+            play = [{"musicResponsiveListItemRenderer": {"flexColumns": [col([{"text": s[1], "navigationEndpoint": {"watchEndpoint": {"videoId": vid_of(s[0])}}}]), col([{"text": "Song"}, {"text": " • "}, {"text": by(s)}, {"text": " • "}, {"text": "%dM plays" % s[3]}]), col([{"text": ALBUMS[s[2]][0]}])],
+                                                             "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/%s=w120-h120-l90-rj" % vid_of(s[0])}]}}}}} for s in guess[:3]]
+            parts = [[{"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": s[1].lower()}]}}} for s in guess], play]
+            return self.answer(200, json.dumps({"contents": [{"searchSuggestionsSectionRenderer": {"contents": p}} for p in parts if p]}))
         if host == "www.youtube.com" and path == "/results":
             return self.answer(200, yt_page(q.get("search_query", "")), "text/html; charset=utf-8")
         if host == "www.youtube.com" and path.endswith("/visitor_id"):
-            return self.answer(200, json.dumps({"responseContext": {"visitorData": "StandInVisitor%3D%3D"}}))
+            return self.answer(200, json.dumps({"responseContext": {"visitorData": visitor()}}))
         if host == "www.youtube.com" and path.endswith("/player"):
             vid = sent.get("videoId", "")
             if vid.startswith("agegate"):
@@ -330,19 +436,28 @@ class H(http.server.BaseHTTPRequestHandler):
             # (a visitor id YouTube stopped trusting — tests/smoke-playreal.sh's "Stale…", as a 7-day-old one was on 12 Dec:
             # its addresses say so, and serve the first megabyte only; "StaleVideo…": a music video's only, the sound's as usual)
             vis = str(sent.get("context", {}).get("client", {}).get("visitorData", ""))
+            if vis.startswith("Robot"):  # (one YouTube asks to confirm it's no robot, as it does an id some days old)
+                return self.answer(200, json.dumps({"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you\u2019re not a bot"}}))
             stale = "&vis=stale" if vis.startswith("Stale") else ""
             more = [dict(f, url=f["url"] + stale) for f in more]
             stale = "" if vis.startswith("StaleVideo") else stale
-            fmt = lambda itag: {"itag": itag, "url": "https://rr1---sn-standin.googlevideo.com/videoplayback?id=%s&itag=%d%s" % (vid, itag, stale), "mimeType": MEDIA[itag][1], "bitrate": 96000, "contentLength": str(len(MEDIA[itag][0])), "approxDurationMs": str(secs * 1000), "loudnessDb": 1.5}
-            return self.answer(200, json.dumps({"playabilityStatus": {"status": "OK"}, "videoDetails": {"videoId": vid, "lengthSeconds": str(secs)}, "streamingData": {"expiresInSeconds": "21600", "adaptiveFormats": [fmt(i) for i in sorted(MEDIA)] + more}}))
+            fmt = lambda itag: {"itag": itag, "url": "https://rr1---sn-standin.googlevideo.com/videoplayback?id=%s&itag=%d%s" % (vid, itag, stale), "mimeType": MEDIA[itag][1], "bitrate": 96000, "contentLength": str(len(YT140[0] if itag == 140 else MEDIA[itag][0])), "approxDurationMs": str(secs * 1000), "loudnessDb": 1.5}
+            only = [140] if knob("mp4-only") else sorted(MEDIA)  # (mp4-only beside the port file: songs YouTube has no Opus of — smoke-playreal.sh)
+            return self.answer(200, json.dumps({"playabilityStatus": {"status": "OK"}, "videoDetails": {"videoId": vid, "lengthSeconds": str(secs)}, "streamingData": {"expiresInSeconds": "21600", "adaptiveFormats": [fmt(i) for i in only] + more}}))
         if host.endswith(".googlevideo.com") or host == "audio-ssl.itunes.apple.com":
             # a song's stream, the part asked for (a megabyte at a time, as the app asks); a preview: the AAC one
             own = [m for x in EXTRA if hasattr(x, "media") for m in [x.media(q)] if m]  # (a part's own: standin_mv.py's video)
             data, kind = own[0] if own else MEDIA[int(q.get("itag", 140)) if int(q.get("itag", 140)) in MEDIA else sorted(MEDIA)[0]]
+            if not own and q.get("itag") == "140" and host.endswith(".googlevideo.com"):
+                data = YT140[0]
+            if host == "audio-ssl.itunes.apple.com" and os.environ.get("STANDIN_PREVIEW"):  # (a file laid out as Apple's previews are: its index at its start)
+                data = open(os.environ["STANDIN_PREVIEW"], "rb").read()
             if own and slow_mv():  # (each part of the music video as long in coming as the real internet's)
                 time.sleep(slow_mv())
             kind = kind.split(";")[0]
             rng = self.headers.get("Range", "")
+            if q.get("id", "").startswith("toomany"):  # (a stream's host saying "too many requests": smoke-playreal.sh)
+                return self.answer(429, b"", "text/plain")
             if q.get("vis") == "stale" or CUTOFF:
                 # (as the real one did, 12 Dec: an address given to a visitor id it stopped trusting serves the first
                 # megabyte of the stream only — a part reaching its last byte or past it is a 403, in ~20 ms; a 256 KB
@@ -393,6 +508,8 @@ if __name__ == "__main__":
     for itag, name, kind in [(251, "tune.webm", 'audio/webm; codecs="opus"'), (140, "tune.m4a", 'audio/mp4; codecs="mp4a.40.2"')]:
         if os.path.exists(os.path.join(here, name)):
             MEDIA[itag] = (open(os.path.join(here, name), "rb").read(), kind)
+    if 140 in MEDIA:
+        YT140[0] = youtubes(MEDIA[140][0])
     if not MEDIA:
         sys.exit("the stand-in has no tune.webm or tune.m4a beside it: make_tune.sh makes them")
     if 251 in MEDIA:  # (Normal's and Data saver's streams, as YouTube has them beside 251: the same Opus file, numbered 250 and 249)

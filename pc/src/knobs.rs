@@ -84,7 +84,8 @@ pub const fn row(label: &'static str, today: &'static str) -> Knob {
 pub fn today(k: &Knob) -> &'static str {
     match k.label {
         "Home" if crate::phone::on() => "Songs",
-        "Song parts" if crate::phone::on() => "Off",
+        "Song parts" if crate::phone::on() && !crate::phone::tv() => "Off",
+        "Hide controls" if crate::phone::tv() => "On",
         _ => k.today,
     }
 }

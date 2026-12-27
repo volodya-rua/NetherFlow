@@ -11,9 +11,13 @@ go "library,xkept:0,look,look,xsave,look" 4 'explore list Crystal Clear | Album 
 # its dots fading in) and the new line's words blurred as they come in — drawn on, nothing falls over
 go "find:crystal,look,look,look,result:0,look,look,look,look,seek:0.205,look,look,look" 6.5 'line 3 "Nothing here will ever be the same" | shows lines' 'line 4 "Crystal clear, crystal clear" | shows lines'
 # The rows' lyrics marks (the page's .lyb), an album's songs looked up as they show: Lyrics (timed lines, or word timing
-# elsewhere), Unsynced lyrics (plain words only), No lyrics (none anywhere)
+# elsewhere), Unsynced lyrics (plain words only), No lyrics (none anywhere) — a song a search showed by its upload first
+# keeps the mark it was given then, under that upload's id: not asked again (lyrics.rs, lyrics_mark)
 go "search,type:testers,look,look,look,look,artist:0,look,look,album:0,look,look,look,look,look" 7 \
-    'lyrics marks 1001 synced | 1002 plain | 1003 plain | 1004 none | 1005 synced'
+    '   lyrics marks '
+for m in '1001 synced' '1002 plain' '1003 plain' '1004 none' '1005 synced'; do
+    grep '^   lyrics marks ' "$T/log" | tail -n 1 | grep -qE "(marks|[|]) (yt:vid0000)?$m" || { echo "FAILED, run $n: a row's lyrics mark isn't \"$m\""; grep '^   lyrics marks ' "$T/log" | tail -n 1; exit 1; }
+done
 # Imported playlists kept in sync (in a profile of their own): a list imported, then — a day on, as its record is made to
 # say, two of its songs new in it since (out of what was read then, and of the playlist) and one taken out here — read
 # again by the pass that looks after imported lists: the two added, said so, the one taken out stays out. As imported
@@ -34,7 +38,7 @@ for p in s["netherflow.library"]["playlists"]:
 json.dump(s, open(f, "w", encoding="utf-8"))
 EOF
 }
-go "import:https://open.spotify.com/playlist/roadsongs0000000000000,look,look,look,look" 3.5 'bridge said Imported Road songs: 30 songs, ready to play'
+go "import:https://open.spotify.com/playlist/roadsongs0000000000000,look,look,look,look" 3.5 'bridge said Road songs: 30 of 30 songs are in'
 day_on
 go "importauto,look,look,look,look,look" 3.5 'bridge said Road songs: 2 new songs added' 'lists ["Road songs (29)"]'
 day_on

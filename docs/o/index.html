@@ -1,0 +1,179 @@
+<!doctype html>
+<!-- NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Listen on NetherFlow</title>
+<meta name="description" content="A song shared from NetherFlow, the free music player for Windows, Linux and Android.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<meta property="og:title" content="Listen on NetherFlow">
+<meta property="og:description" content="Open it in NetherFlow: free, no account, no ads of its own.">
+<meta property="og:image" content="https://volodya-rua.github.io/NetherFlow/social-preview.jpg">
+<link rel="icon" href="../logo/favicon.png" sizes="128x128">
+<link rel="apple-touch-icon" href="../logo/netherflow-logo.png">
+<link rel="preload" href="../fonts/MonaSans-VF-wdth-opsz-wght.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+/* Where Discord's "Listen on NetherFlow" button goes (the app's links.rs): .../o/#<a netherflow:// link>. It opens the
+   link in the app (Windows, Linux) and offers the web (the song's own /p/ page) and the download. In the look of the
+   shared playlist page (../p/); nothing on it is loaded from anywhere but this site. */
+@font-face { font-family: Mona; src: url(../fonts/MonaSans-VF-wdth-opsz-wght.woff2) format('woff2'); font-weight: 200 900; font-stretch: 75% 125%; font-display: swap; }
+:root { --ink: #f5f5f7; --soft: #8e8e93; --tone-2: #1c1c1e; --sans: Mona, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; --m: clamp(20px, 3.2vw, 56px); --ease: cubic-bezier(.16, 1, .3, 1); }
+* { box-sizing: border-box; }
+html { background: #000; color: var(--ink); }
+body { margin: 0; font: 400 clamp(16px, .4vw + 12px, 18px)/1.55 var(--sans); letter-spacing: -.008em; -webkit-font-smoothing: antialiased; overflow-x: clip; }
+a { color: inherit; text-decoration: none; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; border-radius: 3px; }
+::selection { background: var(--ink); color: #000; }
+html::-webkit-scrollbar { width: 12px; background: #000; }
+html::-webkit-scrollbar-thumb { background: #48484a; background-clip: padding-box; border: solid transparent; border-width: 0 2px; }
+html::-webkit-scrollbar-thumb:hover { background-color: #6e6e73; }
+.bar { position: fixed; inset: 0 0 auto; z-index: 20; height: 64px; display: flex; align-items: center; padding: 0 var(--m); background: #000; }
+.mark { display: inline-flex; align-items: center; gap: 10px; font: 700 18px/1 var(--sans); font-stretch: 112%; letter-spacing: -.03em; }
+.mark img { height: 36px; width: auto; }
+.bg { position: absolute; inset: 0 0 auto; height: min(760px, 92vh); z-index: -1; -webkit-mask-image: linear-gradient(#000 45%, transparent); mask-image: linear-gradient(#000 45%, transparent); }
+.bg canvas { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity 1.6s; -webkit-mask-image: linear-gradient(90deg, #0000 4%, #000 78%); mask-image: linear-gradient(90deg, #0000 4%, #000 78%); }
+.bg canvas.on { opacity: 1; }
+main { max-width: 1240px; margin: 0 auto; padding: 64px var(--m) 0; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: clamp(32px, 5vw, 80px); align-items: end; min-height: min(620px, calc(88vh - 64px)); padding: 40px 0 64px; }
+.head > * { margin: 0; animation: up 1s var(--ease) both; }
+.head > :nth-child(2) { animation-delay: .06s; } .head > :nth-child(3) { animation-delay: .12s; } .head > :nth-child(4) { animation-delay: .18s; } .head > :nth-child(5) { animation-delay: .24s; }
+h1 { font: 800 clamp(40px, 5.6vw, 84px)/1.02 var(--sans); font-stretch: 112%; letter-spacing: -.035em; text-wrap: balance; overflow-wrap: anywhere; }
+h1.long { font-size: clamp(31px, 4.1vw, 62px); line-height: 1.06; }
+h1.xl { font-size: clamp(27px, 3.1vw, 46px); line-height: 1.12; letter-spacing: -.025em; }
+.head .kick { margin-top: 20px; font-size: 1.1em; font-weight: 600; overflow-wrap: anywhere; }
+.head .meta { margin-top: 2px; color: var(--soft); font-size: .9em; }
+.head .say { margin-top: 18px; max-width: 46ch; }
+.head :is(.kick, .meta, .say):empty { display: none; }
+.head .acts { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; height: 48px; padding: 0 26px; border-radius: 999px; background: var(--ink); color: #000;
+  font: 600 16px/1 var(--sans); letter-spacing: -.01em; white-space: nowrap; transition: background .2s, transform .4s var(--ease); }
+.btn:hover { background: #fff; transform: scale(1.04); }
+.btn:active { transform: scale(.96); }
+.btn.quiet { background: var(--tone-2); color: var(--ink); }
+.btn.quiet:hover { background: #2c2c2e; }
+/* NetherFlow's record, with its own light behind */
+.art { position: relative; isolation: isolate; width: 100%; aspect-ratio: 1; animation: up 1.2s var(--ease) both .1s; }
+.covers { position: absolute; inset: 0; border-radius: 22px; overflow: hidden; }
+.covers img { width: 100%; height: 100%; object-fit: cover; }
+.glow { position: absolute; inset: 8% 2% -8%; z-index: -1; background: url(../logo/netherflow-logo.png) center / cover no-repeat; filter: blur(60px) saturate(1.8); opacity: .8; }
+[hidden] { display: none !important; }
+.foot { max-width: 70ch; margin-top: clamp(96px, 12vw, 160px); padding-bottom: 32px; color: var(--soft); font-size: 14px; }
+.foot .fine { font-size: 13px; }
+.foot a { text-decoration: underline; text-underline-offset: 3px; }
+.foot a:hover { color: var(--ink); }
+@keyframes up { from { opacity: 0; transform: translateY(24px); } }
+@media (max-width: 820px) {
+  .bg { height: 560px; }
+  .bg canvas { -webkit-mask-image: none; mask-image: none; }
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 32px; min-height: 0; padding: 32px 0 48px; }
+  .art { order: -1; justify-self: center; width: min(60%, 240px); }
+  .bar { position: absolute; }
+}
+@media (prefers-reduced-motion: reduce) { .head > *, .art { animation: none; } .btn { transition: none; } }
+</style>
+</head>
+<body>
+<header class="bar"><a class="mark" href="../"><img src="../logo/netherflow-record.webp" width="20" height="36" alt="">NetherFlow</a></header>
+<div class="bg" aria-hidden="true"><canvas id="bg"></canvas></div>
+<main>
+  <section class="hero">
+    <div class="head">
+      <h1 id="name">Opening…</h1>
+      <p class="kick" id="kick"></p>
+      <p class="meta" id="meta"></p>
+      <p class="say" id="say"></p>
+      <div class="acts">
+        <a class="btn" id="app" hidden>Open in NetherFlow</a>
+        <a class="btn quiet" id="web" hidden>Listen on the web</a>
+        <a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest">Get NetherFlow</a>
+      </div>
+    </div>
+    <div class="art" aria-hidden="true"><div class="glow"></div><div class="covers"><img src="../logo/netherflow-logo.png" alt=""></div></div>
+  </section>
+  <footer class="foot">
+    <p>NetherFlow is a free, open-source music player. No account, no ads of its own, no analytics.</p>
+    <p class="fine">Shared through NetherFlow, a free, independent music player. NetherFlow hosts no music and isn't affiliated with Apple, YouTube or any service; covers, songs and names belong to their owners.</p>
+    <p class="fine"><a href="../legal.html#privacy">Privacy Policy</a></p>
+  </footer>
+</main>
+<script src="../nfbg.js" defer></script>
+<script>
+const $ = id => document.getElementById(id);
+const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// the app's link after the #: only the two Discord's button carries (a song's own /p/ link, or a Listen together one: a
+// friend's door, their name, their song's own link), checked as the app checks them (links.rs); anything else is not opened
+const SONG = /^netherflow:\/\/p\/(?:#|%23)(s\.[A-Za-z0-9]{12}\.[\w-]{22}|[\w-]+)$/;
+const LISTEN = /^netherflow:\/\/listen\/([0-9a-f]{32}\.[\w-]{43})\/([\w-]+)\/(?:#|%23)?([\w-]+)$/;
+const raw = location.hash.slice(1), listen = raw.length <= 2000 && LISTEN.exec(raw), song = raw.length <= 2000 && SONG.exec(raw);
+const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function unpack(h) { // what a long link carries, read as ../p/ reads it (unpacking capped)
+  const r = new Blob([unb64(h)]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(), parts = [];
+  for (let size = 0; ;) { const { done, value } = await r.read(); if (done) break; if ((size += value.length) > 4e6) throw new Error('too big'); parts.push(value); }
+  const { n, t, o } = JSON.parse(await new Blob(parts).text()), list = Array.isArray(t) ? t : [];
+  return { name: String(n || '').slice(0, 80), count: list.length, one: o === 1 && list.length === 1,
+    artist: Array.isArray(list[0]) ? String(list[0][2] || '').slice(0, 300) : '', // (a song with a YouTube id: ../p/ can play it)
+    plays: list.some(x => Array.isArray(x) && /^[\w-]{11}$/.test(x[0])) };
+}
+function title(text) {
+  const h = $('name'); h.textContent = text; h.className = text.length > 40 ? 'xl' : text.length > 22 ? 'long' : '';
+  document.title = text + ' | NetherFlow';
+  if (!STILL) h.animate([{ opacity: 0, transform: 'translateY(.35em)' }, { opacity: 1, transform: 'none' }], { duration: 900, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+}
+function cut() { title('This link is cut short'); $('meta').textContent = 'Ask for the link again: it needs every character'; }
+addEventListener('hashchange', () => location.reload());
+(async () => {
+  if (!listen && !song) return cut();
+  const h = listen ? listen[3] : song[1];
+  let s = null, who = ''; // (s: what the link carries; null for a short link, its songs on the relay)
+  try {
+    if (!h.startsWith('s.')) s = await unpack(h);
+    if (listen) {
+      who = [...new TextDecoder('utf-8', { fatal: true }).decode(unb64(listen[2])).replace(/[\p{Cc}\p{Cf}]/gu, '').trim()].slice(0, 30).join('');
+      if (!who || !s.one) throw new Error('not a Listen link'); // (as the app: a name, and one song's own link)
+    }
+  } catch { return cut(); }
+  const one = s && s.one, ua = navigator.userAgent;
+  // the app: on a computer only (a phone can't open an app's link)
+  const computer = /Windows NT/.test(ua) || /Linux|X11/.test(ua) && !/Android|CrOS/.test(ua) && !matchMedia('(pointer: coarse)').matches;
+  const app = listen ? `netherflow://listen/${listen[1]}/${listen[2]}/${h}` : 'netherflow://p/#' + h;
+  title(s ? s.name || 'Shared playlist' : 'Shared with you');
+  $('kick').textContent = who ? who + ' is listening to this' : one ? 'A song for you' : s ? 'A playlist for you' : 'From NetherFlow';
+  $('meta').textContent = [s && (one ? s.artist : s.count === 1 ? '1 song' : s.count + ' songs'), 'shared from NetherFlow'].filter(Boolean).join(' | ');
+  $('say').textContent = computer
+    ? (listen ? 'NetherFlow opens, plays the song and asks if you want to listen together with them.' : one ? 'NetherFlow opens and plays it.' : 'NetherFlow opens it.') + ' If nothing happens, press Open in NetherFlow, or get it first.'
+    : s && !s.plays ? 'NetherFlow plays it, on Windows, Linux and Android.' : 'Listen to it here on the web, or get NetherFlow for Windows, Linux or Android.';
+  $('web').href = '../p/#' + h; $('web').hidden = false;
+  $('web').textContent = !s ? 'Open on the web' : s.plays ? 'Listen on the web' : one ? 'See the song' : 'See the playlist';
+  if (!computer) return $('web').classList.remove('quiet');
+  $('app').href = app; $('app').hidden = false;
+  // open it at once (not in Firefox: without NetherFlow it would show its own error page in place of this one)
+  if (!/Firefox\//.test(ua)) location.href = app;
+})();
+// behind the top: one of the app's own backgrounds, another each visit (../nfbg.js draws the app's shaders, as on ../p/)
+const BACKS = [['tide', 'Tide', '0f1219', '4f86ff', 'dfe6f2', 'eef3fb', .9, 1.1, .7, .9], ['glyph', 'Glyph', '050f50', '3f88f0', '5abcf6', 'eaf4ff', 1, .9, .8, 1.1],
+  ['nebula', 'Nebula Pink', '07030a', 'ff4fa3', '3dd6ff', 'fff0f8', 1, 1.3, .9, 1.3], ['halftone', 'Crimson Noir', '050404', 'ff2a2a', 'f2f2f2', 'f5f1f1', 1.2, .8, 1, 1.2],
+  ['led-stars', 'Electric Blue', '01030b', '2f6bff', '00d4ff', 'eaf2ff', 1.2, 1.2, 1.3, 1.3]];
+addEventListener('load', () => {
+  const c = $('bg'), bg = window.NFBG && NFBG(c, { base: '../media/site/bg/' });
+  if (!bg) return; // (no WebGL 2: plain black)
+  const [key, ...mood] = BACKS[Math.random() * BACKS.length | 0], t0 = performance.now();
+  let seen = true, last = 0;
+  bg.ask(key, { tex: key === 'nebula' ? 'grain' : '' });
+  new IntersectionObserver(e => { seen = e[0].isIntersecting; }).observe(c);
+  requestAnimationFrame(function frame(now) {
+    if (bg.bad(key)) return;
+    if (seen && now - last >= 32 && bg.ready(key)) { // (30 a second, and only while it's on the screen)
+      last = now;
+      if (c.width !== c.clientWidth || c.height !== c.clientHeight) { c.width = c.clientWidth; c.height = c.clientHeight; }
+      bg.draw(key, mood, 40 + (now - t0) / 1000 * mood[7]); c.classList.add('on');
+      if (STILL) return;
+    }
+    requestAnimationFrame(frame);
+  });
+});
+</script>
+</body>
+</html>

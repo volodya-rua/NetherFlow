@@ -1,9 +1,16 @@
 // NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
 // Songs found ahead (index.html: prefetchNext, as it is there). While a song plays, the song Next would play has its
-// upload and stream found on a thread: fifteen seconds after the song's sound and lyrics are in (skipping on fast,
-// nothing's looked up for nothing — and the next is still ready long before it's needed), and at once whenever the
-// queue changes. Kept while its address is trusted; when that song comes it starts at once, nothing asked again. Only
-// ever that one song; never while YouTube is limiting the connection, never one saved on this device or a file.
+// upload and stream found on a thread: half a second after the song's sound is in (skipping on fast, each next one is
+// ready), and at once whenever the queue changes. Kept while its address is trusted; when that song comes it starts at
+// once, nothing asked again. Only ever that one song; never while YouTube is limiting the connection, never one saved on
+// this device or a file.
+// And a song someone's about to press (near(): the pointer resting on it, or pressed down on it; the search's first
+// song): its upload, its stream's address and its first bytes looked for before the press, so it plays at the press —
+// one at a time, sixty an hour at most, and only while YouTube has turns to spare (net::idle). An artist's or an album's
+// page the same way (near_page).
+// What it asks of YouTube, the lyrics' sites and a show's host is asked as what nobody's waiting for (net::behind): never
+// past YouTube's hour or while it rests, never sent twice (Apple's never is: page_room); none of it, nor a connection made
+// for it, before the terms are accepted (may_ahead). Legal's conditions, 27 Dec.
 // Its best stream's first 256 KB come with it (Instant start: stream.rs), so it starts the moment it's played; and a
 // song whose start is kept from before, its upload known, starts from that while its address is found.
 // And while YouTube limits the connection, a song played is its preview now, and its full song later: looked for every
@@ -19,7 +26,8 @@ use eframe::egui;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// What a press of this part's does: Act::Ahead(..) in a screen's `acts`, done in ahead_act.
@@ -27,8 +35,6 @@ use std::time::Duration;
 pub enum Act {
     /// The tests' aheadnext:n — Search's nth result, as its ⋯ › Play next.
     PlayNext(Track),
-    /// The tests' aheadfast — the next song looked for 1.5 s in, not 15 (the full song's 9 s stay: the guard's).
-    Fast,
 }
 
 /// What its threads say back: sent as `self.tx.send(crate::Msg::Ahead(..))` (then `ctx.request_repaint()`), taken in ahead_msg.
@@ -65,9 +71,13 @@ pub struct State {
     looking: String,      // (the song being looked up: its name)
     sig: Option<u64>,     // (the queue as it was: changed, the next song is found at once)
     song: String,         // (the song playing: its id)
-    armed: bool,          // (its fifteen seconds not begun: they begin once its sound and lyrics are in)
-    due: Option<f64>,     // (when they're over)
-    fast: bool,           // (the tests' aheadfast)
+    armed: bool,          // (its sound not in yet)
+    due: Option<f64>,     // (when the next song's looked for)
+    over: (String, f32, f64), // (the song or card the pointer rests on: its id, where it is, since when)
+    nears: HashMap<String, f64>, // (the songs looked for before a press, in the last hour: when)
+    pages: Vec<f64>,      // (the artists' and albums' pages asked for before a press, in the last minute: when)
+    near_on: Arc<AtomicBool>, // (one being looked for)
+    carried: bool,        // (the song put back as the app started: looked for)
     handed: u32,          // (songs started from what was found ahead)
     limited_until: f64,   // (YouTube limiting the connection, seen: two minutes from then)
     meta: String,         // (the song playing whose kept start's description was kept: its upload)
@@ -84,7 +94,7 @@ pub fn next_of(pl: &mut Player) -> Option<Track> {
         return Some(t.clone());
     }
     if pl.shuffling() {
-        return pl.shuffle_order().into_iter().next();
+        return pl.shuffle_next();
     }
     pl.queue.get(pl.qi + 1).or_else(|| pl.queue.first().filter(|_| pl.repeat == Repeat::All)).cloned()
 }
@@ -171,9 +181,9 @@ pub fn audius_for(t: &Track) -> Option<Au> {
                 let (first, name) = (search::first_artist(&t.artist).trim().to_string(), search::clean(&t.title));
                 let (tx, rx) = std::sync::mpsc::channel();
                 let q = format!("{first} {name}");
-                std::thread::spawn(move || {
+                std::thread::spawn(net::as_here(move || {
                     let _ = tx.send(audius_search(&q));
-                });
+                }));
                 let list = rx.recv_timeout(Duration::from_millis(2500)).ok().and_then(Result::ok).unwrap_or_default();
                 let a = audius_pick(&list, &first, &name, t.dur);
                 aus().lock().unwrap().had.insert(t.id.clone(), a.clone());
@@ -233,6 +243,20 @@ fn audius_known(t: &Track) -> bool {
     a.had.get(&t.id).is_some_and(|x| x.as_ref().is_some_and(|x| !a.bad.contains(&x.url)))
 }
 
+// (a file, an episode, a station, Audius's own, a demo's: none of it from YouTube)
+fn elsewhere(t: &Track) -> bool {
+    !t.src.is_empty() || !t.ep.is_empty() || ["rd:", "au:", "demo:"].iter().any(|k| t.id.starts_with(k))
+}
+
+// (an artist's page or an album's, by the press that opens it; "": it opens neither)
+fn page_id(a: &crate::artist::Act) -> String {
+    match a {
+        crate::artist::Act::Artist(a, _) => format!("artist {} {}", a.id, a.name),
+        crate::artist::Act::Album(al) => format!("album {}", al.id),
+        _ => String::new(),
+    }
+}
+
 impl App {
     /// Once, as the app starts: what was kept is read back (self.store).
     pub fn ahead_start(&mut self) {
@@ -242,7 +266,6 @@ impl App {
     pub fn ahead_act(&mut self, ctx: &egui::Context, a: Act) {
         match a {
             Act::PlayNext(t) => self.act(ctx, crate::Act::Enqueue(t, true)),
-            Act::Fast => self.ahead.fast = true,
         }
     }
 
@@ -259,6 +282,7 @@ impl App {
                         if q == "best" {
                             self.keep_meta(&r);
                         }
+                        self.lyrics_too(&t, &r);
                         self.ahead.found = Some(Found { id: t.id, title: t.title, q, r });
                     }
                     Err(e) => self.note(format!("ahead not found {} | {e}", t.title)),
@@ -384,13 +408,9 @@ impl App {
     }
 
     /// The tests' --do names of this part's (`name:arg`): the press each stands for. None: not one of them.
-    /// aheadnext:n — Search's nth result played next; aheadfast — the next song looked for 1.5 s in, not 15.
+    /// aheadnext:n — Search's nth result played next.
     pub fn ahead_named(&self, name: &str, arg: &str) -> Option<Act> {
-        match name {
-            "aheadnext" => Some(Act::PlayNext(self.finder.res.as_ref()?.list.get(arg.parse::<usize>().ok()?)?.clone())),
-            "aheadfast" => Some(Act::Fast),
-            _ => None,
-        }
+        (name == "aheadnext").then(|| Some(Act::PlayNext(self.finder.res.as_ref()?.list.get(arg.parse::<usize>().ok()?)?.clone())))?
     }
 
     /// Its lines in the tests' log, written after each --do step (smoke runs look for them).
@@ -413,19 +433,27 @@ impl App {
             self.ahead.meta = r.vid.clone();
             self.keep_meta(&r);
         }
-        // (the song's sound found, and its lyrics: fifteen seconds from then — playTrack's last line)
+        // (the song put back as the app started: Play is likely the next press, and carries on with it)
+        if self.resume.is_some() && !self.ahead.carried && self.t > 0.3 && self.may_ahead() {
+            self.ahead.carried = true;
+            if let Some(t) = self.pl.current.clone() {
+                self.warm(&t);
+            }
+        }
+        // (the song's sound found, or a file of its own playing: half a second from then)
         let here = self.pl.current.as_ref().is_some_and(|c| c.id == self.ahead.song);
-        if self.ahead.armed && here && self.fs.is_some() && !self.lyrics_busy() {
+        if self.ahead.armed && here && (self.fs.is_some() || self.playing && self.clock().0 > 0.) {
             self.ahead.armed = false;
-            self.ahead.due = Some(self.t + if self.ahead.fast { 1.5 } else { 15. });
+            self.ahead.due = Some(self.t + 0.5);
         }
         if let Some(d) = self.ahead.due {
-            if self.t < d {
-                ctx.request_repaint_after(Duration::from_secs_f64(d - self.t));
+            // (and its first bytes in, on a slow line: the next song's would only share it, and make this one later)
+            if self.t < d || stream::starting() {
+                ctx.request_repaint_after(Duration::from_secs_f64((d - self.t).max(0.05)));
             } else {
                 self.ahead.due = None;
                 if here {
-                    self.look_ahead("15 s in");
+                    self.look_ahead("the song's sound is in");
                 }
             }
         }
@@ -436,6 +464,9 @@ impl App {
         let seen = self.fs.as_ref().filter(|_| self.ahead.seen != self.load).map(|f| (f.preview.as_deref() == Some(uploads::LATER), f.mime == AUDIUS && f.vid.is_empty() && f.url.contains("api.audius.co")));
         if let Some((later, au)) = seen {
             self.ahead.seen = self.load;
+            if let Some(t) = self.pl.current.clone().filter(|_| self.fs.as_ref().is_some_and(|f| !f.vid.is_empty())) {
+                self.keep_upload(&t);
+            }
             if au {
                 self.status = if self.pl.current.as_ref().is_some_and(|c| c.id.starts_with("au:")) { "◆ full song | from Audius" } else { "◆ full song | Audius 320 kbps" }.into(); // (a song of Audius's own catalogue: audius.rs)
             }
@@ -488,7 +519,7 @@ impl App {
 
     // YouTube limiting this connection, seen for the song playing (index.html: noteLimited): nothing looked up ahead for
     // two minutes from now; said once in ten minutes
-    fn note_limited(&mut self) {
+    pub(crate) fn note_limited(&mut self) {
         self.ahead.limited_until = self.t + 120.;
         if self.ahead.said_limited.is_none_or(|s| self.t - s > 600.) {
             self.ahead.said_limited = Some(self.t);
@@ -514,25 +545,148 @@ impl App {
         });
     }
 
-    // the song's lyrics still being found (the lyrics part's own line says so)
-    // ponytail: read from lyrics.rs's log line; a flag of its own once the parts are merged
-    fn lyrics_busy(&self) -> bool {
-        self.lyrics_log().first().is_some_and(|l| l.contains("| finding the lyrics |"))
+    /// Whether anything may be asked, or a connection made, before it's pressed: the terms accepted, and an internet.
+    pub(crate) fn may_ahead(&self) -> bool {
+        self.about_agreed() && net::on() && !net::offline()
+    }
+
+    /// A song's row on the screen (`r`): the pointer resting on it a tenth of a second, or pressed down on it and not
+    /// moving (a finger that scrolls does), or a remote's or the keys' place on it — it's likely what's played next.
+    pub(crate) fn near(&mut self, r: &egui::Response, t: &Track) {
+        if self.rests(r, &t.id) {
+            self.warm(t);
+        }
+    }
+    // (`id`: under the pointer — pressed, or where the keys are —, and there long enough?)
+    fn rests(&mut self, r: &egui::Response, id: &str) -> bool {
+        let (down, y) = (r.is_pointer_button_down_on(), r.rect.top());
+        let (still, keys) = r.ctx.input(|i| (i.pointer.velocity().length() < 60., !i.pointer.has_pointer()));
+        if !(down || r.hovered() || keys && r.has_focus()) {
+            return false;
+        }
+        let over = &mut self.ahead.over;
+        if over.0 != id || over.1 != y || !still {
+            *over = (id.to_string(), y, self.t);
+        }
+        self.t - over.2 >= if down { 0.04 } else { 0.1 }
+    }
+    /// An artist's or an album's card, the same way (`act`: its press): what its page asks the catalogue for is asked now
+    /// and kept (search.rs: itunes), so the press finds it. Six a minute at most: Apple's takes about 20 questions a
+    /// minute from one address, and the searches need theirs.
+    pub(crate) fn near_page(&mut self, r: &egui::Response, act: impl FnOnce() -> crate::Act) {
+        if !(r.hovered() || r.has_focus() || r.is_pointer_button_down_on()) {
+            return;
+        }
+        let a = act();
+        let id = match &a {
+            crate::Act::Artist(a) => page_id(a),
+            crate::Act::Shows(a) => crate::shows::near_id(a),
+            crate::Act::Explore(crate::explore::Act::Open) => "explore".into(),
+            _ => return,
+        };
+        if self.rests(r, &id) {
+            self.ahead.over.2 = f64::INFINITY; // (once, till it's come to again)
+            self.near_act(a);
+        }
+    }
+    /// A page's own room for looking ahead: six of its minute's, and Apple's catalogue asked little enough (net.rs).
+    pub(crate) fn page_room(&mut self) -> bool {
+        let (st, now) = (&mut self.ahead, self.t);
+        st.pages.retain(|at| now - at < 60.);
+        let room = st.pages.len() < 6 && net::apple_room();
+        if room {
+            st.pages.push(now);
+        }
+        room
+    }
+    /// What's about to be pressed, by what it does — rested on (the phone's: a finger down on it, a remote come to it, a
+    /// moment): what it'd ask asked.
+    pub(crate) fn near_act(&mut self, a: crate::Act) {
+        if !self.may_ahead() {
+            return;
+        }
+        match a {
+            crate::Act::PlaySong(t, _) => self.warm(&t),
+            crate::Act::Artist(a) if !page_id(&a).is_empty() && self.page_room() => {
+                self.note(format!("ahead page {}", page_id(&a)));
+                std::thread::spawn(move || match a {
+                    crate::artist::Act::Artist(a, _) => drop(crate::artist::asked(a, None)),
+                    crate::artist::Act::Album(al) => drop(crate::artist::asked(Default::default(), Some(&al))),
+                    _ => {}
+                });
+            }
+            crate::Act::Shows(a) => net::behind(|| self.shows_near(a)),
+            // (its two lists of YouTube's, with turns to spare for them: nobody's pressed it)
+            crate::Act::Explore(crate::explore::Act::Open) if net::idle() && self.page_room() => net::behind(|| self.x_first()),
+            _ => {}
+        }
+    }
+
+    /// The upload a search came across a song by (self.uploads: this run's), kept for the runs after as those looked for
+    /// are: played, liked or put in a list, it starts next time without a search. (One only rested on till now: too.)
+    pub(crate) fn keep_upload(&self, t: &Track) {
+        uploads::pressed(&t.id);
+        if let Some(v) = self.uploads.get(&t.id).and_then(|v| v.first()).filter(|_| t.yt.is_empty() && uploads::found(t, &[]).is_empty()) {
+            uploads::keep(&t.id, v.clone());
+        }
+    }
+
+    /// A song looked for before it's pressed: its upload, its stream's address and the stream's first 256 KB, each kept
+    /// where the press looks for it. (Not whether Audius has it: its file is asked for only as it plays, so it'd start later.)
+    pub(crate) fn warm(&mut self, t: &Track) {
+        let (st, now) = (&mut self.ahead, self.t);
+        if st.nears.contains_key(&t.id) || st.near_on.load(Relaxed) {
+            return;
+        }
+        let ready = |vid: String| flow::trusted(&vid);
+        let known = self.uploads.get(&t.id).cloned().unwrap_or_default();
+        let on = self.pl.current.as_ref().is_some_and(|c| c.id == t.id);
+        let part = self.resume.filter(|_| on && t.dur > 0.).map_or(0., |at| (at / t.dur).clamp(0., 1.)); // (put back, not played yet: where it carries on from)
+        if elsewhere(t) || !self.may_ahead() || on && self.resume.is_none() || self.saved_file(t).is_some() || audius_known(t) || uploads::known_for(t, &known).is_some_and(ready) || !net::idle() {
+            return;
+        }
+        let st = &mut self.ahead;
+        st.nears.retain(|_, at| now - *at < 3600.);
+        if st.nears.len() >= 60 {
+            return;
+        }
+        st.nears.insert(t.id.clone(), now);
+        st.near_on.store(true, Relaxed);
+        uploads::rested(&t.id); // (what's found for it: not kept on this device till it's pressed)
+        self.note(format!("ahead near {}", t.title));
+        let (t, q, on) = (t.clone(), self.quality(), self.ahead.near_on.clone());
+        std::thread::spawn(move || {
+            // (nobody's waiting for it yet: only while the hour has room, never the check that a refusal is over)
+            net::behind(|| {
+                let v = uploads::videos_for(&t, &known).ok().and_then(|v| v.into_iter().next());
+                let r = v.and_then(|v| Some((flow::audio(&v.id, q, &crate::can_play()).ok()?.url, v.id)));
+                // (its first bytes too — not on a phone's paid data)
+                if let Some((url, id)) = r.filter(|_| !crate::phone::metered()) {
+                    stream::warm(&id, &url, part, q == "best");
+                }
+            });
+            on.store(false, Relaxed);
+        });
     }
 
     // the song Next would play: its upload and stream found on a thread (index.html: prefetchNext) — not while YouTube
-    // is limiting the connection, not a file or a song saved on this device, nothing again for one found already
+    // is limiting the connection (its searches alone refused: a song whose upload is known still is), not a file or a
+    // song saved on this device, nothing again for one found already
     fn look_ahead(&mut self, why: &str) {
-        if self.ahead_limited() || !net::on() {
+        if !self.may_ahead() {
             return;
         }
         let Some(n) = next_of(&mut self.pl) else { return };
-        if !n.src.is_empty() || self.saved_file(&n).is_some() {
+        if elsewhere(&n) || self.saved_file(&n).is_some() {
+            return;
+        }
+        let known = uploads::known_for(&n, self.uploads.get(&n.id).map_or(&[], |v| v.as_slice())).is_some();
+        if if known { net::limited_playing() } else { self.ahead_limited() } {
             return;
         }
         let q = self.quality();
-        if self.ahead.found.as_ref().is_some_and(|f| f.id == n.id && f.q == q && flow::trusted(&f.r.vid)) {
-            return;
+        if let Some(r) = self.ahead.found.as_ref().filter(|f| f.id == n.id && f.q == q && flow::trusted(&f.r.vid)).map(|f| f.r.clone()) {
+            return self.lyrics_too(&n, &r);
         }
         self.ahead.n += 1;
         self.ahead.looking = n.title.clone();
@@ -540,22 +694,32 @@ impl App {
         let (tx, ctx, door, k, known) = (self.tx.clone(), self.ctx.clone(), self.door, self.ahead.n, self.uploads.get(&n.id).cloned().unwrap_or_default());
         // (its artist's own upload on Audius, looked for at the same moment: kept for when it plays)
         let song = n.clone();
-        std::thread::spawn(move || audius_for(&song));
+        std::thread::spawn(move || net::behind(|| audius_for(&song)));
         std::thread::spawn(move || {
-            // (its best upload's: the one it'd play — index.html: v[0]); the best stream's first 256 KB fetched too, a
-            // quick start (index.html: /_fs/ahead)
-            let r = uploads::videos_for(&n, &known).and_then(|v| {
-                let v = v.into_iter().next().ok_or("not found on YouTube")?;
-                let s = flow::audio(&v.id, q, &crate::can_play())?;
-                Ok((s.url.clone(), uploads::ready(door, &v.id, q, s)))
-            });
-            let start = r.as_ref().ok().filter(|_| q == "best").map(|(u, r)| (r.vid.clone(), u.clone()));
-            let _ = tx.send(crate::Msg::Ahead(Msg::Found(k, n, q, r.map(|x| x.1))));
-            ctx.request_repaint();
-            if let Some((vid, u)) = start {
-                stream::fetch_start(&vid, &u);
-            }
+            net::behind(|| {
+                // (its best upload's: the one it'd play — index.html: v[0]); the best stream's first 256 KB fetched too, a
+                // quick start (index.html: /_fs/ahead)
+                let r = uploads::videos_for(&n, &known).and_then(|v| {
+                    let v = v.into_iter().next().ok_or("not found on YouTube")?;
+                    let s = flow::audio(&v.id, q, &crate::can_play())?;
+                    Ok((s.url.clone(), uploads::ready(door, &v.id, q, s)))
+                });
+                let start = r.as_ref().ok().filter(|_| q == "best").map(|(u, r)| (r.vid.clone(), u.clone()));
+                let _ = tx.send(crate::Msg::Ahead(Msg::Found(k, n, q, r.map(|x| x.1))));
+                ctx.request_repaint();
+                if let Some((vid, u)) = start {
+                    stream::fetch_start(&vid, &u);
+                }
+            })
         });
+    }
+
+    // …and its lyrics, there as it starts: once the playing song's own wait is over (ahead_tick) — its stream may be found
+    // before that, as the queue changes
+    fn lyrics_too(&mut self, t: &Track, r: &Ready) {
+        if !self.ahead.armed && self.ahead.due.is_none() {
+            self.lyrics_ahead(t, r);
+        }
     }
 }
 

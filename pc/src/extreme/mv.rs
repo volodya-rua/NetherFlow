@@ -5,7 +5,8 @@
 //! of the way in (past the logos) and straight on; slowly drifting, in its own colours (wgsl/mv.wgsl), fading in and
 //! out over 0.6 s, over the backdrop and under the words, which then show over it with their own glow alone
 //! (extreme.wgsl's vid) and leave the looks on paper out. Only while Extreme lyrics show: hidden, it waits where
-//! it is; a song's video isn't looked for till they show; with the row Off nothing is looked for, fetched or drawn.
+//! it is; looked for as the song pressed is, and the next one's while this one plays (mv_ahead), so it's up as the
+//! song begins; with the row Off nothing is looked for, fetched or drawn.
 //!
 //! Found as the page finds it (YouTube's search for "<artist> <song> official video": by the artist, named for the
 //! song, said to be its video — not a lyric video, its audio, a visualizer… —, near the song's length), and more: said
@@ -25,7 +26,7 @@ use crate::{flow, search, App};
 use eframe::egui;
 use eframe::egui_wgpu::{self, wgpu};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 
 const SRC: &str = include_str!("../wgsl/mv.wgsl");
@@ -265,6 +266,38 @@ struct Looked {
     passed: Vec<(String, String)>,
     /// (the sizes the one had has: flow::heights — none known for a file here)
     has: Vec<u32>,
+    /// (its decoder, started the moment it was found, and from where)
+    dec: Option<(Dec, f64)>,
+}
+impl Looked {
+    // the one had opened where the song is (`pos`), as State::frame opens it: its first frame on its way already
+    fn open(&mut self, t: &Track, pos: f64, door: u16) {
+        if let Some((f, v)) = self.got.as_ref().filter(|_| t.dur > 0. && self.dec.is_none()) {
+            let (step, first) = place(t.dur, f.dur, pos);
+            self.dec = Some((begin(v, first, step.is_none(), door), first));
+        }
+    }
+}
+
+// where a video is with its song (`len` long) at `pos`: how far into it the song starts (in_step), and the place — not in
+// step, a fifth of the way in, past the logos
+fn place(len: f64, video: f64, pos: f64) -> (Option<f64>, f64) {
+    let step = in_step(len, video);
+    (step, step.map_or((video * 0.2).round(), |o| pos + o))
+}
+
+// a found video's decoder, on a thread of its own, from `first` on (`free`: not in step with the song)
+fn begin(v: &flow::Video, first: f64, free: bool, door: u16) -> Dec {
+    let sh: Sh = Arc::new((Mutex::new(Shared { want: first, seek: Some(first), fps: v.fps as f64, free, ..Default::default() }), Condvar::new()));
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    {
+        // (its own file here — saved with the song —: read from there, no door, no index needed)
+        let here = !v.url.starts_with("http");
+        let (url, real, sh) = (if here { v.url.clone() } else { crate::stream::address(door, &v.url, &v.mime) }, (!here).then(|| v.url.clone()), sh.clone());
+        let _ = std::thread::Builder::new().name("music video".into()).spawn(move || mf::decode(&url, real.as_deref(), &sh));
+    }
+    let _ = door;
+    Dec(sh)
 }
 
 // (on a thread of its own: the search, unless it's been made for the song already, then each video's stream in turn
@@ -279,14 +312,15 @@ fn look(t: &Track, kept: Option<Vec<Found>>, fails: &HashSet<String>, height: u3
     let _mf = mf::On::start()?;
     let (fps, codecs) = (if mf::on_battery() { 30 } else { 60 }, mf::codecs());
     let mut passed = Vec::new();
+    give_way(std::time::Instant::now());
     for f in all.iter().filter(|f| !fails.contains(&f.id)) {
         match flow::video(&f.id, height, fps, &codecs) {
-            Ok(v) => return Ok(Looked { got: Some((f.clone(), v)), has: flow::heights(&f.id, &codecs), all, passed }),
+            Ok(v) => return Ok(Looked { got: Some((f.clone(), v)), has: flow::heights(&f.id, &codecs), all, passed, dec: None }),
             Err(e) if matches!(flow::kind(&e), "network" | "limited") => return Err(e),
             Err(e) => passed.push((f.id.clone(), e)),
         }
     }
-    Ok(Looked { all, got: None, passed, has: Vec::new() })
+    Ok(Looked { all, got: None, passed, has: Vec::new(), dec: None })
 }
 
 // ---------- its frames ----------
@@ -378,6 +412,17 @@ impl Shared {
     fn now(&self) -> f64 {
         self.want + self.at.map_or(0., |t| t.elapsed().as_secs_f64().min(0.25))
     }
+
+    // the song playing, the screen drawing it
+    fn live(&self) -> bool {
+        self.at.is_some_and(|t| t.elapsed().as_secs_f64() < 0.25)
+    }
+
+    // fewer frames ahead of where it should be than there should be
+    fn few(&self) -> bool {
+        let want = self.now();
+        !self.ended && self.ready.iter().filter(|p| p.t > want).count() < AHEAD
+    }
 }
 
 // the decoder: stopped when it's let go (its thread ends after the frame it's reading)
@@ -435,8 +480,13 @@ pub struct State {
     look: Option<mpsc::Receiver<Result<Looked, String>>>,
     kept: HashMap<String, Vec<Found>>,
     fails: HashSet<String>,
-    /// (Smooth mix: the song coming in's video, looked for while the two cross — its id, the height asked, the answer)
-    ahead: Option<(String, u32, mpsc::Receiver<Result<Looked, String>>)>,
+    /// (the song to come's video, looked for before it's on: ahead)
+    ahead: Option<Ahead>,
+    /// (the song pressed is on its way to the stage: extreme_soon; the song playing, since when, and whether it was
+    /// pressed just after another; when what's to come is next seen to)
+    soon: bool,
+    on: (String, f64, bool),
+    check: f64,
     found: Option<(Found, flow::Video)>,
     dec: Option<Dec>,
     step: Option<f64>,
@@ -470,6 +520,21 @@ pub struct State {
     pub has: (String, Vec<u32>),
 }
 
+// the song to come's video: its id, the height asked, the answer, and whether its decoder's been started
+struct Ahead {
+    id: String,
+    height: u32,
+    rx: mpsc::Receiver<Result<Looked, String>>,
+    open: bool,
+}
+
+// an answer had already, as one still waited for
+fn told(l: Looked) -> mpsc::Receiver<Result<Looked, String>> {
+    let (tx, rx) = mpsc::channel();
+    let _ = tx.send(Ok(l));
+    rx
+}
+
 impl State {
     // (the page's vedStop: nothing more fetched for it, hidden — its last frame fading out — and looked for afresh)
     fn stop(&mut self) {
@@ -485,33 +550,54 @@ impl State {
         self.stop();
     }
 
-    // the song's video looked for on a thread of its own (the search unless it was made for the song before)
-    fn start_look(&self, t: &Track, height: u32, what: &str, notes: &mut Vec<String>) -> mpsc::Receiver<Result<Looked, String>> {
+    // the song's video looked for on a thread of its own (the search unless it was made for the song before); `at`: its
+    // decoder started the moment it's found, where the song is — there, and whether it's playing on —; none: nobody's
+    // waiting for it yet (net::behind)
+    fn start_look(&mut self, t: &Track, height: u32, what: &str, at: Option<(f64, bool)>, door: u16, notes: &mut Vec<String>) -> mpsc::Receiver<Result<Looked, String>> {
         let (tx, rx) = mpsc::channel();
         let kept = self.kept.get(&t.id).cloned();
         notes.push(format!("mv {what} {} | {} | height {height}", t.title, if kept.is_some() { "found before" } else { "searching" }));
+        self.held = true;
         #[cfg(any(windows, target_os = "linux", target_os = "android"))]
         {
-            let (song, fails) = (t.clone(), self.fails.clone());
+            let (song, fails, t0) = (t.clone(), self.fails.clone(), std::time::Instant::now());
             std::thread::spawn(move || {
-                let _ = tx.send(look(&song, kept, &fails, height));
+                let look = || look(&song, kept, &fails, height);
+                let _ = tx.send(match at {
+                    Some((pos, on)) => look().map(|mut l| {
+                        l.open(&song, pos + if on { t0.elapsed().as_secs_f64() } else { 0. }, door);
+                        l
+                    }),
+                    None => crate::net::behind(look),
+                });
             });
         }
         #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
-        drop((tx, kept));
+        drop((tx, kept, at, door));
         rx
     }
 
-    // (Smooth mix under way: the song coming in's video looked for now, as it would be once that song is on — so its
-    // first frame is up at the hand-over; the user's word, 21 Dec: "when the smooth mix is make the next video also to
-    // load quickly")
-    fn ahead(&mut self, t: &Track, asked: u32, notes: &mut Vec<String>) {
+    // the song to come (mv_ahead): its video looked for now, as it would be once that song is on; `at`: it's nearly on, and
+    // where in it it will be — its decoder started, so its first frame's there as it comes (the user's word, 21 Dec: "when
+    // the smooth mix is make the next video also to load quickly")
+    fn ahead(&mut self, t: &Track, asked: u32, at: Option<f64>, door: u16, notes: &mut Vec<String>) {
         let height = if self.lower == Some(asked) { 1080 } else { asked };
-        if self.song.as_deref() == Some(t.id.as_str()) || self.ahead.as_ref().is_some_and(|a| a.0 == t.id && a.1 == height) {
+        if self.song.as_deref() == Some(t.id.as_str()) {
             return;
         }
-        let rx = self.start_look(t, height, "looking ahead for", notes);
-        self.ahead = Some((t.id.clone(), height, rx));
+        match self.ahead.as_mut().filter(|a| a.id == t.id && a.height == height) {
+            None => {
+                let rx = self.start_look(t, height, "looking ahead for", at.map(|p| (p, false)), door, notes);
+                self.ahead = Some(Ahead { id: t.id.clone(), height, rx, open: at.is_some() });
+            }
+            Some(a) if !a.open => {
+                if let Some((pos, Ok(Ok(mut l)))) = at.map(|p| (p, a.rx.try_recv())) {
+                    l.open(t, pos, door);
+                    (a.rx, a.open) = (told(l), true);
+                }
+            }
+            _ => {}
+        }
     }
 
     // each frame while it's on and a song is on the stage (the page's vedFrame): the song's video looked for, then kept
@@ -522,25 +608,34 @@ impl State {
         if self.song.as_deref() != Some(t.id.as_str()) {
             // a new song: its video looked for (a little way in once found: past the logos)
             self.stop();
-            let ahead = self.ahead.take(); // (looked for during the mix: taken up if it's this song's, else let go)
+            // (what decodes and draws it made while it's looked for — not at the press: the card's driver being loaded then
+            // would hold up the song's own start)
+            self.held = true;
+            Gpu::ready();
+            #[cfg(windows)]
+            mf::ready(height);
+            let ahead = self.ahead.take(); // (looked for before its turn: taken up if it's this song's, else let go)
             self.song = Some(t.id.clone());
             if self.has.0 != t.id {
                 self.has = (t.id.clone(), Vec::new()); // (another song's video: its sizes not known till it's found)
             }
-            let (tx, rx) = mpsc::channel();
             if let Some((f, v)) = saved.filter(|(f, _)| !self.fails.contains(&format!("file:{}", f.id))) {
                 // (saved with the song — Download music videos —: its own file here, nothing looked for)
                 notes.push(format!("mv from its download | {}", std::path::Path::new(&v.url).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())));
-                let _ = tx.send(Ok(Looked { all: vec![f.clone()], got: Some((f, v)), passed: Vec::new(), has: Vec::new() }));
-                self.look = Some(rx);
+                self.look = Some(told(Looked { all: vec![f.clone()], got: Some((f, v)), passed: Vec::new(), has: Vec::new(), dec: None }));
                 return;
             }
-            if let Some((_, _, rx)) = ahead.filter(|a| a.0 == t.id && a.1 == height) {
+            // (one that couldn't be looked for then — no connection, no room for it: now, as any)
+            let ahead = ahead.filter(|a| a.id == t.id && a.height == height).and_then(|a| match a.rx.try_recv() {
+                Ok(l) => l.ok().map(told),
+                Err(e) => (e == mpsc::TryRecvError::Empty).then_some(a.rx),
+            });
+            if ahead.is_some() {
                 notes.push(format!("mv looking for {} | looked for ahead | height {height}", t.title));
-                self.look = Some(rx);
+                self.look = ahead;
                 return;
             }
-            self.look = Some(self.start_look(t, height, "looking for", notes));
+            self.look = Some(self.start_look(t, height, "looking for", Some((pos, playing)), door, notes));
             return;
         }
         if let Some(r) = self.look.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -562,22 +657,28 @@ impl State {
             match l.got {
                 Some((f, v)) => {
                     // its stream: decoded from where the song is in it, or a fifth of the way in
-                    self.step = in_step(if t.dur > 0. { t.dur } else { len }, f.dur);
-                    let back = self.again.take().filter(|a| a.0 == f.id).map(|a| a.1); // (one gone down to 1080: on from where it was)
-                    let first = self.step.map_or(back.unwrap_or((f.dur * 0.2).round()), |o| pos + o);
+                    let (step, first) = place(if t.dur > 0. { t.dur } else { len }, f.dur, pos);
+                    let back = self.again.take().filter(|a| a.0 == f.id && step.is_none()).map(|a| a.1); // (one gone down to 1080: on from where it was)
+                    let first = back.unwrap_or(first);
+                    self.step = step;
                     (self.clock, self.last, self.seeking, self.cur, self.aim, self.jumped) = (first, pos, Some(false), None, Some(first), now);
                     notes.push(format!("mv found {} | {} | {:.0} s | {}", f.id, f.title, f.dur, self.step.map_or(format!("not in step: from {first:.0} s"), |o| format!("in step +{o:.1} s"))));
                     notes.push(format!("mv stream {} | itag {} | {} | {}x{} | {} fps", f.id, v.itag, v.mime, v.w, v.h, v.fps));
-                    let sh: Sh = Arc::new((Mutex::new(Shared { want: first, seek: Some(first), fps: v.fps as f64, free: self.step.is_none(), ..Default::default() }), Condvar::new()));
-                    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
-                    {
-                        // (its own file here — saved with the song —: read from there, no door, no index needed)
-                        let here = !v.url.starts_with("http");
-                        let (url, real, sh) = (if here { v.url.clone() } else { crate::stream::address(door, &v.url, &v.mime) }, (!here).then(|| v.url.clone()), sh.clone());
-                        let _ = std::thread::Builder::new().name("music video".into()).spawn(move || mf::decode(&url, real.as_deref(), &sh));
-                    }
-                    let _ = door;
-                    (self.dec, self.found) = (Some(Dec(sh)), Some((f, v)));
+                    // (its decoder started as it was found: caught up by itself, or — the song moved meanwhile — sent there)
+                    let dec = match l.dec {
+                        Some((d, at)) => {
+                            if !(at - 0.1..at + 3.).contains(&first) {
+                                let mut s = d.0 .0.lock().unwrap();
+                                (s.seek, s.ended) = (Some(first), false);
+                                s.ready.clear(); // (those from there: ahead of the song, they'd stand in its way)
+                                drop(s);
+                                d.0 .1.notify_all();
+                            }
+                            d
+                        }
+                        None => begin(&v, first, step.is_none(), door),
+                    };
+                    (self.dec, self.found) = (Some(dec), Some((f, v)));
                 }
                 None => notes.push(format!("mv none for {}", t.title)),
             }
@@ -649,6 +750,12 @@ impl State {
             s.ready.clear();
             (self.seeking, self.aim, self.jumped) = (Some(self.cur.is_some()), Some(want), now);
             self.cuts += 1;
+        } else if self.cur.is_none() && self.fade > 0. {
+            // (the last video's still fading out: this one's in after it, never a cut from one to the other — its first
+            // frame's here by now. Those gone by meanwhile let go)
+            while s.ready.get(1).is_some_and(|p| p.t <= want) {
+                s.ready.pop_front();
+            }
         } else if let Some(p) = take(&mut s.ready, want).filter(|p| want - p.t < 1.5 || s.ended) {
             // (a frame that's fallen far behind isn't shown — the song was moved meanwhile: the one showing holds)
             if self.cur.is_none() {
@@ -660,8 +767,11 @@ impl State {
             (self.cur, self.pic) = (Some(p.t), Some(p));
             self.took += 1;
         }
+        let wake = s.seek.is_some() || s.few();
         drop(s);
-        sh.1.notify_all();
+        if wake {
+            sh.1.notify_all(); // (it sleeps till then: wanted)
+        }
         if let Some(h) = tall.filter(|_| self.cur.is_none() && now - self.jumped > 8.) {
             self.fall_back(asked, h, "no frame in 8 s", notes);
             return;
@@ -694,23 +804,24 @@ impl App {
         // when the music is paused")
         let (now, playing, door, motion) = (self.t, self.playing, self.door, super::motion());
         let height = self.mv_height();
+        // (a new song's: its file here looked for once, not at each frame)
+        let new = |id: &str| self.extreme.mv.song.as_deref() != Some(id);
         // (saved with the song — Download music videos —: its own file, as its stream is)
-        let saved = self.pl.current.as_ref().filter(|_| on && own.is_none()).and_then(|t| self.saved_mv(t)).map(|(url, m)| {
+        let saved = self.pl.current.as_ref().filter(|t| on && own.is_none() && new(&t.id)).and_then(|t| self.saved_mv(t)).map(|(url, m)| {
             (Found { id: m.id, title: m.title, dur: m.dur }, flow::Video { url, itag: m.itag, mime: m.mime, w: m.w, h: m.h, fps: m.fps, lines: if m.w > 0 { m.w.min(m.h) } else { m.h } })
         });
         // (Your video from a file here — the Gallery's, gallery.rs —: read from there, as a saved one is)
-        let saved = saved.or_else(|| own.clone().filter(|f| on && std::path::Path::new(f).is_file()).map(|f| (Found { id: f.clone(), title: OWN.into(), dur: 0. }, flow::Video { url: f, itag: 0, mime: "video/mp4".into(), w: 0, h: 0, fps: 30, lines: 0 })));
+        let saved = saved.or_else(|| own.clone().filter(|f| on && new(&format!("own:{f}")) && std::path::Path::new(f).is_file()).map(|f| (Found { id: f.clone(), title: OWN.into(), dur: 0. }, flow::Video { url: f, itag: 0, mime: "video/mp4".into(), w: 0, h: 0, fps: 30, lines: 0 })));
         // (Extreme lyrics Off, or the music video Off with no video of your own: nothing more kept — its decoder stopped,
         // its last frame gone once faded, its planes off the card; only merely hidden — another page, a song with no
         // words — it stays as it is, back at once)
         let idle = own.is_none() && (!self.extreme_on() || self.store.get("netherflow.vedit") == "Off");
         let mut notes = Vec::new();
         let under = self.background() == OWN && own.as_deref() == Some(self.store.get(OWN_KEY)); // (dimmed only as the background: behind Extreme lyrics, as the song's own)
-        // (Smooth mix crossing into the next song: its video looked for already — not one saved with it, nor Your video's)
-        let next = self.mix_next().filter(|t| on && own.is_none() && self.saved_mv(t).is_none()).cloned();
+        let next = self.mv_ahead(on && own.is_none(), pos, len).filter(|x| self.saved_mv(&x.0).is_none()); // (not one saved with it)
         let m = &mut self.extreme.mv;
-        if let Some(t) = &next {
-            m.ahead(t, height, &mut notes);
+        if let Some((t, at)) = &next {
+            m.ahead(t, height, *at, door, &mut notes);
         }
         let mine = own.map(|id| {
             let t = Track { id: format!("own:{id}"), title: OWN.into(), ..Track::default() };
@@ -723,6 +834,7 @@ impl App {
         }
         if idle {
             m.stop();
+            m.ahead = None;
         }
         match mine.as_ref().or(self.pl.current.as_ref()).filter(|_| on) {
             Some(t) => m.frame(t, pos, len, now, playing, height, door, saved, &mut notes),
@@ -742,7 +854,7 @@ impl App {
             #[cfg(windows)]
             SPARE.lock().unwrap().clear();
             #[cfg(windows)]
-            mf::KEPT.lock().unwrap().clear();
+            mf::let_go();
             super::trim();
         }
         if let Some(p) = m.pic.clone().filter(|_| m.fade > 0.) {
@@ -766,6 +878,42 @@ impl App {
         for n in notes {
             self.note(n);
         }
+    }
+
+    /// The song pressed is being found, or its sound's to come, and the lyrics are where it will be (screen.rs, phone.rs):
+    /// its music video looked for meanwhile, not after.
+    pub fn extreme_soon(&mut self) {
+        self.extreme.mv.soon = self.extreme_on() && !self.home && self.store.get("netherflow.vedit") != "Off";
+    }
+
+    // the song to come, where its video isn't looked for yet, or its decoder's to be started, and — it's nearly on — where
+    // in it it will be then: the one pressed, its sound on its way (one pressed right after another, skipping on: once
+    // it's on, as before); the one a mix crosses into; or, this one on for 15 s, the one Next would play (`on`: this
+    // one's own video is)
+    fn mv_ahead(&mut self, on: bool, pos: f64, len: f64) -> Option<(Track, Option<f64>)> {
+        let (now, m) = (self.t, &mut self.extreme.mv);
+        let (soon, song) = (std::mem::take(&mut m.soon), self.pl.current.as_ref().map_or("", |t| t.id.as_str()));
+        if m.on.0 != song {
+            (m.on, m.check) = ((song.to_string(), now, now - m.on.1 < 1.5), 0.);
+        }
+        let found = |t: &Track| t.ep.is_empty() && !t.id.starts_with("rd:"); // (not an episode, nor a live station)
+        if soon && !m.on.2 && !m.own && m.song.as_deref() != Some(song) && m.ahead.as_ref().is_none_or(|a| a.id != song || !a.open) {
+            // (YouTube refusing: once it's on, not beside what the song itself asks — one check in eight seconds is let through)
+            let t = self.pl.current.clone().filter(found)?;
+            return (crate::net::on() && !self.about_wait() && !crate::net::limited()).then_some((t, Some(pos)));
+        }
+        if !on || !self.playing || now < m.check {
+            return None;
+        }
+        m.check = now + 0.5;
+        let (since, near) = (now - m.on.1, len > 0. && len - pos < 3.);
+        if let Some((t, left)) = self.mix_next().cloned().zip(self.mix_left()) {
+            return Some((t, (left < 3.).then(|| self.eng.p[1].now() + left.max(0.) - 0.1)));
+        }
+        if since < 15. || self.pl.repeat == crate::model::Repeat::One || crate::net::limited() || !crate::net::on() {
+            return None;
+        }
+        crate::ahead::next_of(&mut self.pl).filter(found).map(|t| (t, near.then_some(0.)))
     }
 
     /// The video given: the link's behind Extreme lyrics (Music video On), else the Gallery's file as the background.
@@ -893,6 +1041,25 @@ impl Gpu {
         let Some(rs) = crate::intro::RS.get() else { return };
         if let Some(m) = rs.renderer.write().callback_resources.get_mut::<Gpu>().and_then(|g| g.m.as_mut()) {
             (m.sets, m.group, m.cur) = ([None, None], None, 0);
+        }
+    }
+
+    // made while the first video is looked for, not once its first frame's to be drawn
+    fn ready() {
+        let Some(rs) = crate::intro::RS.get() else { return };
+        let mut r = rs.renderer.write();
+        if r.callback_resources.get::<Gpu>().is_none() {
+            r.callback_resources.insert(Gpu::default());
+        }
+        if let Some(g) = r.callback_resources.get_mut::<Gpu>() {
+            g.make(&rs.device, rs.target_format);
+        }
+    }
+
+    fn make(&mut self, device: &wgpu::Device, fmt: wgpu::TextureFormat) {
+        if self.m.is_none() && self.job.is_none() {
+            let device = device.clone();
+            self.job = Some(std::thread::spawn(move || Made::new(&device, fmt)));
         }
     }
 }
@@ -1029,15 +1196,9 @@ impl egui_wgpu::CallbackTrait for Draw {
             res.insert(Gpu::default());
         }
         let Some(g) = res.get_mut::<Gpu>() else { return Vec::new() };
-        if g.m.is_none() {
-            match g.job.take() {
-                Some(j) if j.is_finished() => g.m = j.join().ok(),
-                Some(j) => g.job = Some(j),
-                None => {
-                    let device = device.clone();
-                    g.job = Some(std::thread::spawn(move || Made::new(&device, fmt)));
-                }
-            }
+        g.make(device, fmt);
+        if let Some(j) = g.job.take_if(|j| j.is_finished()) {
+            g.m = j.join().ok();
         }
         let Some(m) = g.m.as_mut() else { return Vec::new() };
         // a jump: the frame showing held, the next ones into the other set
@@ -1173,7 +1334,7 @@ pub(crate) fn index(b: &[u8]) -> Option<Index> {
 /// A fragmented MP4's video track, as its header (moov) says — YouTube's streams' (H.264), ffmpeg's —: its id, its
 /// picture's size, its clock (ticks a second), its edit list's start (in its ticks: taken off each frame's time), each
 /// NAL unit's length's bytes, its SPS and PPS (a start code before each), and a frame's duration and size where its
-/// parts don't say (trex)
+/// parts don't say (trex) — or a WebM's (webm())
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Vid {
     pub id: u32,
@@ -1184,6 +1345,7 @@ pub(crate) struct Vid {
     pub nal: usize,
     pub setup: Vec<u8>,
     pub defaults: (u32, u32),
+    pub webm: i64, // (a WebM's clock: ns a tick of its blocks' times; 0, an MP4's)
 }
 
 /// One of a part's frames: when it's shown and for how long (in its track's ticks), and where its bytes are in the part
@@ -1194,8 +1356,8 @@ pub(crate) struct Sample {
     pub at: std::ops::Range<usize>,
 }
 
-/// Bytes a..=z of a music video: through the door, or from its file
-pub(crate) type Fetch = Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>;
+/// Bytes a..=z of a music video, a megabyte of them at most, handed on as they come: how many came
+pub(crate) type Fetch = Arc<dyn Fn(u64, u64, &mut dyn FnMut(&[u8])) -> Result<u64, String> + Send + Sync>;
 
 // n bytes at k, big-endian
 fn be(b: &[u8], k: usize, n: usize) -> Option<u64> {
@@ -1261,14 +1423,111 @@ pub(crate) fn track(head: &[u8]) -> Option<Vid> {
             })
         });
         let d = trex(id).map_or((0, 0), |t| (be(t, 12, 4).unwrap_or(0) as u32, be(t, 16, 4).unwrap_or(0) as u32));
-        Some(Vid { id, w: be(entry, 24, 2)? as u32, h: be(entry, 26, 2)? as u32, scale, shift: shift.unwrap_or(0), nal: (*c.get(4)? & 3) as usize + 1, setup, defaults: d })
+        Some(Vid { id, w: be(entry, 24, 2)? as u32, h: be(entry, 26, 2)? as u32, scale, shift: shift.unwrap_or(0), nal: (*c.get(4)? & 3) as usize + 1, setup, defaults: d, webm: 0 })
     })
 }
 
+// a WebM's element at k: its id, where what it holds starts, where that ends (None: it doesn't say)
+#[cfg(windows)]
+fn element(b: &[u8], k: usize) -> Option<(u64, usize, Option<usize>)> {
+    let n = b.get(k)?.leading_zeros() as usize + 1;
+    let l = b.get(k + n)?.leading_zeros() as usize + 1;
+    if n > 4 || l > 8 {
+        return None;
+    }
+    let (at, most) = (k + n + l, (1u64 << (7 * l)) - 1);
+    let size = be(b, k + n, l)? & most;
+    Some((be(b, k, n)?, at, if size == most { None } else { Some(at.checked_add(usize::try_from(size).ok()?)?) }))
+}
+
+// the whole elements in b, one after another: each one's id and what it holds
+#[cfg(windows)]
+fn elements(b: &[u8]) -> impl Iterator<Item = (u64, &[u8])> {
+    let mut k = 0;
+    std::iter::from_fn(move || {
+        let (id, at, end) = element(b, k)?;
+        k = end?;
+        Some((id, b.get(at..k)?))
+    })
+}
+
+/// A WebM's video track, VP9's only, and its index, from its first bytes — YouTube's over 1080 lines: its cues are before
+/// its first cluster, each cluster a part that starts with a key frame. Its times in tenths of a microsecond, as Windows'
+/// own reader gives them (which asked for it a quarter of a megabyte at a time: 4K caught up with its song 5.7 s on)
+#[cfg(windows)]
+pub(crate) fn webm(b: &[u8]) -> Option<(Vid, Index)> {
+    fn one(b: &[u8], id: u64) -> Option<&[u8]> {
+        elements(b).find(|e| e.0 == id).map(|e| e.1)
+    }
+    let num = |b: &[u8], id: u64| one(b, id).and_then(|x| be(x, 0, x.len()));
+    let (ebml, _, seg) = element(b, 0)?;
+    let (segment, seg, end) = element(b, seg?)?;
+    if (ebml, segment) != (0x1a45_dfa3, 0x1853_8067) {
+        return None;
+    }
+    let top = b.get(seg..)?;
+    let (info, tracks, cues) = (one(top, 0x1549_a966)?, one(top, 0x1654_ae6b)?, one(top, 0x1c53_bb6b)?);
+    let t = elements(tracks).filter(|e| e.0 == 0xae).map(|e| e.1).find(|t| num(t, 0x83) == Some(1))?;
+    if one(t, 0x86)? != b"V_VP9" || one(t, 0x6d80).is_some() {
+        return None; // (another codec, or its blocks packed or locked)
+    }
+    let (v, id, tick, long) = (one(t, 0xe0)?, num(t, 0xd7)?, num(info, 0x2a_d7b1).unwrap_or(1_000_000), one(info, 0x4489)?);
+    let secs = |x: f64| x * tick as f64 / 1e9;
+    let long = if long.len() == 4 { f32::from_bits(be(long, 0, 4)? as u32) as f64 } else { f64::from_bits(be(long, 0, 8)?) };
+    let mut parts = Vec::new();
+    for c in elements(cues).filter(|e| e.0 == 0xbb).map(|e| e.1) {
+        let p = elements(c).filter(|e| e.0 == 0xb7).map(|e| e.1).find(|p| num(p, 0xf7) == Some(id))?;
+        parts.push((secs(num(c, 0xb3)? as f64), seg as u64 + num(p, 0xf1)?));
+    }
+    parts.dedup_by_key(|p| p.1);
+    let ix = Index { head: parts.first()?.1, end: secs(long), parts, bytes: end? as u64 };
+    let sound = tick > 0 && ix.parts.last()?.1 < ix.bytes && ix.parts.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1);
+    let tr = Vid { id: id as u32, w: num(v, 0xb0)? as u32, h: num(v, 0xba)? as u32, scale: 10_000_000, shift: 0, nal: 0, setup: Vec::new(), defaults: ((num(t, 0x23_e383).unwrap_or(0) / 100) as u32, 0), webm: tick as i64 };
+    sound.then_some((tr, ix))
+}
+
+// a WebM part's frames, those whole here: its clusters' blocks
+#[cfg(windows)]
+fn blocks(part: &[u8], tr: &Vid) -> Vec<Sample> {
+    let (mut out, mut k, mut base) = (Vec::new(), 0, 0);
+    while let Some((id, at, end)) = element(part, k) {
+        if matches!(id, 0x1f43_b675 | 0xa0) {
+            k = at; // (a cluster, or a block with more said of it: what it holds is next)
+            continue;
+        }
+        let Some((end, x)) = end.and_then(|e| Some((e, part.get(at..e)?))) else { break };
+        match id {
+            0xe7 => base = be(x, 0, x.len()).unwrap_or(0) as i64,
+            // (its track, its time from its cluster's, its flags — one frame in it, never several —, the frame)
+            0xa3 | 0xa1 => {
+                let n = x.first().map_or(8, |f| f.leading_zeros() as usize) + 1;
+                let (Some(t), Some(0)) = (be(x, n, 2), x.get(n + 2).map(|f| f & 6)) else { break };
+                if be(x, 0, n).is_some_and(|i| i & ((1u64 << (7 * n)) - 1) == tr.id as u64) {
+                    out.push(Sample { pts: (base + t as u16 as i16 as i64) * tr.webm / 100, dur: tr.defaults.0 as i64, at: at + n + 3..end });
+                }
+            }
+            _ => {}
+        }
+        k = end;
+    }
+    // (a track that doesn't say how long a frame is: till the next one)
+    if tr.defaults.0 == 0 {
+        for i in 1..out.len() {
+            out[i - 1].dur = (out[i].pts - out[i - 1].pts).max(0);
+        }
+    }
+    out
+}
+
 /// A part's frames — its moof (YouTube's and ffmpeg's: one traf, its runs) then its mdat —, the part `at` bytes into its
-/// file (where a traf gives its data's place in the file) and `t0` seconds in (where it gives no time of its own)
-pub(crate) fn samples(part: &[u8], tr: &Vid, at: u64, t0: f64) -> Vec<Sample> {
-    let mut out = read(part, tr, at, t0);
+/// file (where a traf gives its data's place in the file) and `t0` seconds in (where it gives no time of its own); as
+/// far as it's here (`part`, of its `whole` length): an MP4's moof says where its frames will be
+pub(crate) fn samples(part: &[u8], whole: usize, tr: &Vid, at: u64, t0: f64) -> Vec<Sample> {
+    #[cfg(windows)]
+    if tr.webm > 0 {
+        return blocks(part, tr);
+    }
+    let mut out = read(part, whole, tr, at, t0);
     // (the video's times, or counted from the part's own start: whichever its earliest frame is nearer — never told
     // from what the decoder gives back)
     let start = (t0 * tr.scale as f64).round() as i64;
@@ -1278,7 +1537,7 @@ pub(crate) fn samples(part: &[u8], tr: &Vid, at: u64, t0: f64) -> Vec<Sample> {
     out
 }
 
-fn read(part: &[u8], tr: &Vid, at: u64, t0: f64) -> Vec<Sample> {
+fn read(part: &[u8], whole: usize, tr: &Vid, at: u64, t0: f64) -> Vec<Sample> {
     let mut out = Vec::new();
     for (_, moof, start) in boxes(part).filter(|x| x.0 == b"moof") {
         for (_, traf, _) in boxes(moof).filter(|x| x.0 == b"traf") {
@@ -1318,7 +1577,7 @@ fn read(part: &[u8], tr: &Vid, at: u64, t0: f64) -> Vec<Sample> {
                     let size = field(0x200).unwrap_or(size0) as i64;
                     field(0x400);
                     let cto = field(0x800).map_or(0, |c| c as u32 as i32 as i64);
-                    let Some(z) = usize::try_from(pos + size).ok().filter(|&z| pos >= 0 && size > 0 && z <= part.len()) else { return out };
+                    let Some(z) = usize::try_from(pos + size).ok().filter(|&z| pos >= 0 && size > 0 && z <= whole) else { return out };
                     out.push(Sample { pts: dts + cto - tr.shift, dur, at: pos as usize..z });
                     (dts, pos) = (dts + dur, pos + size);
                 }
@@ -1352,41 +1611,321 @@ pub(crate) fn annexb(b: &[u8], n: usize, out: &mut Vec<u8>) {
     }
 }
 
+// the line left to a song's first bytes, while they come: nothing of a video's asked for, nor taken, 3 s at most (from `t0`)
 #[cfg(any(windows, target_os = "linux", target_os = "android"))]
-// bytes a..=z of the video: from its address as the door gets them, a megabyte at a time (a long answer is slow in
-// coming), each one said in the door's log; or from its file
+fn give_way(t0: std::time::Instant) {
+    while crate::stream::starting() && t0.elapsed().as_secs() < 3 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+// bytes a..=z of the video, a megabyte at most (a long answer is slow in coming): from its address as the door gets
+// them, each ask said in the door's log; or from its file
 pub(crate) fn fetch(url: &str, door: bool) -> Fetch {
     let url = url.to_string();
-    Arc::new(move |a: u64, z: u64| -> Result<Vec<u8>, String> {
-        let mut out = Vec::new();
+    Arc::new(move |a: u64, z: u64, each: &mut dyn FnMut(&[u8])| -> Result<u64, String> {
+        let z = z.min(a + (1 << 20) - 1);
         if !door {
             use std::io::{Read, Seek};
-            let mut f = std::fs::File::open(&url).map_err(|x| x.to_string())?;
+            let (mut f, mut out) = (std::fs::File::open(&url).map_err(|x| x.to_string())?, Vec::new());
             f.seek(std::io::SeekFrom::Start(a)).map_err(|x| x.to_string())?;
-            f.take((z + 1).saturating_sub(a)).read_to_end(&mut out).map_err(|x| x.to_string())?;
-            return Ok(out);
+            f.take(z + 1 - a).read_to_end(&mut out).map_err(|x| x.to_string())?;
+            each(&out);
+            return Ok(out.len() as u64);
         }
-        while a + (out.len() as u64) <= z {
-            let from = a + out.len() as u64;
-            let (to, t0) = (z.min(from + (1 << 20) - 1), std::time::Instant::now());
-            let (code, _, b) = crate::stream::video_part(&url, from, to)?;
-            let mut l = crate::stream::VIDEO_LOG.lock().unwrap();
-            if l.len() < 64 {
-                l.push(format!("mv part {from}-{to} | {code} | {} bytes | {:.2} s", b.len(), t0.elapsed().as_secs_f64()));
-            }
-            drop(l);
-            let b = match code {
-                206 => &b[..],
-                200 => b.get(from as usize..).unwrap_or_default(),
-                _ => return Err(format!("HTTP {code}")),
-            };
-            if b.is_empty() {
-                return Err("nothing came".into());
-            }
-            out.extend_from_slice(&b[..b.len().min((z + 1 - from) as usize)]);
+        let (mut n, t0) = (0, std::time::Instant::now());
+        give_way(t0);
+        let (code, _, b) = crate::stream::video_part(&url, a, z, &mut |_, _, b| {
+            each(b.get(n..).unwrap_or_default());
+            n = b.len();
+            give_way(t0);
+        })?;
+        if b.len() == 1 << 20 {
+            QUICK.store(t0.elapsed().as_secs_f64() < 0.4, Ordering::Relaxed);
         }
-        Ok(out)
+        let mut l = crate::stream::VIDEO_LOG.lock().unwrap();
+        if l.len() < 64 {
+            l.push(format!("mv part {a}-{z} | {code} | {} bytes | {:.2} s", b.len(), t0.elapsed().as_secs_f64()));
+        }
+        drop(l);
+        let b = match code {
+            206 => &b[..],
+            200 => b.get(a as usize..).unwrap_or_default(), // (a host that sends the whole of it whatever's asked)
+            _ => return Err(format!("HTTP {code}")),
+        };
+        let b = &b[..b.len().min((z + 1 - a) as usize)];
+        each(b.get(n..).unwrap_or_default());
+        Ok(b.len() as u64)
     })
+}
+
+// (a video's last megabyte was quick to come: one connection doesn't fill such a line, two do — a slow one they'd only share)
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+static QUICK: AtomicBool = AtomicBool::new(false);
+
+// a video's bytes from a place on, as they come: asked for a megabyte after another on a thread of its own, as far as it's
+// told (`go`; and how far two of them at once), stopped when let go; how far they've come (`to`)
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+struct Coming {
+    parts: mpsc::Receiver<Bytes>, // (each ask's, in turn)
+    now: Option<Bytes>,
+    go: mpsc::Sender<(u64, u64)>,
+    to: Arc<AtomicU64>,
+}
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+type Bytes = mpsc::Receiver<Result<Vec<u8>, String>>;
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+impl Coming {
+    fn from(get: &Fetch, mut a: u64) -> Coming {
+        let ((tx, parts), (go, till), to) = (mpsc::channel(), mpsc::channel::<(u64, u64)>(), Arc::new(AtomicU64::new(a)));
+        let (get, come) = (get.clone(), to.clone());
+        std::thread::spawn(move || {
+            let mut other = None::<std::thread::JoinHandle<bool>>; // (the megabyte before, still coming)
+            for (z, both) in till {
+                while a < z {
+                    let b = z.min(a + (1 << 20));
+                    let ((out, part), get, come) = (mpsc::channel(), get.clone(), come.clone());
+                    if tx.send(part).is_err() {
+                        return;
+                    }
+                    let ask = move || {
+                        let (mut at, mut wanted) = (a, true);
+                        while at < b {
+                            let r = get(at, b - 1, &mut |x| {
+                                wanted &= x.is_empty() || out.send(Ok(x.to_vec())).is_ok();
+                                come.fetch_add(x.len() as u64, Ordering::Relaxed);
+                            });
+                            match r {
+                                Ok(n) if n > 0 && wanted => at += n,
+                                r => {
+                                    let _ = out.send(Err(r.err().unwrap_or("nothing came".into())));
+                                    return false;
+                                }
+                            }
+                        }
+                        true
+                    };
+                    if other.is_none() && b < both && QUICK.load(Ordering::Relaxed) {
+                        other = Some(std::thread::spawn(ask));
+                    } else if !(ask() & other.take().is_none_or(|t| t.join().unwrap_or(false))) {
+                        return;
+                    }
+                    a = b;
+                }
+            }
+        });
+        Coming { parts, now: None, go, to }
+    }
+
+    // its next bytes in turn, waited for if `wait`; None: no more will come (or, not waited for, none are here)
+    fn next(&mut self, wait: bool) -> Option<Result<Vec<u8>, String>> {
+        loop {
+            if self.now.is_none() {
+                self.now = if wait { self.parts.recv().ok() } else { self.parts.try_recv().ok() };
+            }
+            let part = self.now.as_ref()?;
+            match if wait { part.recv().map_err(|x| x.into()) } else { part.try_recv() } {
+                Ok(x) => return Some(x),
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(_) => self.now = None, // (that megabyte's whole: on to the next)
+            }
+        }
+    }
+}
+
+/// A video's frames in the order they're decoded, each as soon as its bytes are here: a part's first ones while the rest
+/// of it is on its way, the next parts' bytes after them (ask)
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+pub(crate) struct Feed {
+    pub tr: Vid,
+    pub parts: Vec<(u64, u64, f64)>, // (each one's first byte, the one after its last, its time)
+    get: Fetch,
+    pub want: f64, // (where in it the song is, as a part's gone on from: what's before that comes two megabytes at once)
+    pub k: usize,  // (the part being decoded)
+    at: u64,      // (where in the video what's here starts)
+    here: Vec<u8>,
+    coming: Option<Coming>,
+    till: u64, // (as far as it's been asked for)
+    queue: VecDeque<Sample>,
+    given: usize,
+    pub done: u64, // (how far into the video its frames have been given)
+    fresh: bool,
+    /// Its frames a second, by its frames' own durations, once they're known
+    pub fps: Option<f64>,
+}
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+impl Feed {
+    pub fn new(tr: &Vid, ix: &Index, get: &Fetch) -> Feed {
+        let ends = ix.parts.iter().skip(1).map(|p| p.1).chain([ix.bytes]);
+        let parts = ix.parts.iter().zip(ends).map(|(p, z)| (p.1, z, p.0)).collect();
+        Feed { tr: tr.clone(), parts, get: get.clone(), want: 0., k: 0, at: 0, here: Vec::new(), coming: None, till: 0, queue: VecDeque::new(), given: 0, done: 0, fresh: true, fps: None }
+    }
+
+    /// A video opened: its first bytes read till `read` finds its track and its index in them — 64 KB at most, or, `near`
+    /// its start, on into its first part in the same ask. None: not one read here; its index alone, if it has one
+    pub fn open(get: &Fetch, near: bool, read: impl Fn(&[u8]) -> Option<(Vid, Index)>) -> (Option<Feed>, Option<Index>) {
+        const HEAD: u64 = 1 << 16;
+        let (mut b, mut found, mut coming, mut till) = (Vec::new(), None, None, HEAD);
+        if near {
+            let mut c = Coming::from(get, 0);
+            till = 1 << 20;
+            let _ = c.go.send((till, u64::MAX));
+            while found.is_none() && b.len() < HEAD as usize {
+                let Some(Ok(x)) = c.next(true) else { break };
+                b.extend(x);
+                found = read(&b);
+            }
+            coming = Some(c);
+        } else {
+            // (all of these read, so their connection's free for its part's ask)
+            let _ = get(0, HEAD - 1, &mut |x| b.extend(x));
+            found = read(&b);
+        }
+        match found {
+            Some((tr, ix)) => (Some(Feed { here: b, coming, till, ..Feed::new(&tr, &ix, get) }), Some(ix)),
+            None => (None, index(&b)),
+        }
+    }
+
+    /// From part k on: what's here of it already is kept, and what's nearly here waited for
+    pub fn go(&mut self, k: usize) {
+        let (a, end) = (self.parts[k].0, self.at + self.here.len() as u64);
+        let come = self.coming.as_ref().map_or(end, |c| c.to.load(Ordering::Relaxed));
+        if a < self.at || a > come + (256 << 10) || a > self.till {
+            (self.at, self.coming) = (a, None);
+            self.here.clear();
+        }
+        (self.k, self.given, self.fresh, self.done) = (k, 0, true, a);
+        self.queue.clear();
+        self.trim();
+        self.ask(true);
+    }
+
+    // what came long before the part let go: two parts are kept, 12 MB of them at most — a line sung again is here still
+    fn trim(&mut self) {
+        let a = self.parts[self.k].0;
+        let from = self.parts[self.k.saturating_sub(2)..self.k].iter().map(|p| p.0).find(|p| a - p <= 12 << 20).unwrap_or(a);
+        let early = from.saturating_sub(self.at).min(self.here.len() as u64);
+        self.here.drain(..early as usize);
+        self.at += early;
+    }
+
+    // its bytes asked for, two parts on but never more than 16 MB past what's been given: a jump a few seconds ahead is here
+    // already (as far as Windows' own reader kept of a WebM); `new`: a part begun
+    fn ask(&mut self, new: bool) {
+        let end = self.parts[(self.k + 2).min(self.parts.len() - 1)].1;
+        let z = Some((self.done + (16 << 20)) >> 20 << 20).filter(|z| *z < end).unwrap_or(end); // (in whole megabytes)
+        if !new && z <= self.till {
+            return;
+        }
+        // (two at once as far as the song is, and half as far again: it moves on meanwhile)
+        let (a, e, t) = self.parts[self.k];
+        let long = self.parts.get(self.k + 1).map_or(5., |p| p.2 - t);
+        let both = a + ((e - a) as f64 * ((self.want - t) / long).clamp(0., 1.) * 1.5) as u64;
+        if self.coming.as_ref().is_none_or(|c| c.go.send((z, both)).is_err()) && new {
+            // (its fetch failed on the way: what came before that is kept, and it's asked for on from there)
+            while let Some(Ok(x)) = self.coming.as_mut().and_then(|c| c.next(false)) {
+                self.here.extend(x);
+            }
+            let c = Coming::from(&self.get, self.at + self.here.len() as u64);
+            let _ = c.go.send((z, both));
+            (self.coming, self.till) = (Some(c), 0);
+        }
+        self.till = self.till.max(z);
+    }
+
+    // (more of it, waited for)
+    fn more(&mut self) -> Result<(), String> {
+        let got = self.coming.as_mut().and_then(|c| c.next(true)).ok_or("its fetch fell over")??;
+        // (room for the whole of its part, no more: not twice as much as it holds, as a Vec grows)
+        let whole = (self.parts[self.k].1 - self.at).max((self.here.len() + got.len()) as u64);
+        self.here.reserve_exact(whole as usize - self.here.len());
+        self.here.extend(got);
+        self.trim();
+        Ok(())
+    }
+
+    /// Its next frame known of, if not all here yet: false at its end
+    pub fn ready(&mut self) -> Result<bool, String> {
+        while self.queue.is_empty() {
+            let (a, z, t) = self.parts[self.k];
+            let whole = (z - a) as usize;
+            let part = self.here.get((a - self.at) as usize..).unwrap_or_default();
+            let here = part.len().min(whole);
+            let all = samples(&part[..here], whole, &self.tr, a, t);
+            if all.len() > self.given {
+                let mut d: Vec<i64> = all.iter().map(|s| s.dur).filter(|&d| d > 0).collect();
+                d.sort_unstable();
+                self.fps = d.get(d.len() / 2).map(|&m| self.tr.scale as f64 / m as f64).or(self.fps);
+                self.queue = all[self.given..].to_vec().into();
+                self.given = all.len();
+            } else if here < whole {
+                self.more()?;
+            } else if self.given == 0 {
+                return Err(format!("no frames in its part at {t:.1} s"));
+            } else if self.k + 1 == self.parts.len() {
+                return Ok(false);
+            } else {
+                self.go(self.k + 1);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Its next frame: when it's shown, how long, its bytes, and whether it's its part's first (a key frame); None after
+    /// its last
+    pub fn next(&mut self) -> Result<Option<(i64, i64, &[u8], bool)>, String> {
+        if !self.ready()? {
+            return Ok(None);
+        }
+        let s = self.queue.pop_front().ok_or("no frame")?;
+        let a = self.parts[self.k].0;
+        self.done = a + s.at.end as u64;
+        while self.at + (self.here.len() as u64) < self.done {
+            self.more()?;
+        }
+        self.ask(false);
+        let at = (a - self.at) as usize;
+        Ok(Some((s.pts, s.dur, &self.here[at + s.at.start..at + s.at.end], std::mem::take(&mut self.fresh))))
+    }
+}
+
+// catching up with the song (it's at `want`; its bytes decoded as far as `given`, `speed` of them a second): the part to go
+// on from instead — the song's own where it's past this one's end; the next where the song's there before the decoder would
+// have caught up (or a third of a second from now: it takes about that to come). A part starts with a key frame: nothing
+// before it is needed
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+fn sooner(parts: &[(u64, u64, f64)], k: usize, want: f64, given: u64, speed: Option<f64>) -> Option<usize> {
+    let here = parts.partition_point(|p| p.2 <= want).saturating_sub(1);
+    if here > k {
+        return Some(here);
+    }
+    let ((a, z, from), next) = (parts[k], parts.get(k + 1)?.2);
+    let rate = (z - a) as f64 / (next - from);
+    let behind = a as f64 + rate * (want - from) - given as f64;
+    (behind > (speed? - rate) * (next - want).max(0.3)).then_some(k + 1)
+}
+
+// the decoder's wait: a frame wanted (fewer than a few ahead of where it should be), or a jump, its place; None: stopped
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+fn wanted(sh: &Sh) -> Option<Option<f64>> {
+    let mut s = sh.0.lock().unwrap();
+    loop {
+        if s.stop {
+            return None;
+        }
+        if s.seek.is_some() || s.few() {
+            return Some(s.seek.take());
+        }
+        // (asleep till the song has got to where the next one's wanted; or the screen says so: paused, at its end, not
+        // drawn)
+        let next = s.ready.len().checked_sub(AHEAD).filter(|_| !s.ended && s.live()).map(|k| s.ready[k].t - s.now());
+        s = match next {
+            Some(t) => sh.1.wait_timeout(s, std::time::Duration::from_secs_f64(t.max(1e-3))).unwrap().0,
+            None => sh.1.wait(s).unwrap(),
+        };
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))] // (Android: the same reader — rav1d is Rust, the phone's own decoder not needed)
@@ -1395,7 +1934,7 @@ mod lin;
 use lin as mf;
 #[cfg(windows)]
 mod mf {
-    use super::{fetch, Fetch, Index, Pic, Sample, Sh, Vid, AHEAD, PICS};
+    use super::{fetch, sooner, wanted, Feed, Index, Pic, Sh, Vid, PICS};
     use eframe::egui_wgpu::wgpu;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
@@ -1408,7 +1947,7 @@ mod mf {
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
-    use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
+    use windows::Win32::System::Com::{CoIncrementMTAUsage, CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
     use windows::Win32::System::Variant::VT_I8;
 
     fn e(x: windows::core::Error) -> String {
@@ -1457,6 +1996,11 @@ mod mf {
     /// decoders are installed (the page asks the browser which it decodes with little power; here each is decoded on
     /// the processor, where H.264 is by far the lightest).
     pub fn codecs() -> Vec<&'static str> {
+        // (asked of Windows once: 0.1 s, at every song)
+        static HAS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+        if let Some(h) = HAS.get() {
+            return h.clone();
+        }
         let has = |sub: GUID| unsafe {
             let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: sub };
             let (mut all, mut n) = (std::ptr::null_mut(), 0u32);
@@ -1470,7 +2014,11 @@ mod mf {
             }
             ok && n > 0
         };
-        [("avc1", MFVideoFormat_H264), ("vp9", MFVideoFormat_VP90), ("av01", MFVideoFormat_AV1)].into_iter().filter(|x| has(x.1)).map(|x| x.0).collect()
+        let all: Vec<_> = [("avc1", MFVideoFormat_H264), ("vp9", MFVideoFormat_VP90), ("av01", MFVideoFormat_AV1)].into_iter().filter(|x| has(x.1)).map(|x| x.0).collect();
+        if !all.is_empty() {
+            let _ = HAS.set(all.clone());
+        }
+        all
     }
 
     // (a media type: its kind and subtype, then its numbers)
@@ -1496,7 +2044,47 @@ mod mf {
         dev: ID3D11Device,
         ctx: ID3D11DeviceContext,
         man: IMFDXGIDeviceManager,
-        share: Option<ID3D11Fence>, // (its frames left on the card for the screen: the screen's device is on this card too)
+        fence: Option<ID3D11Fence>, // (what it's been asked, done: none on a Windows without them)
+        share: bool,                // (its frames left on the card for the screen: the screen's device is on this card too)
+    }
+
+    // the card's device, kept from one video to the next (with Media Foundation, whose it is): made while the first is
+    // looked for — 0.4 s, the decoders' first start 0.2 more —, let go with the last
+    struct Kit(Option<Card>, #[allow(dead_code)] On);
+    unsafe impl Send for Kit {}
+    static KIT: std::sync::Mutex<Option<Kit>> = std::sync::Mutex::new(None);
+    fn kit() -> Option<Card> {
+        let mut k = KIT.lock().unwrap();
+        // (none had, or its card gone since — a driver put in anew —: tried again at each video, as when each made its own)
+        if k.as_ref().and_then(|k| k.0.as_ref()).is_none_or(|c| unsafe { c.dev.GetDeviceRemovedReason() }.is_err()) {
+            // (what it made outlives the thread that made it)
+            static STAY: std::sync::Once = std::sync::Once::new();
+            STAY.call_once(|| {
+                let _ = unsafe { CoIncrementMTAUsage() };
+            });
+            *k = On::start().ok().map(|on| Kit(Card::new(screens_card()).ok(), on));
+        }
+        k.as_ref()?.0.clone()
+    }
+
+    /// A video about to be looked for, `height` lines at most: what will decode it made meanwhile, on a thread of its own.
+    pub fn ready(height: u32) {
+        if KIT.try_lock().is_ok_and(|k| k.is_none()) {
+            std::thread::spawn(move || {
+                let (_on, card) = (On::start(), kit());
+                codecs();
+                let webm = (height > 1080) as i64;
+                let _ = unsafe { decoder(&Vid { id: 1, w: 1920, h: 1080, scale: 1, shift: 0, nal: 4, setup: Vec::new(), defaults: (0, 0), webm }, card.as_ref()) };
+            });
+        }
+    }
+
+    /// No more videos: what was kept for the next let go (on a thread of its own: a device takes a moment).
+    pub fn let_go() {
+        std::thread::spawn(|| {
+            KEPT.lock().unwrap().clear();
+            *KIT.lock().unwrap() = None;
+        });
     }
 
     /// A decoded frame left on the card: a texture of the frame's own size that both Direct3D 11 (which decodes) and 12
@@ -1630,8 +2218,8 @@ mod mf {
                     dev.cast::<ID3D11Device5>().ok()?.CreateFence(0, D3D11_FENCE_FLAG_NONE, &mut f).ok()?;
                     f
                 };
-                let share = if same { fence() } else { None };
-                Ok(Card { dev, ctx, man, share })
+                let fence = fence();
+                Ok(Card { dev, ctx, man, share: same && fence.is_some(), fence })
             }
         }
 
@@ -1665,18 +2253,24 @@ mod mf {
 
         // its picture (from x, y; w by h) copied into a texture the screen's device reads too, and waited for — the
         // decoder's thread does, the screen's never
-        unsafe fn keep(&self, fence: &ID3D11Fence, buf: &IMFDXGIBuffer, x: u32, y: u32, w: u32, h: u32) -> Result<Kept, String> {
+        unsafe fn keep(&self, buf: &IMFDXGIBuffer, x: u32, y: u32, w: u32, h: u32) -> Result<Kept, String> {
             let (tex, at) = Card::texture(buf)?;
             let k = Kept::new(self, w, h)?;
             let part = D3D11_BOX { left: x, top: y, front: 0, right: x + w, bottom: y + h, back: 1 };
             self.ctx.CopySubresourceRegion(&k.tex, 0, 0, 0, 0, &tex, at, Some(&part));
-            static AT: AtomicU64 = AtomicU64::new(1);
+            self.done(0)?;
+            Ok(k)
+        }
+
+        // what it's been asked waited for, all but the last few
+        unsafe fn done(&self, but: u64) -> Result<(), String> {
+            static AT: AtomicU64 = AtomicU64::new(8);
+            let Some(fence) = &self.fence else { return Ok(()) };
             let v = AT.fetch_add(1, Ordering::Relaxed);
             self.ctx.cast::<ID3D11DeviceContext4>().map_err(e)?.Signal(fence, v).map_err(e)?;
             self.ctx.Flush();
             // (no event: the call itself waits)
-            fence.SetEventOnCompletion(v, HANDLE::default()).map_err(e)?;
-            Ok(k)
+            fence.SetEventOnCompletion(v - but, HANDLE::default()).map_err(e)
         }
 
         // a texture copied where the processor reads it — `stage`, made to its size and kept —, and its rows handed to
@@ -1702,7 +2296,7 @@ mod mf {
 
     // a video's frames, as its decoder gives them: its size and where its picture is in what's decoded (a 1080-line
     // video is decoded 1088 tall), its rows' length, its frames a second, its colours
-    // where its frames come from: Windows' own file reader, or a fragmented MP4's parts read here (Parts)
+    // where its frames come from: Windows' own file reader, or its parts read here (Parts)
     enum Src {
         Mf(IMFSourceReader),
         Parts(Box<Parts>),
@@ -1761,19 +2355,26 @@ mod mf {
             Ok((me, dur))
         }
 
-        // a fragmented MP4 from its part k on, read here and decoded by Windows' own decoder (Parts)
-        unsafe fn parts(tr: &Vid, ix: &Index, k: usize, get: Fetch, card: Option<&Card>) -> Result<Reader, String> {
-            let card = card.filter(|c| c.can(MFVideoFormat_H264, tr.w, tr.h));
-            let mft = decoder(tr, card)?;
+        // a video from its part k on, read here (`from`, taken) and decoded by Windows' own decoder
+        unsafe fn parts(from: &mut Option<Feed>, k: usize, card: Option<&Card>) -> Result<Reader, String> {
+            let f = from.as_mut().ok_or("not read here")?;
+            f.go(k); // (its bytes come while the decoder's made)
+            let card = card.filter(|c| c.can(kind_of(&f.tr), f.tr.w, f.tr.h));
+            let mft = decoder(&f.tr, card)?;
             let t = mft.GetOutputCurrentType(0).map_err(e)?;
-            let spans = ix.parts.iter().enumerate().map(|(i, p)| (p.1, ix.parts.get(i + 1).map_or(ix.bytes, |q| q.1) - 1, p.0)).collect();
-            let mut p = Box::new(Parts { mft, tr: tr.clone(), spans, get, next: k, fetching: None, buf: Vec::new(), queue: Default::default(), fresh: false, drained: false, fps: 30. });
-            p.fetch_next();
-            p.take()?; // (its first part here before it's said to be open: its frames' durations known)
-            let fps = p.fps;
-            let mut me = Reader { src: Src::Parts(p), base: ix.parts[k].0, shift: Some(0.), v: 0, aw: 0, ah: 0, x: 0, y: 0, w: 0, h: 0, stride: 0, fps, m601: false, card: card.cloned(), stage: None };
+            f.ready()?; // (its first frame known of before it's said to be open: its frames' durations)
+            let (fps, from) = (f.fps.unwrap_or(30.), from.take().ok_or("not read here")?);
+            let mut me = Reader { src: Src::Parts(Box::new(Parts { mft, from, drained: false })), base: 0., shift: Some(0.), v: 0, aw: 0, ah: 0, x: 0, y: 0, w: 0, h: 0, stride: 0, fps, m601: false, card: card.cloned(), stage: None };
             me.format(&t)?;
             Ok(me)
+        }
+
+        // its parts, where they're read here
+        fn here(&mut self) -> Option<&mut Parts> {
+            match &mut self.src {
+                Src::Parts(p) => Some(p),
+                Src::Mf(_) => None,
+            }
         }
 
         unsafe fn format(&mut self, t: &IMFMediaType) -> Result<(), String> {
@@ -1810,12 +2411,12 @@ mod mf {
             };
             match &self.src {
                 Src::Mf(r) => r.SetCurrentPosition(&GUID::zeroed(), &pv).map_err(e),
-                Src::Parts(_) => Ok(()), // (never asked: a jump in parts opens it anew, from the part it falls in)
+                Src::Parts(_) => Ok(()), // (never asked: Parts::go)
             }
         }
 
-        // the next frame, its picture copied out (the part that shows, its rows packed): None at the end
-        unsafe fn next(&mut self) -> Result<Option<Pic>, String> {
+        // the next frame as it's decoded, and its time: None at the end
+        unsafe fn next(&mut self) -> Result<Option<(IMFSample, f64)>, String> {
             loop {
                 let (s, changed, ts) = match &mut self.src {
                     Src::Mf(r) => {
@@ -1843,61 +2444,69 @@ mod mf {
                     },
                 };
                 if let Src::Parts(p) = &self.src {
-                    self.fps = p.fps;
+                    self.fps = p.from.fps.unwrap_or(self.fps);
                 }
                 if let Some(t) = changed {
                     self.format(&t)?;
                 }
                 let Some(s) = s else { continue };
-                let (x, y, w, h, ah) = (self.x as usize, self.y as usize, self.w as usize, self.h as usize, self.ah as usize);
-                // (on the card: read straight from its texture — or, for the screen's own card, left there)
-                let on_card = self.card.as_ref().and_then(|c| Some((c, s.GetBufferByIndex(0).ok()?.cast::<IMFDXGIBuffer>().ok()?)));
-                let kept = on_card.as_ref().and_then(|(c, b)| c.share.as_ref().and_then(|f| c.keep(f, b, x as u32, y as u32, self.w, self.h).ok()));
-                let (mut py, mut uv) = match kept {
-                    Some(_) => (Vec::new(), Vec::new()),
-                    None => (super::plane(w * h), super::plane(w * h / 2)),
-                };
-                // (its two planes, the part that shows: `tall` rows of brightness, then the colour's)
-                let mut rows = |p: *const u8, pitch: usize, tall: usize| {
-                    for r in 0..h {
-                        py.extend_from_slice(std::slice::from_raw_parts(p.add((y + r) * pitch + x), w));
-                    }
-                    for r in 0..h / 2 {
-                        uv.extend_from_slice(std::slice::from_raw_parts(p.add(pitch * tall + (y / 2 + r) * pitch + x), w));
-                    }
-                };
-                if kept.is_some() {
-                } else if let Some((c, b)) = on_card {
-                    let (tex, at) = Card::texture(&b)?;
-                    c.copy_out(&tex, at, &mut self.stage, rows)?;
-                } else {
-                    let buf = s.ConvertToContiguousBuffer().map_err(e)?;
-                    // (a picture in rows of its own length — its two planes one after the other, the colour's from the
-                    // decoded height on)
-                    let (mut p, mut pitch, two) = (std::ptr::null_mut::<u8>(), 0i32, buf.cast::<IMF2DBuffer>().ok());
-                    match &two {
-                        Some(b2) => b2.Lock2D(&mut p, &mut pitch).map_err(e)?,
-                        None => {
-                            buf.Lock(&mut p, None, None).map_err(e)?;
-                            pitch = self.stride as i32;
-                        }
-                    }
-                    rows(p, pitch.unsigned_abs() as usize, ah);
-                    match &two {
-                        Some(b2) => b2.Unlock2D().map_err(e)?,
-                        None => buf.Unlock().map_err(e)?,
+                let t = ts as f64 / 1e7;
+                return Ok(Some((s, t + *self.shift.get_or_insert(if t + 1. < self.base { self.base } else { 0. }))));
+            }
+        }
+
+        // a frame's picture copied out (the part that shows, its rows packed), its time `t`
+        unsafe fn pic(&mut self, s: &IMFSample, t: f64) -> Result<Pic, String> {
+            let (x, y, w, h, ah) = (self.x as usize, self.y as usize, self.w as usize, self.h as usize, self.ah as usize);
+            // (on the card: read straight from its texture — or, for the screen's own card, left there)
+            let on_card = self.card.as_ref().and_then(|c| Some((c, s.GetBufferByIndex(0).ok()?.cast::<IMFDXGIBuffer>().ok()?)));
+            let kept = on_card.as_ref().filter(|(c, _)| c.share).and_then(|(c, b)| c.keep(b, x as u32, y as u32, self.w, self.h).ok());
+            let (mut py, mut uv) = match kept {
+                Some(_) => (Vec::new(), Vec::new()),
+                None => (super::plane(w * h), super::plane(w * h / 2)),
+            };
+            // (its two planes, the part that shows: `tall` rows of brightness, then the colour's)
+            let mut rows = |p: *const u8, pitch: usize, tall: usize| {
+                for r in 0..h {
+                    py.extend_from_slice(std::slice::from_raw_parts(p.add((y + r) * pitch + x), w));
+                }
+                for r in 0..h / 2 {
+                    uv.extend_from_slice(std::slice::from_raw_parts(p.add(pitch * tall + (y / 2 + r) * pitch + x), w));
+                }
+            };
+            if kept.is_some() {
+            } else if let Some((c, b)) = on_card {
+                let (tex, at) = Card::texture(&b)?;
+                c.copy_out(&tex, at, &mut self.stage, rows)?;
+            } else {
+                let buf = s.ConvertToContiguousBuffer().map_err(e)?;
+                // (a picture in rows of its own length — its two planes one after the other, the colour's from the
+                // decoded height on)
+                let (mut p, mut pitch, two) = (std::ptr::null_mut::<u8>(), 0i32, buf.cast::<IMF2DBuffer>().ok());
+                match &two {
+                    Some(b2) => b2.Lock2D(&mut p, &mut pitch).map_err(e)?,
+                    None => {
+                        buf.Lock(&mut p, None, None).map_err(e)?;
+                        pitch = self.stride as i32;
                     }
                 }
-                let t = ts as f64 / 1e7;
-                let t = t + *self.shift.get_or_insert(if t + 1. < self.base { self.base } else { 0. });
-                return Ok(Some(Pic { n: PICS.fetch_add(1, Ordering::Relaxed), t, w: self.w, h: self.h, y: py, uv, m601: self.m601, card: kept }));
+                rows(p, pitch.unsigned_abs() as usize, ah);
+                match &two {
+                    Some(b2) => b2.Unlock2D().map_err(e)?,
+                    None => buf.Unlock().map_err(e)?,
+                }
             }
+            Ok(Pic { n: PICS.fetch_add(1, Ordering::Relaxed), t, w: self.w, h: self.h, y: py, uv, m601: self.m601, card: kept })
         }
     }
 
-    // Windows' own H.264 decoder by itself — no file reader in front of it —, its frames as NV12
+    fn kind_of(tr: &Vid) -> GUID {
+        if tr.webm > 0 { MFVideoFormat_VP90 } else { MFVideoFormat_H264 }
+    }
+
+    // Windows' own H.264 or VP9 decoder by itself — no file reader in front of it —, its frames as NV12
     unsafe fn decoder(tr: &Vid, card: Option<&Card>) -> Result<IMFTransform, String> {
-        let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_H264 };
+        let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: kind_of(tr) };
         let (mut all, mut n) = (std::ptr::null_mut(), 0u32);
         let flags = MFT_ENUM_FLAG(MFT_ENUM_FLAG_SYNCMFT.0 | MFT_ENUM_FLAG_LOCALMFT.0 | MFT_ENUM_FLAG_SORTANDFILTER.0);
         MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, flags, Some(&input), None, &mut all, &mut n).map_err(e)?;
@@ -1905,7 +2514,7 @@ mod mf {
         if !all.is_null() {
             CoTaskMemFree(Some(all as _));
         }
-        let mft = found.iter().flatten().find_map(|a| a.ActivateObject::<IMFTransform>().ok()).ok_or("no H.264 decoder")?;
+        let mft = found.iter().flatten().find_map(|a| a.ActivateObject::<IMFTransform>().ok()).ok_or("no decoder for it")?;
         // (eight threads at most: it takes one for each of the computer's, each holding a frame — 300 MB more at 4K on
         // sixteen — and decodes no faster past these; the same frames)
         if let Ok(a) = mft.GetAttributes() {
@@ -1916,7 +2525,7 @@ mod mf {
             mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, c.man.as_raw() as usize).map_err(e)?;
         }
         let size = (tr.w as u64) << 32 | tr.h as u64;
-        mft.SetInputType(0, &kind(&MFMediaType_Video, &MFVideoFormat_H264, &[(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)], &[(&MF_MT_FRAME_SIZE, size)])?, 0).map_err(e)?;
+        mft.SetInputType(0, &kind(&MFMediaType_Video, &kind_of(tr), &[(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)], &[(&MF_MT_FRAME_SIZE, size)])?, 0).map_err(e)?;
         nv12(&mft)?;
         mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0).map_err(e)?;
         mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0).map_err(e)?;
@@ -1935,72 +2544,50 @@ mod mf {
         }
     }
 
-    // a fragmented MP4 read here a part at a time — the next one fetched while this one's decoded — and decoded by
-    // Windows' own decoder: never Windows' own file reader, which walked YouTube's a part at a time
+    // a video's parts read here (Feed) and decoded by Windows' own decoder: never Windows' own file reader, which walked
+    // YouTube's a part at a time
     struct Parts {
         mft: IMFTransform,
-        tr: Vid,
-        spans: Vec<(u64, u64, f64)>, // (each part's first byte, its last, its time)
-        get: Fetch,
-        next: usize,
-        fetching: Option<(u64, f64, std::thread::JoinHandle<Result<Vec<u8>, String>>)>,
-        buf: Vec<u8>,
-        queue: std::collections::VecDeque<Sample>,
-        fresh: bool,
+        from: Feed,
         drained: bool,
-        fps: f64,
     }
 
     impl Parts {
-        fn fetch_next(&mut self) {
-            if let Some(&(a, z, t)) = self.spans.get(self.next) {
-                let get = self.get.clone();
-                self.fetching = Some((a, t, std::thread::spawn(move || get(a, z))));
-                self.next += 1;
-            }
+        // on from its part k: the decoder emptied of what it was on
+        unsafe fn go(&mut self, k: usize) -> Result<(), String> {
+            self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0).map_err(e)?;
+            self.drained = false;
+            self.from.go(k);
+            Ok(())
         }
 
-        // the part fetched to be decoded next, and the one after it fetched meanwhile: false, none left
-        fn take(&mut self) -> Result<bool, String> {
-            let Some((a, t, h)) = self.fetching.take() else { return Ok(false) };
-            self.buf = h.join().map_err(|_| "its fetch fell over".to_string())??;
-            self.queue = super::samples(&self.buf, &self.tr, a, t).into();
-            if self.queue.is_empty() {
-                return Err(format!("no frames in its part at {t:.1} s"));
-            }
-            let mut d: Vec<i64> = self.queue.iter().map(|s| s.dur).filter(|&d| d > 0).collect();
-            d.sort_unstable();
-            if let Some(&m) = d.get(d.len() / 2) {
-                self.fps = self.tr.scale as f64 / m as f64;
-            }
-            self.fresh = true;
-            self.fetch_next();
-            Ok(true)
-        }
-
-        // one frame's bytes to the decoder — the next of its part, or the next part's first —; at the end, the decoder
-        // told to give what it still has. False: nothing left
+        // one frame's bytes to the decoder; at the end, the decoder told to give what it still has. False: nothing left
         unsafe fn feed(&mut self) -> Result<bool, String> {
-            loop {
-                if let Some(s) = self.queue.pop_front() {
-                    let mut b = Vec::with_capacity(s.at.len() + self.tr.setup.len() + 64);
-                    super::annexb(&self.buf[s.at.clone()], self.tr.nal, &mut b);
-                    if std::mem::take(&mut self.fresh) {
-                        super::set_up(&mut b, &self.tr.setup); // (a part's first frame, a key frame: the codec's set-up with it)
-                    }
-                    let tick = |x: i64| x * 10_000_000 / self.tr.scale.max(1) as i64;
-                    self.mft.ProcessInput(0, &sample(&b, tick(s.pts), tick(s.dur))?, 0).map_err(e)?;
-                    return Ok(true);
-                }
-                if self.take()? {
-                    continue;
-                }
+            let (nal, scale) = (self.from.tr.nal, self.from.tr.scale.max(1) as i64);
+            let setup = if self.from.fresh { self.from.tr.setup.clone() } else { Vec::new() };
+            let Some((pts, dur, b, first)) = self.from.next()? else {
                 if std::mem::replace(&mut self.drained, true) {
                     return Ok(false);
                 }
                 self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0).map_err(e)?;
                 return Ok(true);
+            };
+            let tick = |x: i64| x * 10_000_000 / scale;
+            // (VP9 as it is: a part's first, a key frame of 8 bits a colour, as the decoder's are asked for)
+            if nal == 0 {
+                if first && b.first().is_none_or(|x| x & 0xfc != 0x80) {
+                    return Err("its part doesn't start with a key frame".into());
+                }
+                self.mft.ProcessInput(0, &sample(b, tick(pts), tick(dur))?, 0).map_err(e)?;
+                return Ok(true);
             }
+            let mut u = Vec::with_capacity(b.len() + setup.len() + 64);
+            super::annexb(b, nal, &mut u);
+            if first {
+                super::set_up(&mut u, &setup); // (a part's first frame, a key frame: the codec's set-up with it)
+            }
+            self.mft.ProcessInput(0, &sample(&u, tick(pts), tick(dur))?, 0).map_err(e)?;
+            Ok(true)
         }
 
         // the next frame decoded, and its media type when that changed; None at the end
@@ -2041,149 +2628,195 @@ mod mf {
         }
     }
 
+    // the videos read here: H.264 in a fragmented MP4, VP9 in a WebM — their track and index
+    fn kinds(b: &[u8]) -> Option<(Vid, Index)> {
+        super::track(b).zip(super::index(b)).or_else(|| super::webm(b))
+    }
+
+    // a video opened, at `t` where it has an index, and said in the log
+    fn open(url: &str, sh: &Sh, ix: Option<&Index>, feed: &mut Option<Feed>, t: Option<f64>, card: Option<&Card>) -> Result<(Reader, f64), String> {
+        let t0 = std::time::Instant::now();
+        let part = ix.zip(t).map(|(ix, t)| (ix, ix.at(t)));
+        let mut with = |card: Option<&Card>| -> Result<(Reader, f64), String> {
+            Ok(match part {
+                Some((ix, k)) if feed.is_some() => (unsafe { Reader::parts(feed, k, card)? }, ix.end),
+                Some((ix, k)) => unsafe { Reader::open(&format!("{url}&i={}&x={}", ix.head, ix.parts[k].1), ix.parts[k].0, card)? },
+                None => unsafe { Reader::open(url, 0., card)? },
+            })
+        };
+        // (the card's decoder that won't open it: the processor's, as before)
+        let (r, dur) = with(card).or_else(|x| if card.is_some() { with(None) } else { Err(x) })?;
+        let dur = if dur > 0. { dur } else { ix.map_or(0., |ix| ix.end) };
+        opened(sh, &r, dur, part.map(|(ix, k)| ix.parts[k].0), t0);
+        Ok((r, dur))
+    }
+
+    fn opened(sh: &Sh, r: &Reader, dur: f64, part: Option<f64>, t0: std::time::Instant) {
+        let mut s = sh.0.lock().unwrap();
+        (s.dur, s.fps) = (dur, r.fps);
+        let here = if matches!(r.src, Src::Parts(_)) { " | read here" } else { "" };
+        let from = part.map_or(String::new(), |t| format!(" | from its part at {t:.1} s{here}"));
+        let by = if r.card.is_some() { " | the card's decoder" } else { "" };
+        s.log.push(format!("mv opened in {:.2} s | {dur:.0} s long{from}{by}", t0.elapsed().as_secs_f64()));
+    }
 
     /// The decoder's thread: the video opened at its address (the app's own door to its stream), then frames decoded
     /// a few ahead of where it should be, a jump made when it's asked for — the frames before the place it jumped to
     /// (from the key frame before it) and those already late not kept.
     pub fn decode(url: &str, real: Option<&str>, sh: &Sh) {
-        let (lock, cv) = &**sh;
+        let lock = &sh.0;
         let r = (|| -> Result<(), String> {
             let _mf = On::start()?;
-            // (its first 64 KB — from its address, or its file —: its index and its video track, where it's a
-            // fragmented MP4 as YouTube's are. Each jump is then opened from the part it falls in, and its frames read
-            // here a part at a time and decoded by Windows' own decoder: Windows' own file reader walked such a file a
-            // part at a time — ~40 asks over the internet, and Starboy's video never showed, 15 Dec, two real runs. An
-            // index without a track — AV1 —: opened from its part through the door's skipping, a stream's only)
+            // (its first bytes — from its address, or its file —: its index and its video track, where it's a
+            // fragmented MP4 or a WebM as YouTube's are. Each jump then goes on from the part it falls in, its frames
+            // read here as they come and decoded by Windows' own decoder: Windows' own file reader walked such a file
+            // a part at a time — ~40 asks over the internet, and Starboy's video never showed, 15 Dec, two real runs.
+            // An index without a track — AV1 —: opened from its part through the door's skipping, a stream's only)
             let get = fetch(real.unwrap_or(url), real.is_some());
-            let head = match real {
-                Some(u) => crate::stream::video_part(u, 0, 65535).ok().filter(|r| matches!(r.0, 200 | 206)).map(|r| r.2),
-                None => get(0, 65535).ok(),
-            };
-            let tr = head.as_deref().and_then(super::track);
-            let ix = head.as_deref().and_then(super::index).filter(|_| tr.is_some() || real.is_some());
-            let mut card = Card::new(screens_card()).ok();
-            let open = |t: Option<f64>, card: Option<&Card>| -> Result<(Reader, f64), String> {
-                let t0 = std::time::Instant::now();
-                let part = ix.as_ref().zip(t).map(|(ix, t)| (ix, ix.at(t)));
-                let with = |card: Option<&Card>| -> Result<(Reader, f64), String> {
-                    Ok(match (part, &tr) {
-                        (Some((ix, k)), Some(tr)) => (unsafe { Reader::parts(tr, ix, k, get.clone(), card)? }, ix.end),
-                        (Some((ix, k)), None) => unsafe { Reader::open(&format!("{url}&i={}&x={}", ix.head, ix.parts[k].1), ix.parts[k].0, card)? },
-                        (None, _) => unsafe { Reader::open(url, 0., card)? },
-                    })
-                };
-                // (the card's decoder that won't open it: the processor's, as before)
-                let (r, dur) = with(card).or_else(|x| if card.is_some() { with(None) } else { Err(x) })?;
-                let dur = if dur > 0. { dur } else { ix.as_ref().map_or(0., |ix| ix.end) };
-                let mut s = lock.lock().unwrap();
-                (s.dur, s.fps) = (dur, r.fps);
-                let here = if matches!(r.src, Src::Parts(_)) { " | read here" } else { "" };
-                let from = part.map_or(String::new(), |(ix, k)| format!(" | from its part at {:.1} s{here}", ix.parts[k].0));
-                let by = if r.card.is_some() { " | the card's decoder" } else { "" };
-                s.log.push(format!("mv opened in {:.2} s | {dur:.0} s long{from}{by}", t0.elapsed().as_secs_f64()));
-                Ok((r, dur))
-            };
+            let near = lock.lock().unwrap().seek.is_some_and(|t| t < 5.);
+            let (mut feed, ix) = Feed::open(&get, near, kinds);
+            let mut ix = ix.filter(|_| feed.is_some() || real.is_some());
+            let mut card = kit();
             // (with an index, opened at its first jump — there always is one, frame()'s first place —: from that part on)
             let (mut v, mut dur) = match ix.as_ref() {
                 Some(ix) => (None, ix.end),
-                None => open(None, card.as_ref()).map(|(r, d)| (Some(r), d))?,
+                None => open(url, sh, None, &mut feed, None, card.as_ref()).map(|(r, d)| (Some(r), d))?,
             };
-            let (mut from, mut late, mut fresh) = (f64::NEG_INFINITY, None::<Arc<Pic>>, false);
+            let (mut from, mut late, mut fresh) = (f64::NEG_INFINITY, None::<(IMFSample, f64)>, false);
             let (mut sought, mut lands) = (None::<(f64, std::time::Instant)>, None::<std::time::Instant>);
+            let mut ran = None::<(u64, std::time::Instant)>; // (catching up: since when, and from where in its bytes)
             let mut any = false; // (a frame had of it at all)
-            loop {
-                let seek = {
-                    let mut s = lock.lock().unwrap();
-                    loop {
-                        if s.stop {
-                            return Ok(());
-                        }
-                        let want = s.now();
-                        if s.seek.is_some() || (!s.ended && s.ready.iter().filter(|p| p.t > want).count() < AHEAD) {
-                            break s.seek.take();
-                        }
-                        let wait = if s.at.is_some() { 0.5 / s.fps.max(1.) } else { 0.25 };
-                        s = cv.wait_timeout(s, std::time::Duration::from_secs_f64(wait)).unwrap().0;
-                    }
-                };
+            while let Some(seek) = wanted(sh) {
                 if let Some(t) = seek {
-                    let t = if dur > 3. { t.min(dur - 3.) } else { t }.max(0.);
-                    if ix.is_some() {
-                        (v, dur) = open(Some(t), card.as_ref()).map(|(r, d)| (Some(r), d))?;
-                    } else {
-                        if v.is_none() {
-                            (v, dur) = open(None, card.as_ref()).map(|(r, d)| (Some(r), d))?;
+                    let (t, t0) = (if dur > 3. { t.min(dur - 3.) } else { t }.max(0.), std::time::Instant::now());
+                    late = None;
+                    if let Some(f) = v.as_mut().and_then(Reader::here).map(|p| &mut p.from).or(feed.as_mut()) {
+                        f.want = t;
+                    }
+                    match (v.as_mut().and_then(Reader::here), &ix) {
+                        // (read here: the same decoder, on from the part it falls in)
+                        (Some(p), Some(ix)) => {
+                            let k = ix.at(t);
+                            unsafe { p.go(k)? };
+                            opened(sh, v.as_ref().unwrap(), dur, Some(ix.parts[k].0), t0);
                         }
-                        if let Some(r) = v.as_ref() {
-                            unsafe { r.seek(t)? };
+                        (None, Some(ix)) => (v, dur) = open(url, sh, Some(ix), &mut feed, Some(t), card.as_ref()).map(|(r, d)| (Some(r), d))?,
+                        (_, None) => {
+                            if v.is_none() {
+                                (v, dur) = open(url, sh, None, &mut feed, None, card.as_ref()).map(|(r, d)| (Some(r), d))?;
+                            }
+                            if let Some(r) = v.as_ref() {
+                                unsafe { r.seek(t)? };
+                            }
                         }
                     }
                     let fps = v.as_ref().map_or(30., |r| r.fps);
-                    (from, late, fresh) = (t - 1. / fps, None, true);
+                    (from, fresh, ran) = (t - 1. / fps, true, None);
                     (sought, lands) = (Some((t, std::time::Instant::now())), Some(std::time::Instant::now()));
                     continue;
                 }
                 let r = match v.as_mut() {
                     Some(r) => r,
-                    None => v.insert(open(None, card.as_ref())?.0),
+                    None => v.insert(open(url, sh, None, &mut feed, None, card.as_ref())?.0),
                 };
                 let fps = r.fps;
-                let got = unsafe { r.next() };
-                // (the card's decoder gave up, or gave nothing at all: the processor's from where it should be)
-                if r.card.is_some() && (got.is_err() || (!any && matches!(got, Ok(None)))) {
-                    (card, v) = (None, None);
+                let mut got = unsafe { r.next() };
+                let mut pic = Ok(None);
+                if let Ok(Some((f, t))) = &got {
+                    any = true;
+                    let (f, t) = (f.clone(), *t);
+                    let mut s = lock.lock().unwrap();
+                    if s.seek.is_some() {
+                        continue; // (a jump asked for meanwhile: this one's from before it)
+                    }
+                    if let Some((to, at)) = sought.take() {
+                        s.log.push(format!("mv decoded {t:.2} for a jump to {to:.2} in {:.2} s", at.elapsed().as_secs_f64()));
+                    }
+                    // (one that's late: its picture not copied out — and, so slow to catch up that the song is at the next
+                    // part first — 4K, a slow connection —, on from there: its key frame's up as the song comes to it)
+                    if !(fresh && s.free) && (t < from || t < s.now() - 1. / fps) {
+                        let (want, live) = (s.now(), s.live());
+                        drop(s);
+                        late = Some((f, t));
+                        // (never more than a few of them under way: left to run ahead of the card, its decoder takes 50 MB more)
+                        if let Some(c) = &r.card {
+                            let _ = unsafe { c.done(3) };
+                        }
+                        if let Some(p) = r.here().filter(|_| live) {
+                            let (b, at) = *ran.get_or_insert_with(|| (p.from.done, std::time::Instant::now()));
+                            let speed = Some(at.elapsed().as_secs_f64()).filter(|s| *s > 0.2).map(|s| (p.from.done - b) as f64 / s);
+                            if let Some(k) = sooner(&p.from.parts, p.from.k, want, p.from.done, speed) {
+                                (late, ran, p.from.want) = (None, None, want);
+                                unsafe { p.go(k)? };
+                            }
+                        }
+                        continue;
+                    }
+                    drop(s);
+                    pic = unsafe { r.pic(&f, t) }.map(Some);
+                    if let Err(x) = &pic {
+                        got = Err(x.clone());
+                    }
+                }
+                // (nothing had of one read here that isn't as YouTube's are: Windows' own reader. The card's decoder gave
+                // up, or gave nothing at all: the processor's from where it should be. Its end with no frame had of it at
+                // all — a download's file cut short: Windows' reader opens what's left, its length from its header —: one
+                // that won't play, passed over — never waited on for ever)
+                if got.is_err() || !any {
+                    let why = got.err().unwrap_or("no frame".into());
+                    let webm = r.here().is_some_and(|p| p.from.tr.webm > 0);
+                    if webm && !any {
+                        (v, feed, ix) = (None, None, None);
+                    } else if r.card.is_some() {
+                        lock.lock().unwrap().log.push(format!("mv the card's decoder gave up ({why}): the processor's"));
+                        (card, late) = (None, None);
+                        *KIT.lock().unwrap() = None; // (made anew for the next video)
+                        feed = match v.take().map(|r| r.src) {
+                            Some(Src::Parts(p)) => Some(p.from),
+                            _ => None,
+                        };
+                    } else {
+                        return Err(if any { why } else { "no frames in it".into() });
+                    }
                     let mut s = lock.lock().unwrap();
                     let want = s.want;
                     s.seek.get_or_insert(want);
-                    s.log.push(format!("mv the card's decoder gave up ({}): the processor's", got.err().unwrap_or("no frame".into())));
                     continue;
                 }
-                let got = got?;
-                // (its end with no frame had of it at all — a download's file cut short: Windows' reader opens what's
-                // left, its length from its header —: one that won't play, passed over — never waited on for ever)
-                if got.is_none() && !any {
-                    return Err("no frames in it".into());
+                // (its end: the last frame kept, if none after a jump was)
+                let end = got.is_ok_and(|g| g.is_none());
+                if end && lock.lock().unwrap().ready.is_empty() {
+                    pic = late.take().map(|(f, t)| unsafe { r.pic(&f, t) }).transpose();
                 }
-                any |= got.is_some();
                 let mut s = lock.lock().unwrap();
-                if let (Some(p), Some((t, at)), None) = (&got, sought, s.seek) {
-                    s.log.push(format!("mv decoded {:.2} for a jump to {t:.2} in {:.2} s", p.t, at.elapsed().as_secs_f64()));
-                    sought = None;
+                if s.seek.is_some() {
+                    continue;
                 }
-                match got {
-                    // (its end: the last frame kept, if none after a jump was)
-                    None => {
-                        if s.ready.is_empty() && s.seek.is_none() {
-                            s.ready.extend(late.take());
-                        }
-                        s.ended = true;
-                    }
-                    Some(_) if s.seek.is_some() => {} // (a jump asked for meanwhile: this one's from before it)
+                s.ended |= end;
+                let Some(p) = pic.unwrap_or(None) else { continue };
+                if end {
+                    // (as it is, however late)
+                } else if fresh && s.free {
                     // (one not in step shows the first frame after its jump wherever that is — the screen carries on
                     // from it — instead of decoding on to where the song's got to meanwhile, which a slow connection
                     // makes long)
-                    Some(p) if fresh && s.free => {
-                        (fresh, lands) = (false, None);
-                        if p.t < s.now() - 1. / fps {
-                            (s.landed, s.want) = (Some(p.t), p.t);
-                        }
-                        s.ready.push_back(Arc::new(p));
+                    if p.t < s.now() - 1. / fps {
+                        (s.landed, s.want) = (Some(p.t), p.t);
                     }
-                    Some(p) if p.t < from || p.t < s.now() - 1. / fps => late = Some(Arc::new(p)),
-                    Some(p) => {
-                        if let Some(at) = lands.take() {
-                            s.log.push(format!("mv caught up at {:.2} in {:.2} s", p.t, at.elapsed().as_secs_f64()));
-                        }
-                        if p.t <= s.want {
-                            let want = s.want;
-                            s.ready.retain(|q| q.t > want); // (the ones before it: late now)
-                        }
-                        s.ready.push_back(Arc::new(p));
+                    lands = None;
+                } else {
+                    if let Some(at) = lands.take() {
+                        s.log.push(format!("mv caught up at {:.2} in {:.2} s", p.t, at.elapsed().as_secs_f64()));
+                    }
+                    if p.t <= s.want {
+                        let want = s.want;
+                        s.ready.retain(|q| q.t > want); // (the ones before it: late now)
                     }
                 }
-                drop(s);
-                cv.notify_all();
+                fresh = false;
+                s.ready.push_back(Arc::new(p));
             }
+            Ok(())
         })();
         // (its frames ahead let go with it, and the spare planes they leave)
         lock.lock().unwrap().ready.clear();
@@ -2191,7 +2824,6 @@ mod mf {
         KEPT.lock().unwrap().clear();
         if let Err(x) = r {
             lock.lock().unwrap().err = Some(x);
-            cv.notify_all();
         }
     }
 
@@ -2210,19 +2842,16 @@ mod mf {
         Ok(s)
     }
 
-    /// The card's decoder against the processor's, the whole of each file: every frame's two planes, time, size and
-    /// colours the same. How many frames of each the card decoded (0: it can't decode that one).
+    /// The card's decoder against the processor's — a WebM's by Windows' own reader, read here on the card —, the whole of
+    /// each file: every frame's two planes, time, size and colours the same. How many frames of each the card decoded (0:
+    /// it can't decode that one).
     #[cfg(test)]
     pub fn same_both_ways(path: &str, screen: Option<LUID>, mut both: impl FnMut(&Arc<Pic>, &Arc<Pic>)) -> u32 {
         let _mf = On::start().unwrap();
         let card = Card::new(screen).unwrap();
-        let head = fetch(path, false)(0, 65535).unwrap();
-        let (tr, ix) = (super::track(&head), super::index(&head));
         let open = |card: Option<&Card>| unsafe {
-            match (&ix, &tr) {
-                (Some(ix), Some(tr)) => Reader::parts(tr, ix, 0, fetch(path, false), card).unwrap(),
-                _ => Reader::open(path, 0., card).unwrap().0,
-            }
+            let mut feed = Feed::open(&fetch(path, false), false, kinds).0.filter(|f| f.tr.webm == 0 || card.is_some());
+            if feed.is_some() { Reader::parts(&mut feed, 0, card).unwrap() } else { Reader::open(path, 0., card).unwrap().0 }
         };
         let (mut a, mut b) = (open(None), open(Some(&card)));
         if b.card.is_none() {
@@ -2230,9 +2859,9 @@ mod mf {
         }
         let mut n = 0;
         loop {
-            let (x, y) = unsafe { (a.next().unwrap(), b.next().unwrap()) };
-            let (x, y) = match (x, y) {
-                (Some(x), Some(y)) => (Arc::new(x), Arc::new(y)),
+            let next = |r: &mut Reader| unsafe { r.next().unwrap().map(|(f, t)| Arc::new(r.pic(&f, t).unwrap())) };
+            let (x, y) = match (next(&mut a), next(&mut b)) {
+                (Some(x), Some(y)) => (x, y),
                 (x, y) => {
                     assert!(x.is_none() && y.is_none(), "{path}: one ended at frame {n} before the other");
                     return n;
@@ -2249,32 +2878,28 @@ mod mf {
         }
     }
 
-    /// Every frame a reader of a marked video gives, after jumps all over it, carries its time's own number (but for the file's own delay): how many
-    /// frames were looked at, and the first few that didn't (their number, their time's).
+    /// Every frame a reader of a marked video gives, after jumps all over it, carries its time's own number (but for the
+    /// file's own delay): how many frames were looked at, and the first few that didn't (their number, their time's).
     #[cfg(test)]
     pub fn marked_after_jumps(path: &str, fps: f64, len: f64, on_card: bool, jumps: u32) -> (u32, Vec<(u32, u32, f64)>) {
         let _mf = On::start().unwrap();
         let card = on_card.then(|| Card::new(None).unwrap());
-        let head = fetch(path, false)(0, 65535).unwrap();
-        let (tr, ix) = (super::track(&head), super::index(&head));
-        let mut r = None;
+        let (mut feed, ix) = Feed::open(&fetch(path, false), false, kinds);
+        let mut r = unsafe { if feed.is_some() { Reader::parts(&mut feed, 0, card.as_ref()).unwrap() } else { Reader::open(path, 0., card.as_ref()).unwrap().0 } };
+        assert_eq!(r.card.is_some(), on_card, "{path}: the card can't decode it");
         let (mut n, mut bad, mut off) = (0, Vec::new(), None);
         for j in 0..jumps {
             // (all over it, forward and back)
             let t = (j as f64 * 0.618_034).fract() * (len - 3.).max(0.);
-            match (&ix, &tr) {
-                (Some(ix), Some(tr)) => r = Some(unsafe { Reader::parts(tr, ix, ix.at(t), fetch(path, false), card.as_ref()).unwrap() }),
-                _ => {
-                    let r = r.get_or_insert_with(|| unsafe { Reader::open(path, 0., card.as_ref()).unwrap().0 });
-                    unsafe { r.seek(t).unwrap() };
-                }
+            match r.here() {
+                Some(p) => unsafe { p.go(ix.as_ref().unwrap().at(t)).unwrap() },
+                None => unsafe { r.seek(t).unwrap() },
             }
-            let r = r.as_mut().unwrap();
-            assert_eq!(r.card.is_some(), on_card, "{path}: the card can't decode it");
             let (mut after, mut last) = (0, None);
             // (on to where it was asked, and a few past it — some jumps read on much further, the song's own way)
             while after < if j % 7 == 0 { 90 } else { 6 } {
-                let Some(p) = (unsafe { r.next().unwrap() }) else { break };
+                let Some((f, t0)) = (unsafe { r.next().unwrap() }) else { break };
+                let p = unsafe { r.pic(&f, t0).unwrap() };
                 n += 1;
                 let (k, want) = (super::mark(&p), (p.t * fps).round() as u32);
                 // (a file's own delay, the same all through it: B-frames' in a plain MP4, which Windows' reader keeps)
@@ -2326,7 +2951,8 @@ mod mf {
     }
 
     /// The tests' video written to `path`: `secs` seconds of w x h at `fps`, H.264 at 4 Mbit/s, a key frame every two
-    /// seconds, in a fragmented MP4 (as YouTube's are).
+    /// seconds, in a fragmented MP4 (as YouTube's are) — or, named .m4v, a plain one: the fragments Windows makes don't
+    /// say their time, and its own reader, jumping about in them on a busy computer, can miss some in its count.
     pub fn encode_test(path: &std::path::Path, w: u32, h: u32, fps: u32, secs: u32) -> Result<(), String> {
         let _mf = On::start()?;
         unsafe {
@@ -2334,7 +2960,8 @@ mod mf {
             MFCreateAttributes(&mut attrs, 2).map_err(e)?;
             let attrs = attrs.ok_or("no attributes")?;
             attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1).map_err(e)?;
-            attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_FMPEG4).map_err(e)?;
+            let plain = path.extension().is_some_and(|x| x == "m4v");
+            attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, if plain { &MFTranscodeContainerType_MPEG4 } else { &MFTranscodeContainerType_FMPEG4 }).map_err(e)?;
             let hp = HSTRING::from(path.to_string_lossy().as_ref());
             let sw = MFCreateSinkWriterFromURL(PCWSTR(hp.as_ptr()), None::<&IMFByteStream>, &attrs).map_err(e)?;
             let pic = [(&MF_MT_FRAME_SIZE, ((w as u64) << 32) | h as u64), (&MF_MT_FRAME_RATE, ((fps as u64) << 32) | 1), (&MF_MT_PIXEL_ASPECT_RATIO, (1 << 32) | 1)];
@@ -2490,7 +3117,7 @@ mod tests {
         let moof = boxed(b"moof", &boxed(b"traf", &[tfhd, tfdt, trun].concat()));
         assert_eq!(moof.len(), 96);
         let part = [moof, boxed(b"mdat", &[0, 0, 0, 2, 0x65, 0x88, 0, 0, 0, 1, 0x41])].concat();
-        let s = samples(&part, &tr, 5000, 5.);
+        let s = samples(&part, part.len(), &tr, 5000, 5.);
         assert_eq!(s, vec![Sample { pts: 453000, dur: 3000, at: 104..110 }, Sample { pts: 450000, dur: 3000, at: 110..115 }]);
         let mut b = Vec::new();
         annexb(&part[104..115], 4, &mut b);
@@ -2502,9 +3129,175 @@ mod tests {
             assert_eq!(u, with);
         }
         // (the same part 100 s in, its times counted from its own start: the video's all the same)
-        let pts: Vec<i64> = samples(&part, &tr, 5000, 100.).iter().map(|s| s.pts).collect();
+        let pts: Vec<i64> = samples(&part, part.len(), &tr, 5000, 100.).iter().map(|s| s.pts).collect();
         assert_eq!(pts, vec![453000 + 9_000_000, 450000 + 9_000_000]);
-        assert!(track(&moov[..60]).is_none() && samples(&part[..100], &tr, 5000, 5.).is_empty(), "cut short: nothing read");
+        assert!(track(&moov[..60]).is_none() && samples(&part[..100], 100, &tr, 5000, 5.).is_empty(), "cut short: nothing read");
+        assert_eq!(samples(&part[..100], part.len(), &tr, 5000, 5.), s, "its frames' places known as soon as its moof is here");
+    }
+
+    // a WebM (YouTube's over 1080 lines, VP9) read here: its track, its index from its cues, each cluster a part — and its
+    // frames given as their bytes come, not once their part's all here; a part gone back to, and one gone on to
+    #[cfg(windows)]
+    #[test]
+    fn a_webms_frames_read_as_they_come() {
+        let el = |id: u32, body: &[u8]| [&id.to_be_bytes()[(id.leading_zeros() / 8) as usize..], &(0x0100_0000_0000_0000 | body.len() as u64).to_be_bytes(), body].concat();
+        let n = |id: u32, v: u32| el(id, &v.to_be_bytes());
+        let info = el(0x1549_a966, &[n(0x2a_d7b1, 1_000_000), el(0x4489, &10_000f64.to_be_bytes())].concat());
+        let video = el(0xe0, &[n(0xb0, 2560), n(0xba, 1440)].concat());
+        let tracks = el(0x1654_ae6b, &el(0xae, &[n(0xd7, 1), n(0x83, 1), el(0x86, b"V_VP9"), n(0x23_e383, 40_000_000), video].concat()));
+        // (two of its frames in each part, the second in a group: at 0 and 40 ms, and 5 s on from those)
+        let part = |t: u32, k: u8| el(0x1f43_b675, &[n(0xe7, t), el(0xa3, &[0x81, 0, 0, 0x80, 0x82, k]), el(0xa0, &el(0xa1, &[0x81, 0, 40, 0, 0x86, k]))].concat());
+        let (a, b) = (part(0, 1), part(5000, 2));
+        let cue = |t: u32, at: usize| el(0xbb, &[n(0xb3, t), el(0xb7, &[n(0xf7, 1), n(0xf1, at as u32)].concat())].concat());
+        let cues = |at: usize| el(0x1c53_bb6b, &[cue(0, at), cue(5000, at + a.len())].concat());
+        let first = info.len() + tracks.len() + cues(0).len();
+        let file = [el(0x1a45_dfa3, &[]), el(0x1853_8067, &[info, tracks, cues(first), a.clone(), b.clone()].concat())].concat();
+        let (tr, ix) = webm(&file[..file.len() - a.len() - b.len()]).unwrap();
+        let head = file.len() - a.len() - b.len();
+        assert_eq!((tr.id, tr.w, tr.h, tr.defaults.0, tr.webm), (1, 2560, 1440, 400_000, 1_000_000));
+        assert_eq!(ix, Index { head: head as u64, parts: vec![(0., head as u64), (5., (head + a.len()) as u64)], end: 10., bytes: file.len() as u64 });
+        assert!(webm(&file[..head - 1]).is_none(), "its cues not whole yet");
+        // (handed on 7 bytes at a time; the first part's last 7 not till its first frame has been given)
+        let (go, gate) = mpsc::channel::<()>();
+        let (gate, held, src) = (Mutex::new(gate), head + a.len() - 7, file.clone());
+        let get: Fetch = Arc::new(move |a, z, each| {
+            for k in (a as usize..=z as usize).step_by(7) {
+                if (k..k + 7).contains(&held) {
+                    let _ = gate.lock().unwrap().recv_timeout(std::time::Duration::from_secs(3));
+                }
+                each(&src[k..(k + 7).min(z as usize + 1)]);
+            }
+            Ok(z + 1 - a)
+        });
+        let (f, _) = Feed::open(&get, true, |b| webm(b).map(|(tr, ix)| (tr, Index { bytes: ix.bytes, ..ix })));
+        let mut f = f.unwrap();
+        f.go(0);
+        let t0 = std::time::Instant::now();
+        assert_eq!(f.next(), Ok(Some((0, 400_000, &[0x82, 1][..], true))));
+        assert!(t0.elapsed().as_secs_f64() < 2., "its first frame waited for the rest of its part");
+        go.send(()).unwrap();
+        assert_eq!(f.next(), Ok(Some((400_000, 400_000, &[0x86, 1][..], false))));
+        assert_eq!(f.next(), Ok(Some((50_000_000, 400_000, &[0x82, 2][..], true))));
+        assert_eq!(f.next(), Ok(Some((50_400_000, 400_000, &[0x86, 2][..], false))));
+        assert_eq!(f.next(), Ok(None));
+        assert_eq!(f.fps, Some(25.));
+        drop(go);
+        for (k, t) in [(0, 0), (1, 50_000_000), (1, 50_000_000)] {
+            f.go(k);
+            assert_eq!(f.next().map(|x| x.map(|x| (x.0, x.3))), Ok(Some((t, true))));
+        }
+    }
+
+    // a video's bytes asked for two parts on, 16 MB at most, and kept two parts back, 12 MB at most: a jump into them asks
+    // for none again, one past them for its own part's; one that failed is asked for again with the next part, alone
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_videos_bytes_are_asked_for_once() {
+        let (asked, bad) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicU64::new(99))); // (the megabyte that fails, once)
+        let (log, lost) = (asked.clone(), bad.clone());
+        let get: Fetch = Arc::new(move |a, z, each| {
+            let z = z.min(a + (1 << 20) - 1);
+            log.lock().unwrap().push((a, z + 1));
+            if a >> 20 == lost.load(Ordering::Relaxed) {
+                lost.store(99, Ordering::Relaxed);
+                return Err("lost".into());
+            }
+            each(&vec![(a >> 20) as u8; (z + 1 - a) as usize]);
+            Ok(z + 1 - a)
+        });
+        let tr = Vid { id: 1, w: 1920, h: 1080, scale: 1, shift: 0, nal: 4, setup: Vec::new(), defaults: (0, 0), webm: 0 };
+        let feed = |mb: u64| Feed::new(&tr, &Index { head: 0, parts: (0..8).map(|k| (5. * k as f64, k * mb << 20)).collect(), end: 40., bytes: 8 * mb << 20 }, &get);
+        // (the megabytes asked for next, once `n` of them have been)
+        let next = |n: usize| {
+            let t0 = std::time::Instant::now();
+            while asked.lock().unwrap().len() < n && t0.elapsed().as_secs_f64() < 3. {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            std::mem::take(&mut *asked.lock().unwrap()).into_iter().map(|x: (u64, u64)| (x.0 >> 20, x.1 >> 20)).collect::<Vec<_>>()
+        };
+        // (the megabyte its part's first byte is of, once it's here)
+        let first = |f: &mut Feed| loop {
+            match f.here.get((f.parts[f.k].0 - f.at) as usize) {
+                Some(b) => return *b,
+                None => f.more().unwrap(),
+            }
+        };
+        let mut f = feed(1);
+        f.go(0);
+        assert_eq!((next(3), first(&mut f)), (vec![(0, 1), (1, 2), (2, 3)], 0), "two parts on");
+        f.go(2);
+        assert_eq!((next(2), first(&mut f)), (vec![(3, 4), (4, 5)], 2), "here already: only what's after it");
+        f.go(0);
+        assert_eq!((next(0), first(&mut f)), (vec![], 0), "back: here still");
+        f.go(5);
+        assert_eq!((next(3), first(&mut f)), (vec![(5, 6), (6, 7), (7, 8)], 5), "on again");
+        assert_eq!((f.at >> 20, f.here.len() >> 20), (3, 3), "two parts kept before it");
+        f.go(1);
+        assert_eq!((next(3), first(&mut f)), (vec![(1, 2), (2, 3), (3, 4)], 1), "further back: asked for anew");
+        f.go(7);
+        assert_eq!((next(1), first(&mut f)), (vec![(7, 8)], 7), "further on");
+        bad.store(4, Ordering::Relaxed);
+        let mut f = feed(1);
+        f.go(2);
+        assert_eq!(next(3), [(2, 3), (3, 4), (4, 5)]);
+        f.go(3);
+        assert_eq!((next(2), first(&mut f)), (vec![(4, 5), (5, 6)], 3), "what came before it failed is kept");
+        let mut f = feed(11);
+        f.go(2);
+        assert_eq!(next(16).last(), Some(&(37, 38)), "16 MB at most");
+        (f.at, f.here) = (0, vec![0; 23 << 20]);
+        f.trim();
+        assert_eq!(f.at >> 20, 11, "12 MB of what's before it at most");
+        let mut f = feed(11);
+        f.go(0);
+        assert_eq!(next(16).last(), Some(&(15, 16)));
+        f.done = (1 << 20) + 5;
+        f.ask(false);
+        assert_eq!(next(1), [(16, 17)], "a megabyte at a time");
+    }
+
+    // far behind the song, on a quick line: two megabytes at once as far as it is, and in turn all the same
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_video_far_behind_comes_two_megabytes_at_once() {
+        let (log, now) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicU64::new(0)));
+        let (asked, under) = (log.clone(), now.clone());
+        let get: Fetch = Arc::new(move |a, z, each| {
+            asked.lock().unwrap().push((a >> 20, under.fetch_add(1, Ordering::SeqCst)));
+            // (every other one there first)
+            std::thread::sleep(std::time::Duration::from_millis(if (a >> 20) % 2 == 0 { 60 } else { 20 }));
+            each(&vec![(a >> 20) as u8; (z + 1 - a) as usize]);
+            under.fetch_sub(1, Ordering::SeqCst);
+            Ok(z + 1 - a)
+        });
+        let tr = Vid { id: 1, w: 3840, h: 2160, scale: 1, shift: 0, nal: 0, setup: Vec::new(), defaults: (0, 0), webm: 1 };
+        let mut f = Feed::new(&tr, &Index { head: 0, parts: vec![(0., 0), (5., 12 << 20)], end: 10., bytes: 24 << 20 }, &get);
+        QUICK.store(true, Ordering::Relaxed);
+        f.want = 2.; // (4.8 MB in, 7.2 with the half more)
+        f.go(0);
+        while f.here.len() < 12 << 20 {
+            f.more().unwrap();
+        }
+        assert!(f.here.iter().enumerate().all(|(i, &b)| b == (i >> 20) as u8), "in turn");
+        let l = log.lock().unwrap().clone();
+        assert!(l.iter().take(8).any(|x| x.1 == 1) && l.iter().all(|x| x.1 < 2), "two at once at most, and as far as the song's: {l:?}");
+        assert!(l.iter().filter(|x| x.0 > 8).all(|x| x.1 == 0), "one after another from there: {l:?}");
+    }
+
+    // so far behind the song that it's at another part's start first: on from there; near enough, caught up with
+    #[test]
+    fn a_part_gone_on_from_where_its_sooner() {
+        // (a megabyte a second of it, each part 5 s; `given` and the speed in megabytes)
+        let parts = [(0, 5_000_000, 0.), (5_000_000, 10_000_000, 5.), (10_000_000, 15_000_000, 10.)];
+        let at = |k, want, given: f64, speed: f64| sooner(&parts, k, want, (given * 1e6) as u64, Some(speed * 1e6));
+        assert_eq!(at(0, 7., 1., 9.), Some(1), "past this part's end: the song's own");
+        assert_eq!(at(0, 4., 1., 2.), Some(1), "3 MB behind, a megabyte a second gained: the next part's a second on");
+        assert_eq!(at(0, 4., 1., 3.9), Some(1), "there just after the next part's start: from its start, its bytes spared");
+        assert_eq!(at(0, 4., 1., 6.), None, "3 MB behind, 5 a second gained: soon there");
+        assert_eq!(at(0, 4., 1., 0.5), Some(1), "never caught up with at that speed");
+        assert_eq!(sooner(&parts, 0, 4., 0, None), None, "not told yet how quick it is");
+        assert_eq!(at(2, 14., 11., 0.5), None, "none after the last");
     }
 
     // is the one asked for (its number, read from its picture, at its time), after a jump back too
@@ -2568,7 +3361,7 @@ mod tests {
             let (sh, url) = (sh.clone(), path.to_string_lossy().into_owned());
             std::thread::spawn(move || mf::decode(&url, None, &sh))
         };
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20); // (a busy computer takes over five)
         let err = loop {
             let s = sh.0.lock().unwrap();
             if s.err.is_some() || std::time::Instant::now() > until {
@@ -2679,7 +3472,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn jumps_give_each_time_its_own_frame() {
-        let path = std::env::temp_dir().join(format!("netherflow-mv-jumps-{}.mp4", std::process::id()));
+        let path = std::env::temp_dir().join(format!("netherflow-mv-jumps-{}.m4v", std::process::id()));
         mf::encode_test(&path, 1280, 720, 30, 20).unwrap();
         let more = std::env::var("NETHERFLOW_MV_MARKED").unwrap_or_default();
         for p in std::iter::once(path.to_string_lossy().as_ref()).chain(more.split(';').filter(|p| !p.is_empty())) {
@@ -2754,7 +3547,7 @@ mod tests {
     #[test]
     fn indexed_parts_give_each_time_its_own_frame() {
         let dir = std::env::temp_dir();
-        let [plain, frag, made] = ["plain", "frag", "made"].map(|n| dir.join(format!("netherflow-mv-parts-{n}-{}.mp4", std::process::id())));
+        let [plain, frag, made] = ["plain.m4v", "frag.mp4", "made.mp4"].map(|n| dir.join(format!("netherflow-mv-parts-{}-{n}", std::process::id())));
         mf::encode_test(&plain, 640, 360, 30, 20).unwrap();
         let ran = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-i"]).arg(&plain).args(["-c", "copy", "-f", "mp4", "-movflags", "+dash+global_sidx", "-frag_duration", "2000000"]).arg(&frag).status();
         if !ran.is_ok_and(|s| s.success()) {

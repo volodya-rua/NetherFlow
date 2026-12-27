@@ -38,11 +38,11 @@ r["left"] = [{"title": t["trackName"], "artist": t["artistName"], "dur": round(t
 json.dump(s, open(f, "w", encoding="utf-8"))
 PY
 }
-go "import:https://open.spotify.com/playlist/roadsongs0000000000000,look,look,look,look" 3.5 'bridge said Imported Road songs: 30 songs, ready to play'
+go "import:https://open.spotify.com/playlist/roadsongs0000000000000,look,look,look,look" 3.5 'bridge said Road songs: 30 of 30 songs are in'
 cut_short
 rm -f "$GB_T/net.log" # (the stand-in's, started with the first $T)
 go "list:0,look,importfinish,look,look,look" 3.5 'lists ["Road songs (28)"]' 'bridge pill Finish import | 2 left' \
-    'bridge said Imported Road songs: 30 songs, ready to play' 'lists ["Road songs (30)"]'
+    'bridge said Road songs: 30 of 30 songs are in' 'lists ["Road songs (30)"]'
 ! grep -qF "spotify" "$GB_T/net.log" || { echo "FAILED, run $n: the list was read again to finish it"; grep -F spotify "$GB_T/net.log"; exit 1; }
 go "list:0,look" 2 'lists ["Road songs (30)"]'
 ! grep -qF "bridge pill" "$T/log" || { echo "FAILED, run $n: the pill there once finished"; exit 1; }

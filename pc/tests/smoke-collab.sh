@@ -69,6 +69,10 @@ colwant collab-a "collab \"Road songs\" $code live"
 # (on the page's own topic for that code, sealed: kept there, nothing the relay could read)
 grep -qF "GET netherflow-relay.netherflow.workers.dev/mqtt {\"t\": \"$topic\"}" "$T/net.log" || { echo "FAILED: Ana's playlist wasn't on the page's topic for $code ($topic)"; grep mqtt "$T/net.log" | tail -5; exit 1; }
 grep -q "^MQTT $topic publish [0-9]* kept$" "$T/net.log" || { echo "FAILED: Ana's copy wasn't kept on the relay, sealed"; grep "^MQTT" "$T/net.log" | tail -5; exit 1; }
+# (new terms not agreed to yet: no relay hears of it, however long it's open)
+relays=$(grep -c '/mqtt' "$T/net.log")
+NET="$NET --agreement" colrun collab-a "$(collooks 14)" 7 "collab \"Road songs\" $code"
+[ "$(grep -c '/mqtt' "$T/net.log")" = "$relays" ] || { echo "FAILED, run $n: a relay was asked before the terms were agreed to"; grep '/mqtt' "$T/net.log" | tail -3; exit 1; }
 
 # Ben opens the link: the playlist as the relay keeps it, in his library, edited together and live
 colrun collab-b "openlink:$link,$(collooks 7)" 4.5 \

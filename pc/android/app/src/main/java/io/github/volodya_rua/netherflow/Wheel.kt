@@ -247,7 +247,7 @@ private fun Dial(across: Dp, modifier: Modifier, turn: (Int) -> Unit, pick: () -
         fun ink(i: Int) = if (held == i) pal.a else pal.ink(0.72f)
         icon("BACK", Offset(c.x, c.y - rm), s, ink(0))
         icon("NEXT", Offset(c.x + rm, c.y), s * 0.9f, ink(1))
-        icon(if (Ui.now?.playing == true) "PAUSE" else "PLAY", Offset(c.x, c.y + rm), s * 0.9f, ink(2))
+        icon(if (Ui.now?.pause == true) "PAUSE" else "PLAY", Offset(c.x, c.y + rm), s * 0.9f, ink(2))
         icon("PREV", Offset(c.x - rm, c.y), s * 0.9f, ink(3))
         drawCircle(if (mid) pal.a(0.22f) else pal.bg, ri, c)
         drawCircle(pal.ink(0.16f), ri, c, style = Stroke(line))

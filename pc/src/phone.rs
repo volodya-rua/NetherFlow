@@ -54,6 +54,16 @@ static ON: AtomicBool = AtomicBool::new(false);
 pub fn on() -> bool {
     ON.load(Relaxed)
 }
+/// This is a TV, as Kotlin found it (Core.kt); `DEAF`: with no microphone, or nothing that knows what's said to it.
+pub static TV: AtomicBool = AtomicBool::new(false);
+pub static DEAF: AtomicBool = AtomicBool::new(false);
+pub fn tv() -> bool {
+    TV.load(Relaxed)
+}
+/// A phone's words, or a TV's: it's worked with its remote.
+pub fn or_tv(phone: &'static str, on_tv: &'static str) -> &'static str {
+    if tv() { on_tv } else { phone }
+}
 /// On mobile data now (a computer's never said to be).
 pub fn metered() -> bool {
     own::METERED.load(Relaxed)
@@ -95,12 +105,13 @@ pub struct State {
     edit: bool, // (Settings › Layout › Design pressed: Kotlin's screens arranged — Lay.kt)
     ahead: usize, // (how many of the panels were said ahead of a press: Kotlin shows them as they were, at once)
     pub open: bool, // (the player asked up: a song picked with Settings › Open the player when a song starts On)
+    pub low: bool, // (… and down: a link opened with the app shows a page, the same one that was open maybe)
     pub wheel: bool, // (Wheel mode open: Settings › Car › Wheel mode — over.rs, Kotlin's Wheel.kt)
 }
 
 impl State {
     pub fn new() -> Self {
-        State { side: [0.; 4], acts: HashMap::new(), sent: HashMap::new(), due: true, looked: None, light: false, kept: None, pause: 0.5, at: (0., None, false), tab: 0, paths: Default::default(), songs: vec![], list: None, liked: Default::default(), stage: [0.; 5], hud: [0.; 2], disc: [0.; 2], line: [0., 0., 0., 0., 1.], area: 3.8e5, room: 8.3, dim: [0., 0., 0., 1.], group: String::new(), vol: false, own: Default::default(), again: false, tell: vec![], edit: false, ahead: 0, open: false, wheel: false }
+        State { side: [0.; 4], acts: HashMap::new(), sent: HashMap::new(), due: true, looked: None, light: false, kept: None, pause: 0.5, at: (0., None, false), tab: 0, paths: Default::default(), songs: vec![], list: None, liked: Default::default(), stage: [0.; 5], hud: [0.; 2], disc: [0.; 2], line: [0., 0., 0., 0., 1.], area: 3.8e5, room: 8.3, dim: [0., 0., 0., 1.], group: String::new(), vol: false, own: Default::default(), again: false, tell: vec![], edit: false, ahead: 0, open: false, low: false, wheel: false }
     }
 }
 
@@ -138,11 +149,16 @@ pub(crate) fn story_now() -> Option<(u32, f32)> {
     let s = STORY.lock().unwrap_or_else(|e| e.into_inner());
     (s.0 > 0).then_some((s.0, s.1))
 }
+// (imported songs not looked up yet whose cover a screen has just asked for: shown there, so looked up first — phone_out)
+static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 /// A cover's file, for Kotlin's own decoder (its threads ask): `what` as art() or pic() says it, for `px` across — less
 /// than none: only one kept on this device, never asked of the internet (Images.kt's warm: warm.rs).
 pub fn cover_file(what: &str, px: i32) -> Option<Vec<u8>> {
     let mut l = what.split('\n');
     let (id, at, yt) = (l.next()?, l.next().unwrap_or(""), l.next().unwrap_or(""));
+    if px > 0 && id.starts_with("q:") {
+        SEEN.lock().unwrap_or_else(|e| e.into_inner()).push(id.to_string());
+    }
     if let Some(b) = Some(id).filter(|i| !i.is_empty()).and_then(crate::saved::kept_cover) {
         return Some(b);
     }
@@ -152,13 +168,21 @@ pub fn cover_file(what: &str, px: i32) -> Option<Vec<u8>> {
     if let Some(f) = at.strip_prefix("file:") {
         return crate::tags::read(std::path::Path::new(f)).cover;
     }
-    let urls = cover_urls(at, yt, px.unsigned_abs());
-    if urls.is_empty() { None } else if px < 0 { crate::screen::cover_kept(&urls) } else { crate::screen::cover_bytes(&urls) }
+    let n = px.unsigned_abs();
+    let urls = cover_urls(at, yt, n);
+    if urls.is_empty() {
+        return None;
+    }
+    // (or its next size up, kept from before: here already, and there without the internet)
+    let kept = crate::screen::cover_kept(&urls).or_else(|| crate::screen::cover_kept(&cover_urls(at, yt, n * 2)));
+    if kept.is_some() || px < 0 { kept } else { crate::screen::cover_bytes(&urls) }
 }
-/// A cover's addresses as Kotlin's pictures ask for it `px` across (cover_file): the catalogue's picture at a size at
-/// least that, the full-size one, its upload's own.
+/// A cover's addresses as Kotlin's pictures ask for it `px` across (cover_file): the catalogue's picture a quarter wider
+/// than that at least, the full-size one, its upload's own. (Android draws a picture made smaller by skipping some of its
+/// pixels: from the 1000 px one, a cover 446 px across is further from the picture itself than from the 600 px one, and
+/// 223 px across from the 600 further than from the 300 — and takes two or three times the bytes)
 pub fn cover_urls(at: &str, yt: &str, px: u32) -> String {
-    let n = if px <= 300 { 300 } else if px <= 600 { 600 } else { 1000 };
+    let n = if px <= 240 { 300 } else if px <= 480 { 600 } else { 1000 };
     let mut urls = vec![crate::search::art_url(at, n), at.to_string(), if yt.is_empty() { String::new() } else { format!("https://i.ytimg.com/vi/{yt}/mqdefault.jpg") }];
     let mut seen = std::collections::HashSet::new();
     urls.retain(|u| !u.is_empty() && !u.contains(' ') && seen.insert(u.clone()));
@@ -212,11 +236,16 @@ pub fn icon(i: &'static crate::icons::Icon) -> &'static str {
     }
 }
 
-// (a computer's words for its keys, its mouse and itself, as a phone has them)
+// (a computer's words for its keys, its mouse and itself, as a phone has them; then a TV)
 fn phone_say(s: &str) -> String {
     let mut s = s.to_string();
     for (a, b) in [("this computer", "this phone"), ("This computer", "This phone"), (", or press V,", ""), (" and the ← → keys", ""), ("any touch, mouse move or key brings", "any touch brings"), ("Full screen: only there.", "Full screen: only in the Visualiser and sideways."), ("double-click (or a double-tap)", "double-tap"), (" | arrow keys nudge it", "")] {
         s = s.replace(a, b);
+    }
+    if tv() {
+        for (a, b) in [("this phone", "this TV"), ("This phone", "This TV"), ("any touch brings", "any button brings"), (" Full screen: only in the Visualiser and sideways.", ""), ("Tap the cover to switch.", "The song's name, pressed, switches too."), ("(a right press on it, or hold it)", "(hold OK on it)"), ("On a phone a long press on a row shows them.", "Hold OK on a row to see them."), ("Drag a page to its place, or press it to move it up one.", "Press a page to move it up one."), (" Swipe to change songs.", "")] {
+            s = s.replace(a, b);
+        }
     }
     s
 }
@@ -251,7 +280,7 @@ impl App {
         // (a phone's backdrop has its steps, as 1.6.5's: each its own sharpness — settings.rs, phone_px)
         if r.label == "Background quality" {
             let now = self.bgq().name;
-            return json!({ "k": "choice", "t": r.label, "s": "Lower saves battery. Off: it stands still.", "cur": if now.starts_with("Extreme") { "Ultra" } else { now }, "opts": ["Ultra", "High", "Balanced", "Low", "Off"], "do": go });
+            return json!({ "k": "choice", "t": r.label, "s": or_tv("Lower saves battery. Off: it stands still.", "Lower is easier on a slow TV. Off: it stands still."), "cur": if now.starts_with("Extreme") { "Ultra" } else { now }, "opts": ["Ultra", "High", "Balanced", "Low", "Off"], "do": go });
         }
         if r.label == "Liked songs offline" {
             return json!({ "k": "choice", "t": r.label, "s": "Songs you like are saved on Wi-Fi, to play offline.", "cur": r.cur, "opts": ["Off", "On"], "do": go });
@@ -282,7 +311,7 @@ impl App {
         }
     }
 
-    /// What was sent from Kotlin's screens: `do`, a press; `stage`, `line`, where they are.
+    /// What was sent from Kotlin's screens: `do`, a press; `near`, one likely next; `stage`, `line`, where they are.
     pub fn phone_in(&mut self, ctx: &egui::Context, kind: &str, data: &str) {
         let n = || data.split(' ').filter_map(|x| x.parse::<f32>().ok());
         // (where things are on the screen, and a finger on the timeline: what's drawn follows, nothing Kotlin shows does —
@@ -310,7 +339,11 @@ impl App {
                 }
             }
             "route" => self.own_route(ctx, data),
-            "metered" => own::METERED.store(data == "1", Relaxed),
+            // (from Wi-Fi to paid data, or back: another network — the lines made on the one before go nowhere)
+            "metered" => {
+                own::METERED.store(data == "1", Relaxed);
+                crate::net::other();
+            }
             #[cfg(target_os = "android")]
             "net" => crate::net::seen(data == "1"),
             #[cfg(target_os = "android")]
@@ -328,6 +361,20 @@ impl App {
                 }
             }
             "scrub" => self.scrub = data.parse().ok(), // (a finger on the timeline: its look follows; let go, seek: comes)
+            // (a finger down on something for a moment now, not scrolling, or a remote come to rest on it: what its
+            // press would play or open is made ready, as under a computer's pointer: ahead.rs)
+            "near" => {
+                let song = |i: usize| self.phone.songs.get(i).map(|t| Act::PlaySong(t.clone(), Vec::new()));
+                let act = match (data.strip_prefix("row:"), self.phone.acts.get(data)) {
+                    (Some(i), _) => i.parse().ok().and_then(song),
+                    (_, Some(Act::PlayList(_, i))) => song(*i),
+                    (_, a) => a.cloned(),
+                };
+                if let Some(a) = act {
+                    self.near_act(a);
+                }
+                return;
+            }
             _ => return,
         }
         if matches!(kind, "stage" | "line" | "hud" | "disc" | "dim" | "scrub") {
@@ -482,10 +529,11 @@ impl App {
         }
     }
 
-    /// After each pass: what changed, to Kotlin — or, a test on a computer, to the --log.
-    pub fn phone_say(&mut self, _ctx: &egui::Context) {
+    /// After each pass: what changed, to Kotlin — or, a test on a computer, to the --log. `seen` false (the phone's screen
+    /// off, another app in front): the line being sung alone, which the lock screen and the widget show.
+    pub fn phone_say(&mut self, seen: bool) {
         let mut l = Vec::new();
-        self.phone_out(&mut |k, d| l.push((k.to_string(), d.to_string())));
+        self.phone_out(seen, &mut |k, d| l.push((k.to_string(), d.to_string())));
         for (k, d) in l {
             #[cfg(target_os = "android")]
             crate::android::to_kotlin(&k, &d);
@@ -495,15 +543,22 @@ impl App {
     }
 
     /// What the screens show, said again where it changed. Called after each pass.
-    pub fn phone_out(&mut self, send: &mut dyn FnMut(&str, &str)) {
+    fn phone_out(&mut self, seen: bool, send: &mut dyn FnMut(&str, &str)) {
+        let line = self.own_line();
+        self.say_it(send, "lyric", json!([line, self.phone.own.car]));
+        if !seen {
+            return;
+        }
         let (t, d) = self.clock();
         // (the song's place: said when it isn't where the last one said would have it — a jump, a pause, a song's start)
         let want = self.phone.at.0 + self.phone.at.1.filter(|_| self.phone.at.2).map_or(0., |i| i.elapsed().as_secs_f64());
         let moved = (t - want).abs() > 0.35 || self.phone.at.2 != self.playing || self.phone.at.1.is_none_or(|i| i.elapsed().as_secs() >= 15);
-        let line = self.own_line();
-        self.say_it(send, "lyric", json!([line, self.phone.own.car]));
         for w in std::mem::take(&mut self.phone.tell) {
             send("phone", w);
+        }
+        let seen = std::mem::take(&mut *SEEN.lock().unwrap_or_else(|e| e.into_inner()));
+        for id in seen {
+            self.bridge_seen(&id);
         }
         if let Some(w) = crate::warm::phone_list() {
             send("warm", &w); // (the library's first screens' pictures, kept here now: Kotlin's own made ready — warm.rs)
@@ -527,8 +582,11 @@ impl App {
             self.phone.sent.remove("now");
         }
         self.say_it(send, "now", now);
+        let low = std::mem::take(&mut self.phone.low);
         if std::mem::take(&mut self.phone.open) {
             send("player", "");
+        } else if low {
+            send("low", "");
         }
         if std::mem::take(&mut self.phone.edit) {
             send("edit", "");
@@ -613,12 +671,13 @@ impl App {
             _ => String::new(),
         };
         let menu = self.options(&c, None);
+        let hold = self.radio_waiting(); // (nothing plays, a song starts by itself: the button pauses that)
         let artist = if c.artist.is_empty() || !c.ep.is_empty() { String::new() } else { self.tap(Act::Artist(crate::artist::Act::Artist(crate::search::Artist::of(&c), c.art.clone()))) };
         json!({
             "vol": vol, "cast": cast, "id": c.id, "t": c.title, "a": c.artist, "al": c.album, "art": art(&c), "playing": self.playing, "dur": d,
-            "wait": self.status.starts_with('●') || (self.eng.p[0].waiting && self.resume.is_none()),
+            "wait": self.status.starts_with('●') || (!hold && self.eng.p[0].waiting && self.resume.is_none()), "hold": hold,
             "say": if self.stuck() { self.status.as_str() } else { "" },
-            "liked": self.lib.liked.iter().any(|x| x.id == c.id), "off": self.saved.has(&c.id),
+            "liked": self.lib.is_liked(&c.id), "off": self.saved.has(&c.id),
             "shuffle": shuffle, "repeat": repeat, "next": next, "from": from, "view": self.view(),
             "jump": self.jump(), "hide": self.hides(), "sing": self.sing.on, "talk": !c.ep.is_empty(), "sync": self.sync, "menu": menu, "artist": artist, "carry": self.resume.is_some(),
         })
@@ -691,10 +750,10 @@ impl App {
         if !crate::intro::covers() {
             return None;
         }
-        let ms = self.phone_ms("Film 5").or_else(|| {
+        let ms = self.phone_ms("Film 6").or_else(|| {
             let ms = crate::intro::cost()?;
             crate::android::log(&format!("the start's film costs {ms:.1} ms a million pixels"));
-            self.phone_learnt("Film 5", ms); // (another number each time its drawing gets cheaper: learnt again)
+            self.phone_learnt("Film 6", ms); // (another number each time its drawing gets cheaper: learnt again)
             Some(ms)
         })?;
         Some((9e6 / (ms * self.phone.area)).sqrt().max(0.9)).filter(|px| *px < ppp * 0.95)
@@ -764,6 +823,9 @@ impl App {
                 self.paused_stage(c, room, mid, t);
             } else if self.view() == "Visualiser" {
             } else if self.stuck() || self.status.starts_with('●') || self.view() == "Cover" || !self.lyrics_stage(ui, c, acts, room, mid, live.as_ref()) {
+                if !self.stuck() && self.status.starts_with('●') && self.view() != "Cover" {
+                    self.extreme_soon();
+                }
                 if self.cover_bg.as_ref().is_none_or(|x| x.3.is_none()) {
                     self.cover_view(c, room, mid, live.as_ref(), c.dt);
                 }
@@ -846,8 +908,8 @@ impl App {
         let v = self.store.json(LAY);
         let off = off_of(v);
         if top {
-            let items: Vec<Value> = TOP.iter().filter(|(k, _)| *k != "MIC" || self.voice_mic()).map(|(k, t)| json!({ "t": t, "on": !off.iter().any(|x| x == k), "do": format!("icon:{k}") })).collect();
-            return json!({ "k": "btns", "t": "Top icons", "s": "Tap an icon to hide or show it.", "items": items });
+            let items: Vec<Value> = TOP.iter().filter(|(k, _)| (*k != "MIC" || self.voice_mic()) && (*k != "FULL" || !tv())).map(|(k, t)| json!({ "t": t, "on": !off.iter().any(|x| x == k), "do": format!("icon:{k}") })).collect();
+            return json!({ "k": "btns", "t": "Top icons", "s": or_tv("Tap an icon to hide or show it.", "Choose an icon to hide or show it."), "items": items });
         }
         let own = v.as_object().is_some_and(|o| !o.is_empty());
         json!({ "k": "btns", "t": crate::place::ROW, "s": "Design: move, resize or hide the icons and controls.", "items": [{ "t": "Classic", "on": !own, "do": "classic" }, { "t": "Design", "on": own, "do": "arrange" }] })

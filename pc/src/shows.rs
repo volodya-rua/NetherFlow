@@ -20,7 +20,7 @@ use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Stroke, StrokeKind};
 use eframe::epaint::text::VariationCoords;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex};
 
@@ -76,6 +76,16 @@ impl Kind {
     }
     pub(crate) fn icon(self) -> &'static icons::Icon {
         [&icons::MIC, &icons::BOOK, &icons::SPEAKER, &icons::RADIO][self as usize]
+    }
+}
+
+/// Which card or episode a press opens or plays ("": none), for ahead.rs's look at what the pointer rests on.
+pub(crate) fn near_id(a: &Act) -> String {
+    match a {
+        Act::Pick(v) | Act::Lives(_, Some(v)) | Act::Radio(_, Some(v)) => format!("show {}{}", s(v, "feed"), str_of(&v["id"])),
+        Act::Open(v) => format!("shows {v:?}"),
+        Act::Play(l, i) => l.get(*i).map_or(String::new(), |e| e.t.id.clone()),
+        _ => String::new(),
     }
 }
 
@@ -151,6 +161,7 @@ pub struct State {
     pub(crate) q: String, // (the find box; when it last changed; what was searched for — the box can be ahead of it)
     typed_at: f64,
     sent: String,
+    ahead: HashSet<String>, // (those of got asked for ahead, still on their way)
     got: HashMap<String, (f64, Option<Result<Got, String>>)>, // (what was asked, when, and what came: the page's xGet)
     pub(crate) open: Option<Value>,                                      // (a show's card: its page, over the list)
     home: bool,                                               // (opened from Search's strip: Back goes to the library — the page's from: libView)
@@ -650,8 +661,38 @@ fn feed_of(url: &str, apple: &str) -> Result<Got, String> {
     if !outside(url) {
         return Err("not a feed address".into());
     }
-    let xml = net::get(url, &[("User-Agent", "NetherFlow/1 (podcasts)"), ("Accept", "application/rss+xml, application/xml, text/xml, */*")])?;
-    read_feed(&xml, apple).map(|s| Got::Show(Arc::new(s)))
+    let ask = |most: usize| {
+        let (mut at, mut n, mut cut) = (0, 0, false);
+        let mut b = net::till(url, &[("User-Agent", "NetherFlow/1 (podcasts)"), ("Accept", "application/rss+xml, application/xml, text/xml, */*")], |b| {
+            cut = upto(b, &mut at, &mut n, most);
+            cut
+        })
+        .map_err(|e| (e, false))?;
+        if cut {
+            b.truncate(at);
+            b.extend_from_slice(b"</channel></rss>");
+        }
+        read_feed(&String::from_utf8_lossy(&b), apple).map_err(|e| (e, cut))
+    };
+    // (cut short it doesn't read as one: the whole of it)
+    ask(NEWEST).or_else(|(e, cut)| if cut && e == NO_FEED { ask(usize::MAX) } else { Err((e, cut)) }).map(|s| Got::Show(Arc::new(s))).map_err(|e| e.0)
+}
+
+const NEWEST: usize = 400; // (as many of a show's episodes as its page has)
+const NO_FEED: &str = "that isn't a podcast feed";
+
+// Has as much of a feed come as its page has: `most` items (`n` of them ended so far, the last of them at `at`), its own
+// name before them? The rest isn't waited for: a feed may hold every episode there ever was, 13 MB and more.
+fn upto(b: &[u8], at: &mut usize, n: &mut usize, most: usize) -> bool {
+    let find = |b: &[u8], w: &[u8]| b.windows(w.len()).position(|x| x == w);
+    while *n < most {
+        let Some(i) = find(&b[*at..], b"</item>") else {
+            *at = (*at).max(b.len().saturating_sub(6));
+            return false;
+        };
+        (*at, *n) = (*at + i + 7, *n + 1);
+    }
+    find(b, b"<item").is_some_and(|i| find(&b[..i], b"<title").is_some())
 }
 
 // an element of a feed by its name as the page asks for it ("title", "itunes:image": the iTunes namespace's)
@@ -676,7 +717,7 @@ fn kid_text(e: roxmltree::Node, q: &str) -> String {
 /// A podcast's feed read as the page reads it (its feedOf): the show, and of its newest 400 items those that are sound.
 /// apple: Apple's own picture of the show, which its episodes take first.
 pub fn read_feed(xml: &str, apple: &str) -> Result<Show, String> {
-    let bad = || "that isn't a podcast feed".to_string();
+    let bad = || NO_FEED.to_string();
     let doc = roxmltree::Document::parse_with_options(xml, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|_| bad())?;
     let ch = doc.descendants().find(|n| is(n, "channel")).ok_or_else(bad)?;
     let name = Some(kid_text(ch, "title")).filter(|x| !x.is_empty()).unwrap_or_else(|| "Podcast".into());
@@ -686,7 +727,7 @@ pub fn read_feed(xml: &str, apple: &str) -> Result<Show, String> {
     let lead = apple.strip_prefix("https://").and_then(|r| r.split_once('/')).is_some_and(|(h, _)| h.ends_with(".mzstatic.com") && h.chars().all(|c| c.is_alphanumeric() || "._-".contains(c)));
     let lead = if lead { apple } else { "" };
     let mut eps = Vec::new();
-    for it in ch.descendants().filter(|n| is(n, "item")).take(400) {
+    for it in ch.descendants().filter(|n| is(n, "item")).take(NEWEST) {
         let Some(enc) = kid(it, "enclosure") else { continue };
         let (src, ty) = (enc.attribute("url").unwrap_or(""), enc.attribute("type").unwrap_or(""));
         let sound = format!("{ty}{src}").to_lowercase();
@@ -982,10 +1023,39 @@ impl App {
                     Err(e) => format!("failed {e}"),
                 };
                 self.note(format!("shows {key} | {said}"));
-                if let Some(x) = self.shows.got.get_mut(&key) {
+                self.shows.ahead.remove(&key);
+                if let Some(x) = self.shows.got.get_mut(&key).filter(|x| !matches!(x.1, Some(Ok(_)))) {
                     x.1 = Some(r);
                 }
             }
+        }
+    }
+
+    /// A card or an episode about to be pressed (ahead.rs: near_act): a show's, a book's or a concert's page asked for as
+    /// the press asks it — not on a phone's paid data, a show's list can be megabytes —; an episode's lines made. The sound
+    /// of none of them is asked for before it plays, its host counts that as a listen; a station's, not even the line.
+    pub(crate) fn shows_near(&mut self, a: Act) {
+        let (kind, v) = match a {
+            Act::Pick(v) => (self.page.as_ref().and_then(Kind::of), v),
+            Act::Lives(_, Some(v)) => (Some(Kind::Lives), v),
+            // (the library's tile: what its page asks for first)
+            Act::Open(v) => {
+                if let Some(key) = Kind::of(&v).map(top_key).filter(|k| !self.shows.got.contains_key(*k)) {
+                    if self.page_room() {
+                        self.note(format!("ahead page {key}"));
+                        self.want(key, "");
+                    }
+                }
+                return;
+            }
+            Act::Play(l, i) => return l.get(i).into_iter().for_each(|e| net::ready(&net::way(&e.t.ep))),
+            _ => return,
+        };
+        let Some(kind) = kind.filter(|k| *k != Kind::Radio) else { return };
+        let (key, extra) = self.open_key(kind, &v);
+        if !self.shows.got.contains_key(&key) && !crate::phone::metered() && self.page_room() {
+            self.note(format!("ahead page {key}"));
+            self.want(&key, &extra);
         }
     }
 
@@ -1341,20 +1411,27 @@ impl App {
     // what a request brings, asked once (again after 20 minutes, as the page's xGet keeps it; what failed: when its page is
     // opened again, or Try again) — None while it comes
     fn want(&mut self, key: &str, extra: &str) -> Option<Result<Got, String>> {
-        let fresh = self.shows.got.get(key).is_some_and(|x| x.1.is_none() || self.t - x.0 < 1200.);
+        // (asked for ahead, and a second and a half on its way now that it's wanted: asked for once more alongside, as
+        // what's pressed is — net.rs)
+        let ahead = net::unwaited();
+        let slow = !ahead && self.shows.got.get(key).is_some_and(|x| x.1.is_none() && self.t - x.0 > 1.5) && self.shows.ahead.remove(key);
+        let fresh = !slow && self.shows.got.get(key).is_some_and(|x| x.1.is_none() || self.t - x.0 < 1200.);
         if !fresh {
             let t = self.t;
             if self.shows.got.len() > 50 {
                 self.shows.got.retain(|_, x| x.1.is_none() || t - x.0 < 1200.); // (answers past 20 minutes: asked again if wanted)
             }
             if net::on() {
+                if ahead {
+                    self.shows.ahead.insert(key.to_string());
+                }
                 self.shows.got.insert(key.to_string(), (self.t, None));
                 let (tx, ctx, key, extra) = (self.tx.clone(), self.ctx.clone(), key.to_string(), extra.to_string());
-                std::thread::spawn(move || {
+                std::thread::spawn(net::as_here(move || {
                     let r = fetch(&key, &extra);
                     let _ = tx.send(crate::Msg::Shows(Msg::Got(key, r)));
                     ctx.request_repaint();
-                });
+                }));
             } else {
                 self.shows.got.insert(key.to_string(), (self.t, Some(Err("offline".into()))));
             }
@@ -1362,15 +1439,23 @@ impl App {
         self.shows.got.get(key).and_then(|x| x.1.clone())
     }
 
-    // the newest episodes of the shows followed (the first 12, each one's newest 5): the newest 15 (None: their feeds coming)
+    // the newest episodes of the shows followed (the first 12, each one's newest 5): the newest 15 (None: their feeds
+    // coming — one that takes over three seconds isn't waited for, its episodes join the others when it's here)
     fn fresh(&self) -> Option<Vec<Ep>> {
-        let mut all = Vec::new();
+        let (mut all, mut late) = (Vec::new(), false);
         for p in self.kept(Kind::Pods).iter().take(12) {
-            match self.shows.got.get(&format!("feed:{}", s(p, "feed"))).and_then(|x| x.1.as_ref()) {
-                None => return None,
-                Some(Ok(Got::Show(sh))) => all.extend(sh.eps.iter().take(5).cloned()),
-                Some(_) => {}
+            match self.shows.got.get(&format!("feed:{}", s(p, "feed"))) {
+                Some((_, Some(Ok(Got::Show(sh))))) => all.extend(sh.eps.iter().take(5).cloned()),
+                Some((_, Some(_))) => {}
+                Some((at, None)) if self.t - at >= 3. => late = true,
+                _ => {
+                    self.ctx.request_repaint_after(std::time::Duration::from_millis(500));
+                    return None;
+                }
             }
+        }
+        if late && all.is_empty() {
+            return None;
         }
         all.sort_by(|a, b| b.when.cmp(&a.when));
         all.truncate(15);
@@ -1390,6 +1475,11 @@ impl App {
         };
         let cards = |l: &[Value]| l.iter().map(|v| card(kind, v)).collect::<Vec<_>>();
         let mut b = vec![Block::Find(hint)];
+        if let Some(own) = crate::bridge::own_link(&self.shows.sent) {
+            self.shows.q.clear();
+            self.shows.sent.clear();
+            self.people_open_shared(&self.ctx.clone(), &own);
+        }
         let term = self.shows.sent.clone();
         // (what it found: a row of cards, there — its padding — even with nothing in it)
         b.push(if term.trim().is_empty() {
@@ -1494,8 +1584,8 @@ impl App {
     pub fn shows_page(&mut self, ui: &mut egui::Ui, c: &Cx, acts: &mut Vec<crate::Act>, room: &mut u32) {
         let Some(kind) = self.page.as_ref().and_then(Kind::of) else { return };
         let (ctx, th, w, h, pad) = (c.ctx.clone(), c.th, c.w, c.h, c.pad);
-        // (the find box: searched a moment after the last letter — the page waits 350 ms for a show, 400 for the rest)
-        if self.shows.q != self.shows.sent && self.t - self.shows.typed_at >= if kind == Kind::Pods { 0.35 } else { 0.4 } {
+        // (the find box: searched a moment after the last letter, as Search is)
+        if self.shows.q != self.shows.sent && self.t - self.shows.typed_at >= 0.28 {
             self.shows.sent = self.shows.q.clone();
         }
         let (head, blocks) = match self.shows.open.clone() {
@@ -1737,6 +1827,7 @@ impl App {
             if hr.clicked() {
                 acts.push(crate::Act::Shows(act.clone()));
             }
+            self.near_page(&hr, || crate::Act::Shows(act.clone()));
         }
         head_top + head_h + 14.
     }
@@ -1793,6 +1884,7 @@ impl App {
             if hr.clicked() {
                 acts.push(crate::Act::Shows(card.act.clone()));
             }
+            self.near_page(&hr, || crate::Act::Shows(card.act.clone()));
         }
         // (arrows at its ends, the wheel, a drag: hrow.rs; the wheel's up and down it took was the page's too, this frame)
         let mut o = self.shows.strips.get(id).copied().unwrap_or(0.);
@@ -1811,6 +1903,7 @@ impl App {
         let (pos, total) = (self.ep_pos(&e.t.id), e.t.dur);
         let k = if pos < 0. { 0.5 } else { 1. };
         let hr = ui::hit(ui, key, r.intersect(clip), &format!("Play {}", e.t.title));
+        self.near_page(&hr, || crate::Act::Shows(Act::Play(Arc::new(vec![e.clone()]), 0)));
         // (on a hover its colours change in .25 s, eased, and it moves in 14 in .4 s, quick then settling: the page's .row)
         let on = ctx.animate_bool_with_time_and_easing(egui::Id::unique(("shows-row-h", key)), hr.hovered(), crate::cursor::secs(0.25), ease);
         let slide = ctx.animate_bool_with_time_and_easing(egui::Id::unique(("shows-row-s", key)), hr.hovered(), crate::cursor::secs(0.4), |x| bez(0.2, 0.9, 0.2, 1., x));
@@ -1966,6 +2059,24 @@ mod tests {
 
     // an episode, a chapter, a concert's song go to their show's page from the player (a show has no artist page in the
     // catalogue: it came up empty); a song doesn't
+    // a feed with more episodes than its page has is read as far as those, whatever comes after them; one that says its
+    // own name after its episodes, to its end
+    #[test]
+    fn a_long_feed_is_read_as_far_as_its_page_has_it() {
+        use std::io::Write;
+        let item = |i: usize| format!("<item><title>E{i}</title><guid>g{i}</guid><enclosure url=\"https://m.example/{i}.mp3\" type=\"audio/mpeg\"/></item>");
+        let many: String = (0..450).map(item).collect();
+        for (at, body) in [("early", format!("<rss><channel><title>Long show</title>{many}<item><<broken")), ("late", format!("<rss><channel>{many}<title>Long show</title></channel></rss>"))] {
+            let url = format!("https://feeds.example.org/{at}.xml");
+            crate::stream::fake::host(&url, move |_, s| {
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+            let Ok(Got::Show(sh)) = feed_of(&url, "") else { panic!("{at}") };
+            assert_eq!((sh.name.as_str(), sh.eps.len(), sh.eps[399].t.title.as_str()), ("Long show", 400, "E399"), "{at}");
+            assert_eq!(crate::stream::fake::asked(&url).len(), 1, "{at}");
+        }
+    }
+
     #[test]
     fn talk_goes_to_its_show() {
         let t = |id: &str| Track { id: id.into(), ..Default::default() };

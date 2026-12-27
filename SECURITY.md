@@ -7,7 +7,7 @@ privately as described here, not in a public issue, discussion or post.
 
 Only the latest release gets security fixes. It is on
 [GitHub](https://github.com/volodya-rua/NetherFlow/releases/latest). If you're on an older version, please
-update first and check that the problem is still there. Android TV stays on 1.6.5 for now; report problems there too.
+update first and check that the problem is still there. Older TVs stay on 1.6.5; report problems there too.
 
 ## How to report
 
@@ -40,15 +40,15 @@ NetherFlow is free and made by one person, so there's no bug bounty.
 
 NetherFlow's own code in this repository, including:
 
-- the app for Windows, Linux and Android, and on Android TV (1.6.5)
+- the app for Windows, Linux, Android and Android TV (and 1.6.5 on a TV that still runs it)
 - the in-app updates and how they're checked
 - NetherFlow's relay: Listen together, Sync, shared playlists, listen-together requests and the install count
 - the encryption of Listen together, Sync, phone and PC sync, and playlists you edit together
 - the app's local servers, and anything that reaches the device from outside, `netherflow://` links included
-- the files and codes it opens: the Gallery's downloads, theme and settings codes, pictures and song files
+- the files and codes it opens: the Gallery's downloads, theme and settings codes, pictures, song files and playlist files
 - the Android Auto media service and what it lets other apps read
 - Play on a TV or speaker: how the app finds devices on your Wi-Fi, its connection to the chosen device, and what it accepts back from it
-- NetherFlow on a TV as a receiver: the listener it opens on your Wi-Fi, what it accepts, and what it fetches
+- NetherFlow on a TV (1.6.5) as a receiver: the listener it opens on your Wi-Fi, what it accepts, and what it fetches
 - the QR scanner and the Spotify data import: what they accept from a code, a picture or a file
 - the website (volodya-rua.github.io/NetherFlow) and its shared-playlist page
 

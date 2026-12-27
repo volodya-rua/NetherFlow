@@ -7,7 +7,7 @@
 // page isn't open yet: its name and its press come from what the lists played from keep of it (artist.rs, home's "Albums"); Explore's,
 // from what's kept here (explore.rs).
 use crate::artist::kept_key;
-use crate::library::{track_from, track_json};
+use crate::library::{track_from, track_json, Library};
 use crate::model::Track;
 use crate::{Act, App, View};
 use serde_json::{json, Value};
@@ -33,23 +33,38 @@ pub fn unspan(spans: &Value, src: &[Track]) -> Vec<Track> {
     spans.as_array().into_iter().flatten().filter_map(one).flat_map(|(a, b)| src.get(a..=b.min(src.len().saturating_sub(1))).unwrap_or_default().to_vec()).collect()
 }
 
+// the list a long queue is kept against ("liked", "playlist:<id>"): the playlist it was picked from, else Liked songs
+fn src<'a>(lib: &'a Library, l: &str) -> &'a [Track] {
+    match l.strip_prefix("playlist:") {
+        Some(id) => lib.playlist(id).map_or(&[][..], |p| &p.tracks),
+        None => &lib.liked,
+    }
+}
+
+/// The last song's list as kept (main.rs, as the app starts): song by song, or its stretches of Liked songs or a
+/// playlist, then the songs that weren't in it.
+pub fn list(last: &Value, lib: &Library) -> Vec<Track> {
+    let mut out = last["l"].as_str().map_or(Vec::new(), |l| unspan(&last["spans"], src(lib, l)));
+    out.extend(last["q"].as_array().or(last["extra"].as_array()).into_iter().flatten().filter_map(track_from));
+    out
+}
+
+/// The last song's list as kept song by song: its first 5,000.
+pub fn songs(q: &[Track]) -> Value {
+    q.iter().take(5000).map(track_json).collect()
+}
+
 impl App {
-    // the list a long queue is kept against ("liked", "playlist:<id>"): the playlist it was picked from, else Liked songs
-    fn newest_src(&self, l: &str) -> &[Track] {
-        match l.strip_prefix("playlist:") {
-            Some(id) => self.lib.playlist(id).map_or(&[][..], |p| &p.tracks),
-            None => &self.lib.liked,
+    // the list the queue's stretches are of: the playlist it was picked from, or Liked songs
+    fn newest_src(&self) -> String {
+        match &self.from {
+            Some(View::Playlist(id)) => format!("playlist:{id}"),
+            _ => "liked".into(),
         }
     }
 
-    /// The last song as kept (main.rs's keep): its id, where it was, its list — song by song up to 5,000; past that as
-    /// stretches of its list, where that's short — and where it was picked from (f).
+    /// The last song as kept (main.rs's keep), but for its list: its id, where it was, and where it was picked from (f).
     pub fn newest_last(&self, c: &Track) -> Value {
-        let q = &self.pl.queue;
-        let l = match &self.from {
-            Some(View::Playlist(id)) => format!("playlist:{id}"),
-            _ => "liked".into(),
-        };
         let f = match &self.from {
             Some(View::Liked) => json!({ "v": "liked" }),
             Some(View::Saved) => json!({ "v": "saved" }),
@@ -60,24 +75,25 @@ impl App {
             Some(View::Explore) => self.explore_keep().map_or(Value::Null, |k| json!({ "v": "yt", "keep": k })),
             _ => Value::Null, // (a smart playlist's, made on the spot: not kept, as the page's)
         };
-        let mut r = json!({ "id": c.id, "at": self.clock().0, "f": f });
-        match (q.len() > 5000).then(|| spans(q, self.newest_src(&l))).flatten() {
-            Some((s, extra)) => {
-                r["l"] = json!(l);
-                r["spans"] = json!(s);
-                r["extra"] = extra.iter().map(track_json).collect();
-            }
-            None => r["q"] = q.iter().take(5000).map(track_json).collect(),
-        }
-        r
+        json!({ "id": c.id, "at": self.clock().0, "f": f })
     }
 
-    /// The last song's list as kept (main.rs, as the app starts): song by song, or its stretches of Liked songs or a
-    /// playlist, then the songs that weren't in it.
-    pub fn newest_q(&self, last: &Value) -> Vec<Track> {
-        let mut out = last["l"].as_str().map_or(Vec::new(), |l| unspan(&last["spans"], self.newest_src(l)));
-        out.extend(last["q"].as_array().or(last["extra"].as_array()).into_iter().flatten().filter_map(track_from));
-        out
+    /// Its list, past 5,000 songs, as stretches of the one it's from — where that's short (else song by song: songs).
+    pub fn newest_spans(&self) -> Option<Value> {
+        let (q, l) = (&self.pl.queue, self.newest_src());
+        let (s, extra) = (q.len() > 5000).then(|| spans(q, src(&self.lib, &l))).flatten()?;
+        Some(json!({ "l": l, "spans": s, "extra": extra.iter().map(track_json).collect::<Value>() }))
+    }
+
+    /// What the last song as kept and the go round are made from, as two numbers, nothing made of them: its list's, and
+    /// the rest's. The same numbers, the same to keep but for the second reached (main.rs's keep, keep_at).
+    pub fn newest_print(&self) -> (u64, u64) {
+        use eframe::egui::util::hash;
+        let (list, round) = self.pl.print();
+        // (past 5,000 kept as stretches of the list it's from: that list as it stands)
+        let l = (self.pl.queue.len() > 5000).then(|| self.newest_src());
+        let ids: Vec<&str> = l.iter().flat_map(|l| src(&self.lib, l)).map(|t| t.id.as_str()).collect();
+        (hash((list, &l, ids)), hash((round, format!("{:?}", self.from), &self.finder.picked)))
     }
 
     /// Where it was picked from, as kept with it (main.rs, as the app starts, once its list is back): a search's words
@@ -153,6 +169,12 @@ mod tests {
         let more = [&q[..], &list(3, "x")[..]].concat();
         assert_eq!(spans(&more, &liked).unwrap().1.len(), 3);
         assert_eq!(unspan(&json!([[5990, 6010]]), &liked).len(), 10);
+        // (... and read back as the app starts, from the library as it's read: main.rs's Kept)
+        let mut lib = Library::default();
+        lib.liked = liked;
+        let back = super::list(&json!({ "l": "liked", "spans": s, "extra": [track_json(&more[6000])] }), &lib);
+        assert!(back.len() == 6001 && back.iter().zip(&more).all(|(a, b)| a.id == b.id));
+        let liked = lib.liked;
         // (in an order of its own — sorted, shuffled by hand: over 500 stretches, not kept this way)
         let mixed: Vec<Track> = (0..6000).map(|i| liked[(i * 7) % 6000].clone()).collect();
         assert!(spans(&mixed, &liked).is_none());

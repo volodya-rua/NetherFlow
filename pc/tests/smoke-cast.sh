@@ -45,9 +45,10 @@ TVP=$T/tvport TVL=$T/tv.log
 # a found song playing; the header's cast button: its panel looks, and the pretend TV is in it; its row pressed — the
 # song moves there from where it was (its stream's address, AAC, with its name, artist and cover); Pause, Play, a place
 # on the timeline and the volume, on the TV; near its end — the TV plays it out, and the next song follows there; This
-# computer — the song back here, playing on from where the TV was
+# computer — the song back here, playing on from where the TV was (the TV in the list the moment it answers, the look for
+# others still going on)
 cgo "search,type:crystal,look,look,look,result:0,look,look,click:1067:40,$W,look,look,click:1000:183,$W,look,toggle,$W,toggle,look,look,look,seek:0.3,look,look,look,look,vol:0.4,look,look,look,seek:0.98,$W,$W,$W,$W,caststop,$W" 29.5 \
-    'cast looking true | found [] | on - |' 'cast found Living Room TV (dlna)' 'cast on Living Room TV | dlna |' 'said Playing on Living Room TV' 'cast ended' \
+    'cast looking true | found ["Living Room TV (dlna)"] | on - |' 'cast found Living Room TV (dlna)' 'cast on Living Room TV | dlna |' 'said Playing on Living Room TV' 'cast ended' \
     'cast stopped Living Room TV' 'said Playing on this computer again' -- \
     'SetAVTransportURI Crystal Clear | The Testers | audio/mp4 | https://rr1---sn-standin.googlevideo.com/videoplayback?id=vid00001001&itag=140 | 215 s | cover yes | from NetherFlow on a computer' \
     'ended Crystal Clear'
@@ -59,7 +60,9 @@ did=$(tv_did)
 back_here "$(grep -o 'SetAVTransportURI [^|]* |' "$TVL" | tail -1 | sed 's/^SetAVTransportURI //; s/ |$//')"
 
 # a song file (the demo's songs are): no TV can reach it — said, and the TV given nothing; This computer: it's here again
-cgo "cast,$W,look,look,castpick:0,look,look,look,toggle,look,caststop,look,look" 8 \
+# (the TV in the list, and pressed, the moment it answers: the look for others still going on)
+cgo "cast,wait:cast found,look,castpick:0,look,look,look,toggle,look,caststop,$W,look,look" 8 \
+    'cast looking true | found ["Living Room TV (dlna)"]' 'cast looking false | found ["Living Room TV (dlna)"]' \
     "said Not on Living Room TV: it's saved on this computer only" "◇ it's saved on this computer only" 'cast stopped Living Room TV' 'said Playing on this computer again' -- 'described' 'Stop'
 grep -q SetAVTransportURI "$TVL" && { echo "FAILED, run $n: the TV was given a song file"; exit 1; }
 # (what the TV still had from the run before — its own song, its length — isn't taken for this one's)

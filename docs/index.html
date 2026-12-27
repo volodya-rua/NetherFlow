@@ -498,7 +498,7 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
       <div><dt>Your own songs</dt><dd>Add your song files to playlists, give them a cover, and get their lyrics.</dd></div>
       <div><dt>Play on a TV or speaker</dt><dd>It works with Chromecast and other Google Cast devices, and with DLNA TVs and speakers.</dd></div>
       <div><dt>On your phone</dt><dd>A home-screen widget, lyrics on the lock screen, Wheel mode for the car, and liked songs saving themselves for offline on Wi-Fi.</dd></div>
-      <div><dt>Bring your playlists</dt><dd>Import long playlists from Spotify, Apple Music or YouTube by pasting the link.</dd></div>
+      <div><dt>Bring your playlists</dt><dd>Import long playlists from Spotify, Apple Music, YouTube, ListenBrainz or Audius by pasting the link, or from a playlist file.</dd></div>
       <div><dt>Share with a QR code</dt><dd>Tap Share on any playlist and a friend points their phone camera at it.</dd></div>
       <div><dt>Equalizer</dt><dd>Presets, a volume booster, and headphone correction for 6,000+ headphones.</dd></div>
       <div><dt>360 sound and Dream mode</dt><dd>360 sound for headphones, Dream mode (slowed with reverb, or sped up), and sound profiles for gaming, sleep, focus and work.</dd></div>
@@ -520,13 +520,13 @@ setTimeout(() => { if (!window.__nf) document.documentElement.classList.remove('
   <section class="dl" id="download" aria-labelledby="dl-h">
     <div class="grid head">
       <h2 class="h2 mh" id="dl-h">Download NetherFlow.</h2>
-      <p class="rv" id="ver">Version 1.6.6.</p>
+      <p class="rv" id="ver">Version 1.6.7.</p>
     </div>
     <ul class="rows" id="rows">
-      <li class="row" data-k="windows"><div><h3>Windows</h3><p>The whole app, Redline's 3D races included. Coming from 1.6.5? It takes its place, and can bring over your playlists, likes and settings. If you installed 1.6.5 for all users, or use its portable copy, remove the old one yourself.</p></div><div class="file"><code>NetherFlow-Setup-1.6.6.exe</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Windows">Download</a></li>
-      <li class="row" data-k="linux"><div><h3>Linux</h3><p>Ubuntu 24.04, Mint 22, Debian 13, Pop!_OS 24.04 or newer. On other recent distributions, take the .tar.gz from all the builds below. Coming from 1.6.5? The .deb takes its place, and NetherFlow can bring over your playlists, likes and settings.</p></div><div class="file"><code>NetherFlow-1.6.6-amd64.deb</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Linux">Download</a></li>
-      <li class="row" data-k="android"><div><h3>Android</h3><p>Android 8.0 or newer, on 64-bit phones and tablets. It downloads its own updates, and Android asks before installing. If you have 1.6.5, this is a new app beside it.</p></div><div class="file"><code>NetherFlow-1.6.6-android.apk</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Android">Download</a></li>
-      <li class="row" data-k="tv"><div><h3>Android TV and Google TV</h3><p>TVs stay on version 1.6.5.</p></div><div class="file"><code>NetherFlow-1.6.5.apk</code><span>22 MB</span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/download/v1.6.5/NetherFlow-1.6.5.apk" aria-label="Download for Android TV">Download</a></li>
+      <li class="row" data-k="windows"><div><h3>Windows</h3><p>The whole app, Redline's 3D races included. Coming from 1.6.5? It takes its place, and can bring over your playlists, likes and settings. If you installed 1.6.5 for all users, or use its portable copy, remove the old one yourself.</p></div><div class="file"><code>NetherFlow-Setup-1.6.7.exe</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Windows">Download</a></li>
+      <li class="row" data-k="linux"><div><h3>Linux</h3><p>Ubuntu 24.04, Mint 22, Debian 13, Pop!_OS 24.04 or newer. On other recent distributions, take the .tar.gz from all the builds below. Coming from 1.6.5? The .deb takes its place, and NetherFlow can bring over your playlists, likes and settings.</p></div><div class="file"><code>NetherFlow-1.6.7-amd64.deb</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Linux">Download</a></li>
+      <li class="row" data-k="android"><div><h3>Android</h3><p>Android 8.0 or newer, on 64-bit phones and tablets. It downloads its own updates, and Android asks before installing. If you have 1.6.5, this is a new app beside it.</p></div><div class="file"><code>NetherFlow-1.6.7-android.apk</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Android">Download</a></li>
+      <li class="row" data-k="tv"><div><h3>Android TV and Google TV</h3><p>Android 8.0 or newer. NetherFlow for the TV, worked by the remote. If you have 1.6.5, this is a new app beside it. Older TVs stay on <a class="u" href="https://github.com/volodya-rua/NetherFlow/releases/download/v1.6.5/NetherFlow-1.6.5.apk">1.6.5</a>.</p></div><div class="file"><code>NetherFlow-1.6.7-android-tv.apk</code><span></span></div><a class="btn quiet" href="https://github.com/volodya-rua/NetherFlow/releases/latest" aria-label="Download for Android TV">Download</a></li>
     </ul>
     <p class="dl-more rv"><a class="go" href="https://github.com/volodya-rua/NetherFlow/releases/latest">Portable builds and checksums</a></p>
   </section>
@@ -566,7 +566,7 @@ const DL = {
   windows: { os: 'Windows', re: /^NetherFlow-Setup(-[\d.]+)?\.exe$/ },
   linux: { os: 'Linux', re: /^NetherFlow-[\d.]+-amd64\.deb$/ },
   android: { os: 'Android', re: /^NetherFlow-[\d.]+(-android)?\.apk$/ },
-  tv: { os: 'Android TV', re: /(?!)/ }, // TVs stay on 1.6.5: its row's link never changes
+  tv: { os: 'Android TV', re: /^NetherFlow-[\d.]+-android-tv\.apk$/ },
 };
 const ua = nav.userAgent, mine = /android.*(\btv\b|bravia|chromecast|mibox|\baft)|googletv/i.test(ua) ? 'tv' : /android/i.test(ua) ? 'android' : /cros/i.test(ua) ? '' : /linux|x11/i.test(ua) ? (coarse ? 'android' : 'linux') : /windows/i.test(ua) ? 'windows' : '';
 const rowOf = k => $(`.row[data-k="${k}"]`);

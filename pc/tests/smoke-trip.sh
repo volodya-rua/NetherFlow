@@ -28,8 +28,9 @@ tr_go "search,type:crystal,look,look,look,result:0,like,result:1,like,result:2,l
 sed -n '/^do key:Escape/,/^do click/p' "$T/log" | grep -q "   trip menu" && { echo "FAILED, run $n: Esc left the Road trip menu open"; exit 1; }
 # "This list + 1 hour like it": looked for first (said), then the list and the songs like it from the stand-in's
 # radios — the same playlist filled again, an hour and more of it, on its way to this device
+# (all three songs' radios: the uploads they were saved from are remembered since the run before)
 tr_go "liked,look,click:967:257,look,click:837:348,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look" 9.5 \
-    'trip said Road trip: finding an hour of songs like Liked songs…' 'trip said Road trip: 20 songs, 1 h 12 min, downloading. In the car, play "Road trip · Liked songs"' \
+    'trip said Road trip: finding an hour of songs like Liked songs…' 'trip said Road trip: 20 songs, 1 h 13 min, downloading. In the car, play "Road trip · Liked songs"' \
     'lists ["Road trip · Liked songs (20)"]'
 # a little later (started again, what was still to come carried on): all of it on this device — the song whose only
 # upload is the stand-in's official video too, now that its id has a real one's eleven letters (the mv part's)

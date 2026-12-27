@@ -56,7 +56,7 @@ pub enum Msg {
     /// — it didn't come — why.
     Got { key: String, artist: Option<Artist>, songs: Vec<Track>, albums: Vec<Album>, fail: Option<String> },
     /// What YouTube Music suggests for what was typed: which ask it answers, and for what.
-    Sugg(u64, String, Vec<String>),
+    Sugg(u64, String, search::Suggested),
     /// A song's page on YouTube, once its upload was looked for: opened.
     Source(String),
 }
@@ -69,6 +69,34 @@ static OUT: icons::Icon = icons::Icon {
     round: true,
     parts: &[icons::P::S("M13.5 4.5H19.5V10.5M19.5 4.5L11 13"), icons::P::S("M17.5 14v4.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1H10")],
 };
+
+/// What a page shows, asked of the catalogue: an artist's songs and albums together, an album's songs — asked before,
+/// it's kept (search.rs: itunes) —; the artist when they were found by their name, and why it didn't come.
+pub(crate) fn asked(mut a: Artist, album: Option<&Album>) -> (Option<Artist>, Vec<Track>, Vec<Album>, Option<String>) {
+    let lost = format!("Couldn't load this {}: try again in a moment", if album.is_some() { "album" } else { "artist" });
+    if let Some(al) = album {
+        return search::album_songs(al).map_or_else(|_| (None, Vec::new(), Vec::new(), Some(lost)), |s| (None, s, Vec::new(), None));
+    }
+    let mut found = None;
+    if a.id == 0 {
+        // (known by a song only: the catalogue's artist that song has)
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        match search::artist_of_song(&a.hint, &a.name, &failed).filter(|_| !a.name.trim().is_empty()) {
+            Some(x) => (a, found) = (x.clone(), Some(x)),
+            None => return (None, Vec::new(), Vec::new(), Some(if failed.into_inner() { lost } else { "This artist isn't in the catalog".into() })),
+        }
+    }
+    let (s, al) = std::thread::scope(|sc| {
+        let h = sc.spawn(|| search::artist_songs(&a));
+        let al = search::artist_albums(&a);
+        (h.join().unwrap_or_else(|_| Err(String::new())), al)
+    });
+    // (one of the two didn't come: the other is shown; neither: said)
+    let fail = (s.is_err() && al.is_err()).then_some(lost);
+    // (the catalogue's own name for them — a song's "A & B" is the page of A — from the lookup just kept)
+    let found = found.or_else(|| search::artist_lookup(a.id).ok().map(|x| x.0));
+    (found, s.unwrap_or_default(), al.unwrap_or_default(), fail)
+}
 
 /// A page opened this run: whose it is, and what was fetched for it.
 #[derive(Default)]
@@ -107,7 +135,9 @@ pub struct State {
     sugg_x: f32,
     sugg_gen: u64,
     sugg_due: bool,
-    sugg_kept: HashMap<String, Vec<String>>,
+    /// The ask still without an answer (0: none).
+    sugg_out: u64,
+    pub(crate) sugg_kept: HashMap<String, search::Suggested>,
     typed: String,
     /// Search's pressable things this frame, in order (their names, boxes, and whether they're in its list): what Up and
     /// Down go through; and its box's name.
@@ -339,42 +369,10 @@ impl App {
             return;
         }
         (pg.load, pg.stat) = (1, "● loading".into());
-        let (tx, ctx, key, mut a, album) = (self.tx.clone(), self.ctx.clone(), key.to_string(), pg.artist.clone(), pg.album.clone());
+        let (tx, ctx, key, a, album) = (self.tx.clone(), self.ctx.clone(), key.to_string(), pg.artist.clone(), pg.album.clone());
         std::thread::spawn(move || {
-            let lost = format!("Couldn't load this {what}: try again in a moment");
-            let (mut found, mut songs, mut albums, mut fail) = (None, Vec::new(), Vec::new(), None);
-            if let Some(al) = &album {
-                match search::album_songs(al) {
-                    Ok(s) => songs = s,
-                    Err(_) => fail = Some(lost),
-                }
-            } else {
-                if a.id == 0 {
-                    // (known by a song only: the catalogue's artist that song has)
-                    let failed = std::sync::atomic::AtomicBool::new(false);
-                    match search::artist_of_song(&a.hint, &a.name, &failed).filter(|_| !a.name.trim().is_empty()) {
-                        Some(x) => (a, found) = (x.clone(), Some(x)),
-                        None => fail = Some(if failed.into_inner() { lost.clone() } else { "This artist isn't in the catalog".into() }),
-                    }
-                }
-                if fail.is_none() {
-                    let (s, al) = std::thread::scope(|sc| {
-                        let h = sc.spawn(|| search::artist_songs(&a));
-                        let al = search::artist_albums(&a);
-                        (h.join().unwrap_or_else(|_| Err(String::new())), al)
-                    });
-                    // (one of the two didn't come: the other is shown; neither: said)
-                    if s.is_err() && al.is_err() {
-                        fail = Some(lost);
-                    }
-                    (songs, albums) = (s.unwrap_or_default(), al.unwrap_or_default());
-                    // (the catalogue's own name for them — a song's "A & B" is the page of A — from the lookup just kept)
-                    if found.is_none() {
-                        found = search::artist_lookup(a.id).ok().map(|x| x.0);
-                    }
-                }
-            }
-            let _ = tx.send(crate::Msg::Artist(Msg::Got { key, artist: found, songs, albums, fail }));
+            let (artist, songs, albums, fail) = asked(a, album.as_ref());
+            let _ = tx.send(crate::Msg::Artist(Msg::Got { key, artist, songs, albums, fail }));
             ctx.request_repaint();
         });
     }
@@ -410,7 +408,7 @@ impl App {
                 self.note(line);
             }
             Msg::Sugg(gen, q, list) => {
-                if !list.is_empty() {
+                if !list.words.is_empty() {
                     // (the page keeps the answers that had something in them, for the session)
                     if self.artist.sugg_kept.len() > 300 {
                         self.artist.sugg_kept.clear();
@@ -418,7 +416,9 @@ impl App {
                     self.artist.sugg_kept.insert(q.clone(), list.clone());
                 }
                 if gen == self.artist.sugg_gen {
-                    self.sugg_show(&q, list);
+                    self.artist.sugg_out = 0;
+                    let ctx = self.ctx.clone();
+                    self.sugg_show(&ctx, &q, list);
                 }
             }
             Msg::Source(url) => self.open_link(&url),
@@ -686,6 +686,9 @@ impl App {
             } else {
                 self.ghost(&p, &th, r, ic, &words);
             }
+            if let (crate::Act::PlayList(..), Some(t)) = (&act, pg.songs.first()) {
+                self.near(&hr, t);
+            }
             if hr.clicked() {
                 acts.push(act);
             }
@@ -769,8 +772,10 @@ impl App {
                     cover_at(&pl, &th, pic, 4., art);
                     pl.galley(pos2(pic.left(), ui::css_top(&names[ci], pic.bottom() + 6., None)), names[ci].clone(), th.ink); // (the letters where the page's are)
                     pl.galley(pos2(pic.left(), ui::css_top(&subs[ci], pic.bottom() + 6. + ui::css_h(&names[ci]) + 6., None)), subs[ci].clone(), th.ink(0.5));
+                    let go = || crate::Act::Artist(Act::Album((*a).clone()));
+                    self.near_page(&hr, go);
                     if hr.clicked() {
-                        acts.push(crate::Act::Artist(Act::Album((*a).clone())));
+                        acts.push(go());
                     }
                 }
                 y += row_h + 10.;
@@ -960,11 +965,13 @@ impl App {
         SUGGEST.store(self.artist.sugg_gen, Relaxed);
         let (gen, q) = (self.artist.sugg_gen, self.finder.q.trim().to_lowercase());
         if let Some(list) = self.artist.sugg_kept.get(&q).cloned() {
-            return self.sugg_show(&q, list);
+            let ctx = self.ctx.clone();
+            return self.sugg_show(&ctx, &q, list);
         }
         if !crate::net::on() {
             return;
         }
+        self.artist.sugg_out = gen;
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
             let list = match search::suggest(&q, &|| SUGGEST.load(Relaxed) != gen) {
@@ -990,7 +997,8 @@ impl App {
         self.artist.typed = self.finder.q.clone();
         self.artist.sugg_gen += 1; // (an answer still coming is for words since changed)
         SUGGEST.store(self.artist.sugg_gen, Relaxed); // (and one still waiting its turn isn't asked)
-        self.artist.sugg_due = !self.finder.q.trim().is_empty();
+        // (nor for a link: it's opened, and a friend's name and code can be in it)
+        self.artist.sugg_due = !self.finder.q.trim().is_empty() && !crate::links::in_it(&self.finder.q);
         if !self.artist.sugg_due {
             self.sugg_off();
         }
@@ -1004,9 +1012,27 @@ impl App {
     }
 
     // what came, shown: six at most, not the words typed themselves
-    fn sugg_show(&mut self, q: &str, list: Vec<String>) {
-        self.artist.sugg = list.into_iter().filter(|s| !search::same_words(s, q)).take(6).collect();
+    // (and searched for, if the box still waits for another letter: the songs suggested for it are on the screen now)
+    fn sugg_show(&mut self, ctx: &egui::Context, q: &str, list: search::Suggested) {
+        self.artist.sugg = list.words.into_iter().filter(|s| !search::same_words(s, q)).take(6).collect();
         (self.artist.sugg_at, self.artist.sugg_x) = (self.t, 0.);
+        if self.finder.q != self.finder.sent && self.finder.q.trim().to_lowercase() == q {
+            let q = self.finder.q.clone();
+            self.find_now(ctx, &q);
+        }
+    }
+
+    /// What's typed is a whole name that YouTube Music has just suggested (for its first letters): nothing more to wait
+    /// for before it's searched for.
+    pub(crate) fn sugg_whole(&self) -> bool {
+        let q = self.finder.q.trim().to_lowercase();
+        !q.is_empty() && self.artist.sugg_kept.iter().any(|(k, l)| q.starts_with(k.as_str()) && l.words.contains(&q))
+    }
+
+    /// What's suggested for these very words is on its way: it says whether they're a whole name, so what's searched for
+    /// waits for it (a moment: find.rs).
+    pub(crate) fn sugg_wait(&self) -> bool {
+        self.artist.sugg_out > 0 && self.artist.sugg_out == self.artist.sugg_gen
     }
 
     /// The suggestions under the line that says how Search is going (the page's .sugg: a row of chips 10 under it, each

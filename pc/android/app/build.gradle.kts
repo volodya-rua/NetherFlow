@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.volodya_rua.netherflow.native"
         minSdk = 26 // (Android 8.0: AAudio, which the sound engine plays through)
         targetSdk = 36
-        versionCode = 20 // (1.6.5 was 19)
-        versionName = "1.6.6"
+        versionCode = 21 // (1.6.6 was 20)
+        versionName = "1.6.7"
         // (only the kinds of phone the Rust library is there for: a library of Compose's own is there for all, and a phone
         // that found its kind by that one had no app)
         ndk { abiFilters += (findProperty("abi") as String?)?.split(",")?.toSet() ?: file("src/main/jniLibs").list().orEmpty().toSet() } // (-Pabi=x86_64: one kind alone, a test's)

@@ -10,10 +10,12 @@ const HALF: usize = 16;
 const PH: usize = 256;
 
 pub struct Resampler {
-    step: f64,          // input frames per output frame
-    t: f64,             // where the next output falls, in input frames from inp[0]
-    inp: Vec<[f32; 2]>, // input not yet used up (HALF frames of history before t)
-    tab: Vec<f32>,
+    m: usize, // (an output frame is m / l input frames on from the last: the two rates, in lowest terms)
+    l: usize,
+    at: usize, // (where the next output falls: ph / l of a frame past inp[at])
+    ph: usize,
+    inp: Vec<[f32; 2]>,        // input not yet used up (HALF frames of history before it)
+    tab: Vec<[f32; 2 * HALF]>, // (for each of the l places: what each of the input frames round it counts)
 }
 
 fn sinc(x: f32) -> f32 {
@@ -30,42 +32,63 @@ fn i0(x: f32) -> f32 {
 
 impl Resampler {
     pub fn new(from: u32, to: u32) -> Self {
-        let step = from as f64 / to as f64;
-        let cut = ((1. / step).min(1.) * 0.96) as f32; // (below the lower of the two Nyquists)
-        let tab = (0..=2 * HALF * PH)
-            .map(|i| {
-                let x = i as f32 / PH as f32 - HALF as f32;
-                let w = (1. - (x / HALF as f32).powi(2)).max(0.).sqrt();
-                cut * sinc(cut * x) * i0(8. * w) / i0(8.)
-            })
-            .collect();
-        Self { step, t: HALF as f64, inp: vec![[0.; 2]; HALF], tab }
+        let (mut l, mut g) = (from.max(1), to.max(1));
+        while l != 0 {
+            (l, g) = (g % l, l);
+        }
+        let (m, l) = ((from.max(1) / g) as usize, (to.max(1) / g) as usize);
+        let mut tab = Vec::new();
+        if m != l {
+            let cut = ((to as f64 / from as f64).min(1.) * 0.96) as f32; // (below the lower of the two Nyquists)
+            let curve: Vec<f32> = (0..=2 * HALF * PH)
+                .map(|i| {
+                    let x = i as f32 / PH as f32 - HALF as f32;
+                    let w = (1. - (x / HALF as f32).powi(2)).max(0.).sqrt();
+                    cut * sinc(cut * x) * i0(8. * w) / i0(8.)
+                })
+                .collect();
+            tab.extend((0..l).map(|p| {
+                let fr = (p as f64 / l as f64) as f32;
+                std::array::from_fn(|k| {
+                    let at = (k as f32 + 1. - fr) * PH as f32;
+                    let j = at as usize;
+                    curve[j] + (curve[(j + 1).min(curve.len() - 1)] - curve[j]) * (at - j as f32)
+                })
+            }));
+        }
+        Self { m, l, at: HALF, ph: 0, inp: vec![[0.; 2]; HALF], tab }
+    }
+    /// From silence again (a jump in the song), its table kept.
+    pub fn reset(&mut self) {
+        (self.at, self.ph) = (HALF, 0);
+        self.inp.clear();
+        self.inp.resize(HALF, [0.; 2]);
     }
     pub fn run(&mut self, frames: &[[f32; 2]], out: &mut Vec<[f32; 2]>) {
-        if (self.step - 1.).abs() < 1e-9 {
+        if self.m == self.l {
             out.extend_from_slice(frames);
             return;
         }
         self.inp.extend_from_slice(frames);
-        while self.t + (HALF as f64) < self.inp.len() as f64 {
-            let i = self.t.floor() as isize;
-            let fr = (self.t - i as f64) as f32;
-            let mut acc = [0f32; 2];
-            for k in (1 - HALF as isize)..=(HALF as isize) {
-                let at = (k as f32 - fr + HALF as f32) * PH as f32;
-                let j = at as usize;
-                let w = self.tab[j] + (self.tab[(j + 1).min(self.tab.len() - 1)] - self.tab[j]) * (at - j as f32);
-                let s = self.inp[(i + k) as usize];
-                acc[0] += s[0] * w;
-                acc[1] += s[1] * w;
+        while self.at + HALF < self.inp.len() {
+            // (four sums side by side, so a processor adds eight numbers at a time)
+            let mut acc = [[0f32; 2]; 4];
+            let near = &self.inp[self.at + 1 - HALF..=self.at + HALF];
+            for (s, w) in near.chunks_exact(4).zip(self.tab[self.ph].chunks_exact(4)) {
+                for i in 0..4 {
+                    acc[i][0] += s[i][0] * w[i];
+                    acc[i][1] += s[i][1] * w[i];
+                }
             }
-            out.push(acc);
-            self.t += self.step;
+            out.push([0, 1].map(|c| (acc[0][c] + acc[2][c]) + (acc[1][c] + acc[3][c])));
+            self.ph += self.m;
+            self.at += self.ph / self.l;
+            self.ph %= self.l;
         }
-        let drop = (self.t.floor() as usize).saturating_sub(HALF);
+        let drop = self.at.saturating_sub(HALF);
         if drop > 0 {
             self.inp.drain(..drop);
-            self.t -= drop as f64;
+            self.at -= drop;
         }
     }
 }
@@ -300,6 +323,62 @@ mod tests {
         assert!((peak - 0.5).abs() < 0.01, "{peak}");
         let crossings = out[2000..40_000].windows(2).filter(|w| w[0][0] < 0. && w[1][0] >= 0.).count();
         assert!((crossings as f32 - 38_000. / 48.).abs() < 3., "{crossings}");
+    }
+    // each output frame is the same sum it was when what each input frame counts was looked up as it went (till 27 Dec): to
+    // the last bits of a float, however the song comes in pieces, and after a jump. (Its place counted in whole numbers
+    // here too: added up as it was, it fell a hair short of a whole frame now and then, and took the next frame along)
+    #[test]
+    fn resampler_sums_the_same() {
+        fn looked_up(from: u32, to: u32, inp: &[[f32; 2]]) -> Vec<[f32; 2]> {
+            let cut = ((to as f64 / from as f64).min(1.) * 0.96) as f32;
+            let tab: Vec<f32> = (0..=2 * HALF * PH)
+                .map(|i| {
+                    let x = i as f32 / PH as f32 - HALF as f32;
+                    cut * sinc(cut * x) * i0(8. * (1. - (x / HALF as f32).powi(2)).max(0.).sqrt()) / i0(8.)
+                })
+                .collect();
+            let inp: Vec<[f32; 2]> = [[0.; 2]; HALF].into_iter().chain(inp.iter().copied()).collect();
+            let (mut n, mut out) = (0u64, Vec::new());
+            loop {
+                let (i, mut acc) = (HALF as isize + (n / to as u64) as isize, [0f32; 2]);
+                if i as usize + HALF >= inp.len() {
+                    return out;
+                }
+                let fr = ((n % to as u64) as f64 / to as f64) as f32;
+                for k in (1 - HALF as isize)..=(HALF as isize) {
+                    let at = (k as f32 - fr + HALF as f32) * PH as f32;
+                    let j = at as usize;
+                    let w = tab[j] + (tab[(j + 1).min(tab.len() - 1)] - tab[j]) * (at - j as f32);
+                    let s = inp[(i + k) as usize];
+                    acc = [acc[0] + s[0] * w, acc[1] + s[1] * w];
+                }
+                out.push(acc);
+                n += from as u64;
+            }
+        }
+        let mut x = 7u32;
+        let mut noise = || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 8) as f32 / (1 << 23) as f32 - 1.
+        };
+        let song: Vec<[f32; 2]> = (0..30_000).map(|_| [noise(), noise()]).collect();
+        for (from, to) in [(44_100, 48_000), (48_000, 44_100), (48_000, 16_000), (22_050, 48_000), (44_100, 192_000), (48_000, 48_000), (37_801, 48_000)] {
+            let (was, mut r, mut now) = (looked_up(from, to, &song), Resampler::new(from, to), Vec::new());
+            for again in 0..2 {
+                now.clear();
+                for piece in song.chunks([960, 7][again]) {
+                    r.run(piece, &mut now);
+                }
+                r.reset();
+                if from == to {
+                    assert_eq!(now, song);
+                    continue;
+                }
+                assert_eq!(now.len(), was.len(), "{from} to {to}");
+                let most = now.iter().zip(&was).map(|(a, b)| (a[0] - b[0]).abs().max((a[1] - b[1]).abs())).fold(0f32, f32::max);
+                assert!(most < 5e-6, "{from} to {to}: {most}");
+            }
+        }
     }
     // the stretch, fed as the output asks (10 ms at a time) till it has nothing more to give (the whole song given it)
     fn stretched(inp: &[[f32; 2]], speed: f64) -> Vec<[f32; 2]> {

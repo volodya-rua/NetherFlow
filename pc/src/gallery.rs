@@ -70,15 +70,30 @@ impl Item {
 
 /// GitHub's list with each file over 100 MB in it as itself. Git takes none that big, so its folder has "<its name>.big"
 /// in its place (the user's Uploader puts it there): a line saying where it is among the repo's releases, then its size
-/// in bytes.
-fn with_big(list: String) -> String {
-    let mut v: serde_json::Value = serde_json::from_str(&list).unwrap_or_default();
+/// in bytes. One in the list of last time (`was`), its sum the same, isn't read again; the others eight side by side.
+fn with_big(list: String, was: &str) -> String {
+    let read = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap_or_default();
+    let (mut v, was) = (read(&list), read(was));
+    let known: HashMap<(&str, &str), &serde_json::Value> = was["tree"].as_array().into_iter().flatten().filter(|e| e["big"].is_string()).filter_map(|e| Some(((e["path"].as_str()?, e["sha"].as_str()?), e))).collect();
+    let mut new = Vec::new();
     for e in v.get_mut("tree").and_then(|t| t.as_array_mut()).into_iter().flatten() {
         let Some(path) = e["path"].as_str().and_then(|p| p.strip_suffix(".big")).map(String::from) else { continue };
-        let text = crate::net::get(&raw(&format!("{path}.big")), &[("User-Agent", "NetherFlow")]);
-        if let Some((name, size)) = text.ok().and_then(|t| big_of(&t)) {
-            *e = serde_json::json!({ "path": path, "type": "blob", "size": size, "big": name });
+        match known.get(&(&path, e["sha"].as_str().unwrap_or(""))) {
+            Some(k) => *e = (*k).clone(),
+            None => new.push((path, e)),
         }
+    }
+    for some in new.chunks_mut(8) {
+        std::thread::scope(|s| {
+            for (path, e) in some {
+                s.spawn(move || {
+                    let text = crate::net::get(&raw(&format!("{path}.big")), &[("User-Agent", "NetherFlow")]);
+                    if let Some((name, size)) = text.ok().and_then(|t| big_of(&t)) {
+                        **e = serde_json::json!({ "path": path, "type": "blob", "size": size, "big": name, "sha": e["sha"] });
+                    }
+                });
+            }
+        });
     }
     v.to_string()
 }
@@ -282,10 +297,15 @@ impl App {
             return;
         }
         g.asking = true;
+        // (the list of last time shows at once, while today's comes)
+        let was = self.store.dir().and_then(|d| std::fs::read_to_string(d.join("gallery").join("tree.json")).ok()).unwrap_or_default();
+        if g.items.is_empty() && !crate::net::offline() {
+            g.items = parse(&was);
+        }
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
             let r = crate::net::get(TREE, &[("User-Agent", "NetherFlow"), ("Accept", "application/vnd.github+json")]);
-            let r = r.and_then(|t| if t.contains("\"tree\"") { Ok(with_big(t)) } else { Err("no list".into()) });
+            let r = r.and_then(|t| if t.contains("\"tree\"") { Ok(with_big(t, &was)) } else { Err("no list".into()) });
             let _ = tx.send(crate::Msg::Gallery(Msg::Listed(r)));
             ctx.request_repaint();
         });
@@ -552,7 +572,8 @@ impl App {
                     ctx.request_repaint();
                 });
             }
-            None if it.size < SAMPLE_MOST && self.gallery.samples.insert(it.path.clone()) => {
+            // (not from the last time's list: its size may be another by now, and the font taken for a broken one)
+            None if !self.gallery.asking && it.size < SAMPLE_MOST && self.gallery.samples.insert(it.path.clone()) => {
                 if let Some(to) = self.gallery_file(it) {
                     self.gallery_fetch(it.clone(), to, true);
                 }
@@ -951,7 +972,7 @@ impl App {
 fn save(url: &str, to: &Path, size: u64, mut each: impl FnMut(u64) -> bool) -> Result<memmap2::Mmap, String> {
     use std::io::{Read, Write};
     let e = |e: std::io::Error| e.to_string();
-    let (code, _, from) = crate::net::open(url, None)?;
+    let (code, _, from) = crate::net::open(url, None, false)?;
     if code != 200 {
         return Err(format!("HTTP {code}"));
     }
@@ -1077,7 +1098,12 @@ mod tests {
         for no in ["", "404: Not Found", "a/b/\n12\n", "a/..%2f..%2fx.ttf\n12\n", "a/x.ttf?y=z\n12\n", "a/x.ttf\nmany\n"] {
             assert_eq!(big_of(no), None, "{no:?}");
         }
-        assert_eq!(with_big("[1]".into()), "[1]");
+        assert_eq!(with_big("[1]".into(), ""), "[1]");
+        // (known from the last list: not read again — no internet here —; changed since: its ".big" left as it is)
+        let list = |sha: &str| format!(r#"{{"tree":[{{"path":"fonts/B.ttf.big","sha":"{sha}","size":9,"type":"blob"}}]}}"#);
+        let was = r#"{"tree":[{"path":"fonts/B.ttf","type":"blob","size":249580208,"big":"0a0b.ttf","sha":"1"}]}"#;
+        let same = parse(&with_big(list("1"), was));
+        assert_eq!((same.len(), same[0].name.as_str(), same[0].size), (1, "B", 249580208));
         // (what reads as a font: a Windows face, a .woff2 unpacked; not a picture's bytes)
         if let Ok(b) = std::fs::read("C:/Windows/Fonts/georgia.ttf") {
             assert!(font_bytes(&b, "fonts/G.ttf").is_some());

@@ -2,12 +2,14 @@
 // Settings › Update (the page's updCheck, updGet and Update notifications): the newest release on GitHub looked at, and
 // this app's own file in it (NetherFlow-<version>-windows-x64.exe) downloaded beside this one as <exe>.new a megabyte
 // at a time, then checked: its size, and its SHA-256 against GitHub's digest of it, else its line in the release's
-// SHA256SUMS. No checksum or a wrong one: refused and deleted, never run. "Restart to finish": this one renamed <exe>.old
+// SHA256SUMS. No checksum or a wrong one: refused and deleted, never run. A release that also has <that file>.br
+// (tools/pack_br.js, less than half the size): that one downloaded, unpacked as it arrives, and the program it unpacks
+// to checked the same way, never let past the plain file's size; anything wrong with it, the plain one, unsaid. "Restart to finish": this one renamed <exe>.old
 // (Windows lets a running program's file be renamed), the new one given its name and started with the same arguments,
 // this one closed; the .old deleted at the next start. Got but never restarted for: put in place the same way as the
 // app closes, not started (the current app's helper's install on quit) — the next start is the new one. A release
 // without that file (the current app's) has nothing for this one: "the latest". A folder that can't be written
-// (Program Files), or Linux (always: pick_on): the release page instead. Android: its own APK (NetherFlow-<version>-android.apk) downloaded into the
+// (Program Files), or Linux (always: pick_on): the release page instead. Android: its own APK (NetherFlow-<version>-android.apk, a TV's 32-bit one -android-tv.apk) downloaded into the
 // app's cache and checked the same way, then given to Android's installer, which asks first and only takes one signed
 // with the same key (MainActivity.install — as the current app's UpdatePlugin.apk).
 // Quietly too: 12 s after the start, then every 3 hours, once in 20 hours at most, never offline — a newer one told once
@@ -32,6 +34,7 @@ pub struct Found {
     size: u64,
     sha: Option<String>,  // (GitHub's digest of it)
     sums: Option<String>, // (else the release's SHA256SUMS, where its line is)
+    packed: Option<(String, u64)>, // (the release's <file>.br, its address and size: smaller to get)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -83,7 +86,8 @@ fn newer(a: &str, b: &str) -> bool {
 }
 
 fn asset(v: &str) -> String {
-    if cfg!(target_os = "android") { format!("NetherFlow-{v}-android.apk") } else { format!("NetherFlow-{v}-windows-x64.exe") }
+    // (Android: the phone's app is 64-bit ARM, the TV's 32-bit: each asks for its own)
+    if cfg!(target_os = "android") { format!("NetherFlow-{v}-android{}.apk", if cfg!(target_arch = "arm") { "-tv" } else { "" }) } else { format!("NetherFlow-{v}-windows-x64.exe") }
 }
 
 // the latest release's answer: a newer one with this app's own file in it, or nothing to get
@@ -99,13 +103,16 @@ fn pick_on(v: &Value, mine: &str, os: &str) -> Option<Found> {
         return None;
     }
     if os == "linux" {
-        return Some(Found { next: next.to_string(), url: PAGE.to_string(), size: 0, sha: None, sums: None });
+        return Some(Found { next: next.to_string(), url: PAGE.to_string(), size: 0, sha: None, sums: None, packed: None });
     }
     let all = v["assets"].as_array()?;
     let a = all.iter().find(|a| a["name"].as_str() == Some(&asset(next)))?;
     let sha = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_ascii_lowercase).filter(|h| is_hex(h));
     let sums = all.iter().find(|a| a["name"] == "SHA256SUMS").and_then(|a| a["browser_download_url"].as_str()).map(str::to_string);
-    Some(Found { next: next.to_string(), url: a["browser_download_url"].as_str()?.to_string(), size: a["size"].as_u64().filter(|n| *n > 0)?, sha, sums })
+    let size = a["size"].as_u64().filter(|n| *n > 0)?;
+    let br = format!("{}.br", asset(next));
+    let packed = all.iter().find(|a| a["name"].as_str() == Some(&br)).and_then(|a| Some((a["browser_download_url"].as_str()?.to_string(), a["size"].as_u64().filter(|n| *n > 0 && *n < size)?)));
+    Some(Found { next: next.to_string(), url: a["browser_download_url"].as_str()?.to_string(), size, sha, sums, packed })
 }
 
 fn is_hex(h: &str) -> bool {
@@ -183,7 +190,6 @@ fn writable() -> Result<(), String> {
 
 // downloaded beside this one as <exe>.new and checked; anything else deleted
 fn fetch(f: &Found, seen: &dyn Fn(f32)) -> Result<String, String> {
-    use std::io::Write;
     let sha = match (&f.sha, &f.sums) {
         (Some(s), _) => s.clone(),
         (None, Some(u)) => {
@@ -192,37 +198,92 @@ fn fetch(f: &Found, seen: &dyn Fn(f32)) -> Result<String, String> {
         }
         _ => return Err(NO_SUM.into()),
     };
-    let new = beside(&here()?, ".new");
-    let got = (|| -> Result<(), String> {
-        let mut out = std::fs::File::create(&new).map_err(|e| e.to_string())?;
-        let mut h = ring::digest::Context::new(&ring::digest::SHA256);
-        let mut n = 0u64;
-        while n < f.size {
-            let (code, all, b) = net::part(&f.url, n, (n + STEP).min(f.size) - 1).map_err(plain)?;
-            if !(code == 206 || code == 200 && n == 0) || b.is_empty() || all.is_some_and(|a| a != f.size) {
-                return Err(format!("the download stopped (HTTP {code})"));
-            }
-            out.write_all(&b).map_err(|e| e.to_string())?;
-            h.update(&b);
-            n += b.len() as u64;
-            seen((n as f64 / f.size as f64) as f32);
-            if code == 200 {
-                break; // (the whole of it at once)
-            }
-        }
-        if n != f.size {
-            return Err("the download was the wrong size".into());
-        }
-        if hex(h.finish().as_ref()) != sha {
-            return Err("the download wasn't the right file".into());
-        }
-        Ok(())
-    })();
-    if let Err(e) = got {
-        let _ = std::fs::remove_file(&new);
-        return Err(format!("{}, so it was deleted", sys(e)));
-    }
+    download(&net::part, f, &sha, &beside(&here()?, ".new"), seen)?;
     Ok(sha)
+}
+
+// net::part's shape: (status, the whole length if told, the bytes from..=to)
+type Part<'a> = &'a dyn Fn(&str, u64, u64) -> Result<(u16, Option<u64>, Vec<u8>), String>;
+
+// the packed one first, when the release has it; anything wrong with it: the plain one, in the same press
+fn download(part: Part, f: &Found, sha: &str, new: &Path, seen: &dyn Fn(f32)) -> Result<(), String> {
+    if let Some((url, size)) = &f.packed {
+        if get(part, url, *size, true, f.size, sha, new, seen).is_ok() {
+            return Ok(());
+        }
+    }
+    get(part, &f.url, f.size, false, f.size, sha, new, seen).map_err(|e| {
+        let _ = std::fs::remove_file(new);
+        format!("{}, so it was deleted", sys(e))
+    })
+}
+
+// the program as it's written into <exe>.new: counted and hashed, never past the size it has to be
+struct Out {
+    file: std::fs::File,
+    hash: ring::digest::Context,
+    n: u64,
+    most: u64,
+}
+
+impl std::io::Write for Out {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if b.len() as u64 > self.most - self.n {
+            return Err(std::io::Error::other("the download was the wrong size"));
+        }
+        self.file.write_all(b)?;
+        self.hash.update(b);
+        self.n += b.len() as u64;
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
+// one of the release's two files got (`size` bytes of it) into `new`, unpacked on the way if it's the packed one; the
+// program that makes checked: its size (`whole`) and its SHA-256
+#[allow(clippy::too_many_arguments)]
+fn get(part: Part, url: &str, size: u64, packed: bool, whole: u64, sha: &str, new: &Path, seen: &dyn Fn(f32)) -> Result<(), String> {
+    use std::io::Write;
+    let file = std::fs::File::create(new).map_err(|e| e.to_string())?;
+    let mut out = Out { file, hash: ring::digest::Context::new(&ring::digest::SHA256), n: 0, most: whole };
+    if packed {
+        let mut z = brotli_decompressor::DecompressorWriter::new(out, 1 << 16);
+        ranges(part, url, size, seen, &mut |b| z.write_all(b))?;
+        out = z.into_inner().map_err(|_| "the download was cut short".to_string())?;
+    } else {
+        ranges(part, url, size, seen, &mut |b| out.write_all(b))?;
+    }
+    if out.n != whole {
+        return Err("the download was the wrong size".into());
+    }
+    if hex(out.hash.finish().as_ref()) != sha {
+        return Err("the download wasn't the right file".into());
+    }
+    Ok(())
+}
+
+// `size` bytes of a file, a megabyte a request, each handed on as it comes; `seen`: how much of it has
+fn ranges(part: Part, url: &str, size: u64, seen: &dyn Fn(f32), take: &mut dyn FnMut(&[u8]) -> std::io::Result<()>) -> Result<(), String> {
+    let mut n = 0u64;
+    while n < size {
+        let (code, all, b) = part(url, n, (n + STEP).min(size) - 1).map_err(plain)?;
+        if !(code == 206 || code == 200 && n == 0) || b.is_empty() || all.is_some_and(|a| a != size) {
+            return Err(format!("the download stopped (HTTP {code})"));
+        }
+        take(&b).map_err(|e| e.to_string())?;
+        n += b.len() as u64;
+        seen((n as f64 / size as f64) as f32);
+        if code == 200 {
+            break; // (the whole of it at once)
+        }
+    }
+    if n != size {
+        return Err("the download was the wrong size".into());
+    }
+    Ok(())
 }
 
 // a file's SHA-256, read from the disk
@@ -515,7 +576,7 @@ impl App {
     fn update_tell(&mut self, next: &str) {
         self.store.set("netherflow.updtold", next);
         let front = self.ctx.input(|i| i.viewport().focused == Some(true) && i.viewport().minimized != Some(true));
-        if self.store.get("netherflow.updnotify") != "Off" && !front {
+        if self.store.get("netherflow.updnotify") != "Off" && !front && !crate::phone::tv() { // (a TV has no row to turn it off by)
             self.notify(&format!("NetherFlow {next} is out"), "Click to update it in Settings", "update"); // (island.rs; clicked: Settings)
         } else {
             let said = format!("NetherFlow {next} is out | Settings › Update");
@@ -530,7 +591,7 @@ impl App {
             St::Idle => "Check for updates",
             St::Checking(_) => "Checking…",
             St::Latest => "Check again",
-            St::Ready(f) => keep(format!("Get NetherFlow {} ({})", f.next, mb(f.size))),
+            St::Ready(f) => keep(format!("Get NetherFlow {} ({})", f.next, mb(f.packed.as_ref().map_or(f.size, |p| p.1)))), // (what is downloaded: the packed one, if there is one)
             St::Getting(_, g) => keep(format!("Getting… {}%", (g * 100.).round() as u32)),
             St::Got(..) if cfg!(target_os = "android") => "Install",
             St::Got(..) => "Restart to finish",
@@ -651,11 +712,69 @@ mod tests {
         // (no digest: the release's SHA256SUMS)
         let f = pick(&rel("9.1.0", json!([exe("9.1.0", Value::Null), { "name": "SHA256SUMS", "size": 99, "browser_download_url": "https://example.invalid/SHA256SUMS" }])), "0.2.0").unwrap();
         assert_eq!((f.sha, f.sums.as_deref()), (None, Some("https://example.invalid/SHA256SUMS")));
+        // (the packed one beside it, taken only when it's the smaller)
+        let br = |n: u64| json!({ "name": format!("{}.br", asset("9.1.0")), "size": n, "browser_download_url": "https://example.invalid/br" });
+        let packed = |n: u64| pick(&rel("9.1.0", json!([br(n), exe("9.1.0", Value::Null)])), "0.2.0").unwrap().packed;
+        assert_eq!((packed(99), packed(1234)), (Some(("https://example.invalid/br".to_string(), 99)), None));
         assert_eq!(pick(&rel("9.1.0", json!([exe("9.1.0", json!("md5:abc"))])), "0.2.0").unwrap().sha, None, "a digest that isn't SHA-256 isn't one");
         // Linux: told of a newer one, never given the Windows file (the release page instead)
         let l = pick_on(&rel("v9.1.0", json!([exe("9.1.0", Value::Null)])), "0.2.0", "linux").unwrap();
         assert!(l.next == "9.1.0" && l.url == PAGE && l.size == 0 && l.sha.is_none() && l.sums.is_none());
         assert_eq!(pick_on(&rel("v0.2.0", json!([exe("0.2.0", Value::Null)])), "0.2.0", "linux"), None);
+    }
+
+    #[test]
+    fn the_packed_one_and_else_the_plain_one() {
+        // (a made-up program, and it packed by Node's zlib as tools/pack_br.js packs: quality 11, a 16 MB window)
+        let program = b"NetherFlow, a made-up program. ".repeat(3000);
+        let packed: &[u8] = &[95, 71, 107, 129, 223, 145, 96, 199, 32, 107, 152, 34, 160, 251, 107, 16, 167, 50, 52, 29, 6, 71, 87, 167, 90, 228, 90, 146, 78, 100, 57, 76, 187, 112, 197, 77, 65, 137, 117, 203, 40, 160, 118, 0, 122, 92, 44, 0];
+        // ...one a line longer (more than it may unpack to), and one as long that isn't it
+        let longer: &[u8] = &[95, 84, 107, 129, 223, 153, 96, 199, 72, 56, 91, 209, 157, 107, 24, 229, 91, 152, 83, 183, 193, 209, 213, 169, 50, 180, 6, 105, 113, 147, 3, 27, 112, 2, 158, 39, 18, 78, 32, 183, 11, 87, 220, 20, 148, 164, 46, 163, 140, 186, 3, 208, 199, 197, 2, 24, 1, 91, 12, 0];
+        let other: &[u8] = &[95, 71, 107, 129, 223, 145, 96, 199, 154, 172, 49, 57, 36, 126, 214, 101, 104, 110, 117, 26, 196, 41, 12, 78, 182, 200, 209, 181, 36, 157, 200, 242, 152, 118, 225, 138, 155, 130, 146, 88, 42, 163, 132, 250, 1, 104, 113, 177, 0, 1];
+        let sha = hex(ring::digest::digest(&ring::digest::SHA256, &program).as_ref());
+        let new = std::env::temp_dir().join(format!("netherflow-packed-{}.new", std::process::id()));
+        // the release's two files served as asked; None: no such file (404). Gives what came of it and what was asked
+        let run = |br: Option<Option<&[u8]>>, plain: &[u8]| {
+            let size = br.map(|b| b.map_or(10, |b| b.len() as u64));
+            let f = Found { next: "9.1.0".into(), url: "exe".into(), size: program.len() as u64, sha: None, sums: None, packed: size.map(|n| ("br".into(), n)) };
+            let asked = std::cell::RefCell::new(Vec::new());
+            let part = |url: &str, from: u64, to: u64| {
+                asked.borrow_mut().push(url.to_string());
+                let file = if url == "br" { br.flatten() } else { Some(plain) };
+                Ok(match file {
+                    Some(b) => (206, Some(b.len() as u64), b[from as usize..(to as usize + 1).min(b.len())].to_vec()),
+                    None => (404, None, b"Not Found".to_vec()),
+                })
+            };
+            let seen = std::cell::Cell::new(0.);
+            let r = download(&part, &f, &sha, &new, &|x| seen.set(x));
+            let got = std::fs::read(&new).ok();
+            if r.is_ok() {
+                assert!(got.as_deref() == Some(&program[..]) && seen.get() == 1., "what was got is the program");
+            } else {
+                assert!(got.is_none(), "a refused one is deleted");
+            }
+            (r, asked.into_inner().join(" "))
+        };
+        assert_eq!(run(Some(Some(packed)), &program), (Ok(()), "br".into()), "the packed one alone");
+        assert_eq!(run(None, &program), (Ok(()), "exe".into()), "no packed one in the release");
+        for (br, why) in [
+            (None, "listed but not there"),
+            (Some(&packed[..packed.len() - 3]), "cut short"),
+            (Some(longer), "unpacks to more than the program's size"),
+            (Some(other), "unpacks to another program"),
+            (Some(&program[..100]), "not Brotli at all"),
+        ] {
+            assert_eq!(run(Some(br), &program), (Ok(()), "br exe".into()), "{why}: the plain one");
+        }
+        let mut wrong = program.clone();
+        wrong[0] ^= 1;
+        assert_eq!(run(Some(Some(other)), &wrong), (Err("the download wasn't the right file, so it was deleted".into()), "br exe".into()), "both wrong: refused");
+        // (the cap: not a byte past the program's size reaches the disk)
+        let part = |_: &str, _: u64, _: u64| Ok((206, Some(longer.len() as u64), longer.to_vec()));
+        assert!(get(&part, "br", longer.len() as u64, true, program.len() as u64, &sha, &new, &|_| {}).is_err());
+        assert!(std::fs::metadata(&new).unwrap().len() <= program.len() as u64);
+        let _ = std::fs::remove_file(&new);
     }
 
     #[test]

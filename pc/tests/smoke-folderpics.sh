@@ -76,3 +76,4 @@ sys.exit(not (m and float(m[1]) > 1.3 and m[2] == "90"))
 EOF
 T="$T/fe" go "library,look,folderedit:Road songs,wait:folder edit open,look,click:845:617,look,click:921:617,look,look" 5 '| 0.50,0.50 1.00x 0°' 'folderpics 1 | shown Road songs'
 grep -q foldercrops "$T/fe/p/store.json" && { echo "FAILED, run $n: Reset left the folder's crop kept"; exit 1; }
+:

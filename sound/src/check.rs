@@ -740,6 +740,26 @@ fn orbit_with_every_tool() {
     }
 }
 
+// a song's end, then silence, through every tool: none works on numbers too small for the processor to hold as others (its
+// own mark of having met one: MXCSR's second bit)
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_silence_holds_no_tiny_numbers() {
+    let mut song = test_sound(1.);
+    song.extend(vec![[0f32; 2]; 5 * SR as usize]);
+    let eq = json!({ "op": "eq", "on": true, "g": [6, 5, 3, 1, 0, 0, 2, 4, 5, 6] });
+    let hp = json!({ "op": "hp", "pre": -6., "f": [["lowshelf", 105., 6.4, 0.7], ["peaking", 200., -2.4, 1.2]] });
+    let tools = fx(json!({ "space": "Around", "clarity": true, "lowvol": 0.3, "night": true, "bass": "Strong" }));
+    let mood = json!({ "op": "mood", "dream": "Dream", "drift": 0.5, "profile": "Gaming" });
+    for cmds in [vec![eq, hp, mood], vec![tools], vec![fx(json!({ "space": "Orbit" }))], vec![fx(json!({ "near": "At your ear", "cross": "Strong", "sing": 1 }))]] {
+        let mut v = 0u32;
+        unsafe { std::arch::asm!("stmxcsr [{0}]", "and dword ptr [{0}], -64", "ldmxcsr [{0}]", in(reg) &mut v) };
+        render(&song, 0.5, &cmds.into_iter().map(|c| (0., c)).collect::<Vec<_>>(), 6.);
+        unsafe { std::arch::asm!("stmxcsr [{0}]", in(reg) &mut v) };
+        assert_eq!(v & 2, 0);
+    }
+}
+
 /// A plain stereo test sound (pc/src/eq.rs's): a pluck and a voice on the left, a shaker and a pad on the right, the
 /// bass and the voice in the middle.
 pub fn test_sound(secs: f64) -> Vec<[f32; 2]> {

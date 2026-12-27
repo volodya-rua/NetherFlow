@@ -5,37 +5,46 @@
 // one app to the other.
 use crate::model::Track;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 /// A song as it's kept. (src: a song file's place on this device — the page has no such thing.)
 pub fn track_json(t: &Track) -> Value {
-    let mut v = json!({ "trackId": t.id, "trackName": t.title, "artistName": t.artist, "collectionName": t.album, "trackTimeMillis": (t.dur * 1000.).round() as u64 });
+    let value = |x| match x {
+        Is::Words(s) => json!(s),
+        Is::Number(n) => json!(n),
+        Is::Yes => json!(true),
+        Is::Other(v) => v.clone(),
+    };
+    kept(t).into_iter().map(|(k, x)| (k.to_string(), value(x))).collect::<serde_json::Map<_, _>>().into()
+}
+
+enum Is<'a> {
+    Words(&'a str),
+    Number(u64),
+    Yes,
+    Other(&'a Value),
+}
+
+// what's kept of a song, name by name, in the names' order
+fn kept(t: &Track) -> Vec<(&str, Is<'_>)> {
+    use Is::*;
+    let mut v = vec![("trackId", Words(&t.id)), ("trackName", Words(&t.title)), ("artistName", Words(&t.artist)), ("collectionName", Words(&t.album)), ("trackTimeMillis", Number((t.dur * 1000.).round() as u64))];
     // (only what it has: a song file's place, a catalogue song's cover, preview and artist, a YouTube song's upload, what
     // an episode is about)
-    for (k, s) in [("src", &t.src), ("artworkUrl100", &t.art), ("ytId", &t.yt), ("previewUrl", &t.preview), ("primaryGenreName", &t.genre), ("epAbout", &t.about)] {
-        if !s.is_empty() {
-            v[k] = json!(s);
-        }
-    }
-    if t.artist_id > 0 {
-        v["artistId"] = json!(t.artist_id);
-    }
-    for (k, n) in [("trackNumber", t.no), ("discNumber", t.disc)] {
-        if n > 0 {
-            v[k] = json!(n);
-        }
-    }
+    v.extend([("src", &t.src), ("artworkUrl100", &t.art), ("ytId", &t.yt), ("previewUrl", &t.preview), ("primaryGenreName", &t.genre), ("epAbout", &t.about)].into_iter().filter(|x| !x.1.is_empty()).map(|(k, s)| (k, Words(s))));
+    v.extend([("artistId", t.artist_id), ("trackNumber", t.no.into()), ("discNumber", t.disc.into())].into_iter().filter(|x| x.1 > 0).map(|(k, n)| (k, Number(n))));
     if !t.ep.is_empty() {
-        v["kind"] = json!("episode"); // (a podcast's episode, an audiobook's chapter, a concert's song: shows.rs)
-        v["epUrl"] = json!(t.ep);
+        v.extend([("kind", Words("episode")), ("epUrl", Words(&t.ep))]); // (a podcast's episode, an audiobook's chapter, a concert's song: shows.rs)
     }
     if t.no_save {
-        v["epNoSave"] = json!(true);
+        v.push(("epNoSave", Yes));
     }
     for (k, x) in &t.extra {
-        if v.get(k).is_none() {
-            v[k] = x.clone(); // (what the page keeps that this app doesn't read: back as it came — EXTRA)
+        if !v.iter().any(|y| y.0 == k) {
+            v.push((k, Other(x))); // (what the page keeps that this app doesn't read: back as it came — EXTRA)
         }
     }
+    v.sort_unstable_by_key(|x| x.0);
     v
 }
 
@@ -141,12 +150,18 @@ pub fn view(mut list: Vec<Track>, find: &str, sort: &str, newest_first: bool) ->
     list
 }
 
+/// Whether view() gives a list back just as it is (one of thousands isn't copied for it then).
+pub fn as_is(find: &str, sort: &str, newest_first: bool) -> bool {
+    words(find).is_empty() && !matches!(sort, "Title" | "Artist" | "Length") && (sort != "Added" || newest_first)
+}
+
 fn tracks(v: &Value) -> Vec<Track> {
     let mut t: Vec<Track> = v.as_array().map(|a| a.iter().filter_map(track_from).collect()).unwrap_or_default();
     t.shrink_to_fit(); // (grown by doubling as read, and done growing: the spare room was about a quarter)
     t
 }
 
+#[derive(Clone)]
 pub struct Playlist {
     pub id: String,
     pub name: String,
@@ -155,7 +170,7 @@ pub struct Playlist {
     pub src: String,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Library {
     /// The newest first.
     pub liked: Vec<Track>,
@@ -169,55 +184,72 @@ pub struct Library {
     pub terms: Vec<String>,
     /// Albums saved to the library, the newest first — the page's own records ({ k: 'album', a, title }: artist.rs).
     pub albums: Vec<Value>,
+    /// Songs Search showed by their YouTube Music upload before the store's answer was in, by both of their ids, each
+    /// with the other: one song, whichever was pressed — this run's, never written.
+    twins: HashMap<String, Track>,
+}
+
+// an imported song still playing as it was before its lookup (bridge.rs: q: ids): the upload it is in the lists now
+fn same_as(id: &str) -> Option<String> {
+    if id.starts_with("q:") { crate::uploads::known_for(&Track { id: id.to_string(), ..Default::default() }, &[]) } else { None }
 }
 
 impl Library {
     pub fn read(lib: &Value, hist: &Value) -> Self {
         let playlists = lib["playlists"].as_array().map(|a| a.iter().filter_map(|p| Some(Playlist { id: p["id"].as_str()?.to_string(), name: p["name"].as_str().unwrap_or("").to_string(), tracks: tracks(&p["tracks"]), src: p["src"].as_str().unwrap_or("").to_string() })).collect());
-        Self { liked: tracks(&lib["liked"]), playlists: playlists.unwrap_or_default(), recent: tracks(&hist["tracks"]), lists: hist["lists"].as_array().cloned().unwrap_or_default(), terms: hist["terms"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(), albums: lib["albums"].as_array().cloned().unwrap_or_default() }
+        Self { liked: tracks(&lib["liked"]), playlists: playlists.unwrap_or_default(), recent: tracks(&hist["tracks"]), lists: hist["lists"].as_array().cloned().unwrap_or_default(), terms: hist["terms"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(), albums: lib["albums"].as_array().cloned().unwrap_or_default(), twins: HashMap::new() }
     }
 
+    /// The library as it's kept, in words (store.rs) — written straight down: made a tree of values first, 15,000 songs
+    /// took 60 ms of the window's own time at every change of them.
+    pub fn words(&self) -> String {
+        fn songs(out: &mut Vec<u8>, l: &[Track]) {
+            out.push(b'[');
+            for (i, t) in l.iter().enumerate() {
+                for (j, (k, x)) in kept(t).into_iter().enumerate() {
+                    out.extend(if j > 0 { ",\"" } else if i > 0 { ",{\"" } else { "{\"" }.bytes().chain(k.bytes()).chain(*b"\":"));
+                    let _ = match x {
+                        Is::Words(s) => serde_json::to_writer(&mut *out, s),
+                        Is::Number(n) => serde_json::to_writer(&mut *out, &n),
+                        Is::Yes => serde_json::to_writer(&mut *out, &true),
+                        Is::Other(v) => serde_json::to_writer(&mut *out, v),
+                    };
+                }
+                out.push(b'}');
+            }
+            out.push(b']');
+        }
+        let mut out = b"{\"albums\":".to_vec();
+        let _ = serde_json::to_writer(&mut out, &self.albums);
+        out.extend(b",\"liked\":");
+        songs(&mut out, &self.liked);
+        out.extend(b",\"playlists\":[");
+        for (i, p) in self.playlists.iter().enumerate() {
+            for (k, s) in [(if i > 0 { ",{\"id\":" } else { "{\"id\":" }, &p.id), (",\"name\":", &p.name), (",\"src\":", &p.src)] {
+                if k != ",\"src\":" || !s.is_empty() {
+                    out.extend(k.bytes());
+                    let _ = serde_json::to_writer(&mut out, s);
+                }
+            }
+            out.extend(b",\"tracks\":");
+            songs(&mut out, &p.tracks);
+            out.push(b'}');
+        }
+        out.extend(b"]}");
+        String::from_utf8(out).expect("words, written as words")
+    }
+
+    /// The same, as values.
     pub fn json(&self) -> Value {
         let lists: Vec<Value> = self.playlists.iter().map(|p| { let mut j = json!({ "id": p.id, "name": p.name, "tracks": p.tracks.iter().map(track_json).collect::<Vec<_>>() }); if !p.src.is_empty() { j["src"] = json!(p.src); } j }).collect(); // (src: its link, as the page keeps it)
         json!({ "liked": self.liked.iter().map(track_json).collect::<Vec<_>>(), "playlists": lists, "albums": self.albums })
     }
 
-    /// What json() is made from — the liked songs, the playlists, the albums —, hashed (never copied out): the same
-    /// print, the same library (main.rs's keep_lib).
+    /// What json() is made from — the liked songs, the playlists, the albums —, as a number (never copied out): the same
+    /// number, the same library (main.rs's keep_lib).
     pub fn print(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        type H = std::collections::hash_map::DefaultHasher;
-        struct W<'a>(&'a mut H); // (JSON written straight into the hash: nothing made)
-        impl std::io::Write for W<'_> {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                self.0.write(b);
-                Ok(b.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let mut h = H::new();
-        let song = |t: &Track, h: &mut H| {
-            for s in [&t.id, &t.title, &t.artist, &t.album, &t.src, &t.art, &t.yt, &t.preview, &t.genre, &t.ep, &t.about] {
-                s.hash(h);
-            }
-            (t.dur.to_bits(), t.artist_id, t.no, t.disc, t.no_save, t.lyric).hash(h);
-            let _ = serde_json::to_writer(W(h), &t.extra);
-        };
-        self.liked.len().hash(&mut h);
-        for t in &self.liked {
-            song(t, &mut h);
-        }
-        self.playlists.len().hash(&mut h);
-        for p in &self.playlists {
-            (&p.id, &p.name, &p.src, p.tracks.len()).hash(&mut h);
-            for t in &p.tracks {
-                song(t, &mut h);
-            }
-        }
-        let _ = serde_json::to_writer(W(&mut h), &self.albums);
-        h.finish()
+        let lists: Vec<_> = self.playlists.iter().map(|p| (&p.id, &p.name, &p.src, &p.tracks)).collect();
+        eframe::egui::util::hash((&self.liked, lists, &self.albums))
     }
 
     /// The history as it's kept: what's played lately put into what was there (its searches and lists stay as they are).
@@ -229,17 +261,32 @@ impl Library {
         h
     }
 
+    /// A song the store has, and its YouTube Music upload: the same song (found: find.rs).
+    pub fn twin(&mut self, t: &Track, upload: &Track) {
+        self.twins.insert(t.id.clone(), upload.clone());
+        self.twins.insert(upload.id.clone(), t.clone());
+    }
+    // a song as the library keeps it: the store's, where the one pressed was its upload
+    fn own(&self, t: &Track) -> Track {
+        self.twins.get(&t.id).filter(|_| t.id.starts_with("yt:")).unwrap_or(t).clone()
+    }
+    // the ids a song goes by
+    fn ids<'a>(&'a self, id: &'a str) -> [&'a str; 2] {
+        [id, self.twins.get(id).map_or(id, |t| &t.id)]
+    }
+
     // ponytail: a look through the list — only the rows on screen ask; a set of ids when something asks for every song
     pub fn is_liked(&self, id: &str) -> bool {
-        self.liked.iter().any(|t| t.id == id)
+        let (yt, ids) = (same_as(id), self.ids(id));
+        self.liked.iter().any(|t| ids.contains(&t.id.as_str()) || yt.as_ref().is_some_and(|y| *y == t.yt))
     }
 
     /// Liked, or not any more; true: it's liked now.
     pub fn toggle_like(&mut self, t: &Track) -> bool {
-        let was = self.is_liked(&t.id);
-        self.liked.retain(|x| x.id != t.id);
+        let (was, yt, own, ids) = (self.is_liked(&t.id), same_as(&t.id), self.own(t), self.ids(&t.id).map(String::from));
+        self.liked.retain(|x| !ids.contains(&x.id) && !yt.as_ref().is_some_and(|y| *y == x.yt));
         if !was {
-            self.liked.insert(0, t.clone());
+            self.liked.insert(0, own);
         }
         !was
     }
@@ -270,17 +317,21 @@ impl Library {
     /// shared link's 200,000, each looked for among all the others, took minutes); how many were new, and the playlist's
     /// name.
     pub fn add(&mut self, list: &str, songs: &[Track]) -> Option<(usize, String)> {
+        let songs: Vec<Track> = songs.iter().map(|t| self.own(t)).collect();
         let p = self.playlists.iter_mut().find(|p| p.id == list)?;
         let mut have: std::collections::HashSet<String> = p.tracks.iter().map(|x| x.id.clone()).collect();
         let before = p.tracks.len();
-        p.tracks.extend(songs.iter().filter(|t| have.insert(t.id.clone())).take(20_000).cloned());
+        p.tracks.extend(songs.into_iter().filter(|t| have.insert(t.id.clone()) && !self.twins.get(&t.id).is_some_and(|x| have.contains(&x.id))).take(20_000));
         Some((p.tracks.len() - before, p.name.clone()))
     }
 
-    /// A song taken out of a playlist; the playlist's name back.
+    /// A song taken out of a playlist — one that's in it twice (as an imported list had it), once: the first —; the
+    /// playlist's name back.
     pub fn remove(&mut self, list: &str, song: &str) -> Option<String> {
         let p = self.playlists.iter_mut().find(|p| p.id == list)?;
-        p.tracks.retain(|t| t.id != song);
+        if let Some(i) = p.tracks.iter().position(|t| t.id == song) {
+            p.tracks.remove(i);
+        }
         Some(p.name.clone())
     }
 
@@ -308,8 +359,9 @@ impl Library {
         if !t.ep.is_empty() {
             return; // (talk, and a concert's songs: not among the songs played lately, as the page has it — shows.rs)
         }
-        self.recent.retain(|x| x.id != t.id);
-        self.recent.insert(0, t.clone());
+        let (t, ids) = (self.own(t), self.ids(&t.id).map(String::from));
+        self.recent.retain(|x| !ids.contains(&x.id));
+        self.recent.insert(0, t);
         self.recent.truncate(12);
     }
 }
@@ -320,6 +372,35 @@ mod tests {
 
     fn t(n: u32) -> Track {
         Track { id: format!("s{n}"), title: format!("Song {n}"), artist: "Somebody".into(), dur: 200.5, ..Default::default() }
+    }
+
+    // a song pressed while Search showed its YouTube Music upload is the store's one from then on: liked, kept once, played
+    // lately once, by either id
+    #[test]
+    fn a_song_and_its_upload_are_one() {
+        let (mut l, yt) = (Library::default(), Track { id: "yt:abcdefghijk".into(), ..t(1) });
+        l.playlists.push(Playlist { id: "p".into(), name: String::new(), tracks: Vec::new(), src: String::new() });
+        l.twin(&t(1), &yt);
+        assert!(l.toggle_like(&yt) && l.is_liked("s1") && l.is_liked(&yt.id) && l.liked[0].id == "s1");
+        assert!(!l.toggle_like(&t(1)) && l.liked.is_empty());
+        assert_eq!((l.add("p", &[yt.clone(), t(1), t(2)]).unwrap().0, l.playlists[0].tracks[0].id.as_str()), (2, "s1"));
+        l.remember(&t(1));
+        l.remember(&yt);
+        assert_eq!(l.recent.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["s1"]);
+    }
+
+    // the words the library is kept as are its values' own, to the letter, whatever is in them
+    #[test]
+    fn the_librarys_words_are_its_values() {
+        let odd = |k: &str| [(k.to_string(), json!("x")), ("releaseDate".into(), json!({ "a": [1, null, "\u{e9}"] }))].into_iter().collect();
+        let all = Track { album: "A \"B\" \\ \n\u{1}\u{e9} \u{1f525}".into(), src: "C:\\x.flac".into(), art: "https://a/b?c=1&d=2".into(), yt: "y".into(), preview: "p".into(), genre: "Pop".into(), about: "It".into(), artist_id: 7, no: 3, disc: 2, no_save: true, extra: odd("kind"), ..t(2) };
+        let mut l = Library { liked: vec![t(1), all.clone(), Track { ep: "https://e".into(), ..all.clone() }], albums: vec![json!({ "k": "album", "a": { "b": 1.5 } })], ..Default::default() };
+        assert_eq!(l.words(), l.json().to_string());
+        for (src, tracks) in [("", vec![]), ("https://l", vec![all, t(3)]), ("", vec![t(4)])] {
+            l.playlists.push(Playlist { id: format!("p{}", l.playlists.len()), name: "A \"list\"".into(), tracks, src: src.into() });
+        }
+        assert_eq!(l.words(), l.json().to_string());
+        assert_eq!(Library::default().words(), Library::default().json().to_string());
     }
 
     // the print: the same for the same library (a song played changes only its history), another for any change of what
@@ -347,6 +428,38 @@ mod tests {
         l.playlists[0].tracks[1].extra.insert("releaseDate".into(), json!("2020"));
         assert_ne!(l.print(), p1, "what the page keeps");
         assert!(l.playlist(&a).is_some());
+    }
+
+    // an imported song liked, looked up while it plays: its heart stays on, and pressed it's liked no more — never twice
+    #[test]
+    fn a_liked_song_looked_up_stays_liked() {
+        let mut l = Library::default();
+        let (was, now) = (Track { id: "q:heart1".into(), ..t(1) }, Track { id: "yt:abcdefghijk".into(), yt: "abcdefghijk".into(), ..t(1) });
+        l.toggle_like(&was);
+        crate::uploads::keep(&was.id, crate::search::Yt { id: now.yt.clone(), ..Default::default() });
+        l.liked[0] = now.clone();
+        assert!(l.is_liked(&was.id) && l.is_liked(&now.id) && !l.is_liked("q:other"));
+        assert!(!l.toggle_like(&was) && l.liked.is_empty());
+    }
+
+    // a song that's in a playlist twice (an imported list had it so) goes one at a time; those a list is edited together
+    // with, who have it once, hear of it when none is left
+    #[test]
+    fn a_song_twice_is_taken_out_once() {
+        let mut l = Library::default();
+        let a = l.new_playlist("Road", 1_796_000_000_000);
+        l.playlists[0].tracks = vec![t(1), t(2), t(1)];
+        let ids = |l: &Library| l.playlists[0].tracks.iter().map(|x| x.id.clone()).collect::<Vec<_>>();
+        let mut m = crate::collab::Meta::default();
+        crate::collab::note(&l.playlists[0], &mut m, 10.);
+        assert_eq!(l.remove(&a, "s1"), Some("Road".into()));
+        crate::collab::note(&l.playlists[0], &mut m, 20.);
+        assert_eq!(ids(&l), ["s2", "s1"]);
+        assert!(m.ops["s1"][0] > m.ops["s1"][1], "still in it");
+        l.remove(&a, "s1");
+        crate::collab::note(&l.playlists[0], &mut m, 30.);
+        assert_eq!(ids(&l), ["s2"]);
+        assert!(m.ops["s1"][0] < m.ops["s1"][1], "taken out");
     }
 
     #[test]
@@ -405,6 +518,10 @@ mod tests {
         }
         // Title: by the name without its extras, the list's own order kept between two the same
         let list = vec![Track { title: "Crystal Clear (Remix)".into(), ..t(1) }, Track { title: "Bloom".into(), ..t(2) }, Track { title: "Crystal clear".into(), ..t(3) }];
+        for (find, sort, newest_first) in ["", " ", "s"].iter().flat_map(|f| ["Custom", "Title", "Artist", "Length", "Added"].map(|s| [(f, s, false), (f, s, true)])).flatten() {
+            assert!(!as_is(find, sort, newest_first) || view(list.clone(), find, sort, newest_first) == list, "{find:?} {sort} {newest_first}");
+        }
+        assert!(as_is(" ", "Custom", false) && as_is("", "Added", true) && !as_is("", "Added", false) && !as_is("s", "Custom", true));
         assert_eq!(view(list, "", "Title", false).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["s2", "s1", "s3"]);
     }
 

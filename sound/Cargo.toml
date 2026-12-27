@@ -18,7 +18,8 @@ serde_json = "1"
 cpal = "0.15"
 symphonia = { version = "0.5", default-features = false, features = ["ogg", "vorbis", "flac"] } # (Ogg files: Windows has no reader for them — lib.rs's ogg; already in Cargo.lock)
 windows-collections = "0.3"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Input_XboxController", "Foundation", "Media", "Media_Playback", "Storage_Streams", "AI_MachineLearning", "Foundation_Collections"] }
+windows-core = "0.62" # (what #[implement] names: lib.rs, a song at the app's door read by hand; here already, under windows)
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_Input_XboxController", "Foundation", "Media", "Media_Playback", "Storage_Streams", "AI_MachineLearning", "Foundation_Collections"] }
 
 # Linux and Android: the containers and most codecs in Rust (Symphonia); on Linux Opus, ALSA (the sound output) and D-Bus
 # (media keys) from the system's own libraries, on Android its MediaCodec (Opus) and AAudio — opened when the engine

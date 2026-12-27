@@ -373,7 +373,7 @@ impl App {
         }
         if pl.shuffling() {
             let cur = pl.current.as_ref().map(|c| c.id.clone());
-            let pick = pl.shuffle_order().into_iter().next();
+            let pick = pl.shuffle_next();
             return pick.or_else(|| pl.queue.iter().find(|t| pl.repeat == Repeat::All && Some(&t.id) != cur.as_ref()).cloned());
         }
         pl.queue.get(pl.qi + 1).or_else(|| pl.queue.first().filter(|_| pl.repeat == Repeat::All)).cloned()

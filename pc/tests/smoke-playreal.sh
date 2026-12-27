@@ -25,6 +25,7 @@ pr_left() {
 import json, os, sys
 p, vis, at, rep, up = sys.argv[1:6]
 s = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
+s.pop("netherflow.ytpace", None)  # (no rest of YouTube's left from the run before)
 if vis != "-":
     s["netherflow.fsvisitor"] = vis
 if at:
@@ -75,6 +76,42 @@ rm -f "$T/net.log"
 pr_go pr2 nodemo "look,play$L14" 7.5 'ahead kept start Crystal Clear | vid00001001'
 pr_asked vid00001001
 pr_moved "Crystal Clear"
+# A song put back at the start with a visitor id YouTube wants to see confirmed isn't a robot's: looked for ahead, nobody
+# waiting — asked once, no new id asked for, and what nobody pressed rests from then on (said in the profile, with the id);
+# started again, then Play: a new id, once, and the whole song (the rest kept the new id away: its preview, for ten
+# minutes and more)
+rm -rf "$T/pr6" "$T/pr7"
+pr_go pr6 nodemo "eqset:Quality=Normal,search,type:crystal,look,look,look,result:0,look,look,look,look,look,look" 5 'stream Crystal Clear | vid00001001 | itag 250'
+cp -r "$T/pr6" "$T/pr7"
+pr_left pr6 RobotVisitor%3D%3D 0.25 one 1001:vid00001001
+rm -f "$T/net.log"
+pr_go pr6 nodemo "look,look,look,look,look,look,look,look" 4
+[ "$(grep -c "/youtubei/v1/player" "$T/net.log")" = 1 ] || { echo "FAILED, run $n: the song put back wasn't looked for ahead, or again once refused"; grep youtubei "$T/net.log"; exit 1; }
+grep -q "visitor_id" "$T/net.log" && { echo "FAILED, run $n: a new visitor id asked for a song nobody pressed"; exit 1; }
+python - "$T/pr6/store.json" <<'EOF' || { echo "FAILED, run $n: no rest kept after it, or not the id as one to be confirmed"; exit 1; }
+import json, sys, time
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+p = s.get("netherflow.ytpace") or {}
+p = json.loads(p) if isinstance(p, str) else p
+sys.exit(not (p.get("until", 0) > time.time() + 500 and s["netherflow.fsvisitor"].startswith("!Robot")))
+EOF
+rm -f "$T/net.log"
+pr_go pr6 nodemo "look,look,look,look,look,look,look,look,play$L14" 7.5 'stream Crystal Clear | vid00001001 | itag 250'
+pr_asked vid00001001 250
+pr_moved "Crystal Clear"
+# The same with an id no longer trusted, the song left past its first megabyte: refused there, and again no new id asked
+# for what nobody pressed
+pr_left pr6 StaleVisitor%3D%3D 180 one 1001:vid00001001
+rm -f "$T/net.log" "$T/stale.log"
+pr_go pr6 nodemo "eqset:Quality=Best,look,look,look,look,look,look,look,look" 4
+grep -q " 403$" "$T/stale.log" || { echo "FAILED, run $n: the song put back wasn't looked for ahead where it carries on"; cat "$T/stale.log"; exit 1; }
+grep -q "visitor_id" "$T/net.log" && { echo "FAILED, run $n: a new visitor id asked for a song nobody pressed"; exit 1; }
+# A song whose stream's host says "too many requests" (429): asked once, never again and again; the song's kept, not
+# skipped, and said why
+pr_left pr7 - 0.25 one 1001:toomany0001
+rm -f "$T/net.log"
+pr_go pr7 nodemo "look,look,look,look,look,look,play$L14" 8 'status ◌ YouTube is slowing this connection down: trying again in 10 s'
+[ "$(grep videoplayback "$T/net.log" | grep -c toomany0001)" = 1 ] || { echo "FAILED, run $n: a stream refused as too many requests was asked for again"; grep videoplayback "$T/net.log"; exit 1; }
 # Repeat one, and an internet whose streams all stop at their first megabyte (a stand-in of its own): a song sought
 # past it — loaded again, once, then failed. No end taken from its failed stream: never played again from its start,
 # nor said to be a kind of file that can't play
@@ -89,6 +126,24 @@ NET=$NET0
 kill $CUT
 { grep -q "^ended Night Drive" "$T/log" || grep -qF "said Can't play Night Drive" "$T/log"; } && { echo "FAILED, run $n: the failed song was taken as ended ($(grep -c '^ended Night Drive' "$T/log") times)"; grep -E "^(err|failed|ended)" "$T/log" | head -n 20; exit 1; }
 echo "ok $n: (no end taken from a failed stream)"
+# A song YouTube has no Opus of: its MP4, made as YouTube makes them, has an edit list, and Windows' reader said its end
+# before a sound of it — the next song came on at once ("Bohemian Rhapsody", 27 Dec). It plays, from its start kept here
+# too, and from its file once it's saved
+echo 1 > "$T/mp4-only"
+rm -rf "$T/pr5"
+pr_go pr5 nodemo "search,type:night drive,look,look,look,result:0,look$L14" 7.5 'stream Night Drive | vid00001006 | itag 140'
+pr_moved "Night Drive"
+grep -qE "^(ended|err|failed) " "$T/log" && { echo "FAILED, run $n: a song there only as MP4 was passed over"; grep -E "^(stream|ended|err|failed|play )" "$T/log"; exit 1; }
+pr_go pr5 nodemo "search,type:night drive,look,look,look,result:0,look$L14,seek:0.2,look,look,look,look,save:0,look,look,look,look" 12 'ahead kept start Night Drive | vid00001006' 'said Saved for offline: Night Drive'
+pr_moved "Night Drive"
+grep -qE "Night Drive \| playing true \| t 5[1-6]\." "$T/log" || { echo "FAILED, run $n: it didn't play on after a jump"; grep -E "^do (look|seek)" "$T/log" | tail -n 8; exit 1; }
+rm -f "$T/net.log"
+pr_go pr5 nodemo "search,type:night drive,look,look,look,result:0,look$L14" 7.5 'status ◆ saved on this device'
+pr_moved "Night Drive"
+grep videoplayback "$T/net.log" | grep -q vid00001006 && { echo "FAILED, run $n: the saved song asked for its stream"; exit 1; }
+grep -qE "^(ended|err|failed) " "$T/log" && { echo "FAILED, run $n: a saved song that's an MP4 was passed over"; grep -E "^(stream|ended|err|failed|play )" "$T/log"; exit 1; }
+rm -f "$T/mp4-only"
+echo "ok $n: (a song there only as MP4 plays, and from its file)"
 # Extreme lyrics' music video, found with a visitor id no longer trusted for videos ("StaleVideo…": the song's sound as
 # usual): its stream refused at its first megabyte — a new id asked for, the video's same stream found anew, its
 # frames shown on from there, after a seek too (its door asked again: the new address at once, no new id)

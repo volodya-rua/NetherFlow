@@ -82,14 +82,7 @@ impl Store {
         let v = v.into();
         let none = v.is_null() || v.as_str() == Some("");
         if k == PACKED {
-            let words: Words = (!none).then(|| v.to_string().into());
-            if words != self.lib {
-                self.lib = words;
-                *self.first.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
-                *self.revs.entry(k.into()).or_default() += 1;
-                self.changed.get_or_insert_with(Instant::now);
-            }
-            return;
+            return self.set_words((!none).then(|| v.to_string().into()));
         }
         if (none && !self.map.contains_key(k)) || self.map.get(k).is_some_and(|w| **w == v) {
             return;
@@ -103,6 +96,16 @@ impl Store {
         self.changed.get_or_insert_with(Instant::now);
     }
 
+    /// The library kept, in the words it's made of already (library.rs).
+    pub fn set_words(&mut self, words: Words) {
+        if words != self.lib {
+            self.lib = words;
+            *self.first.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
+            *self.revs.entry(PACKED.into()).or_default() += 1;
+            self.changed.get_or_insert_with(Instant::now);
+        }
+    }
+
     /// k's value as it is now, shared, not copied (read on another thread: follow.rs).
     pub fn shared(&self, k: &str) -> Arc<Value> {
         if k == PACKED {
@@ -114,12 +117,22 @@ impl Store {
         self.map.get(k).cloned().unwrap_or_else(|| Arc::new(Value::Null))
     }
 
+    /// Whether the library's words hold these: a look through them, nothing made of them.
+    pub fn library_says(&self, w: &str) -> bool {
+        self.lib.as_deref().is_some_and(|l| l.contains(w))
+    }
+
     /// Changed where it's kept, not copied out and back (a song's stats, every 5 s: a copy of all of them each time).
     pub fn edit(&mut self, k: &str, f: impl FnOnce(&mut Value)) {
         debug_assert!(k != PACKED, "the library is kept by set()");
         f(Arc::make_mut(self.map.entry(k.into()).or_insert_with(|| Arc::new(Value::Null))));
         *self.revs.entry(k.into()).or_default() += 1;
         self.changed.get_or_insert_with(Instant::now);
+    }
+
+    /// What's changed is written at the next tick, not in 30 s (an import: an app that's ended by force had none of it).
+    pub fn soon(&mut self) {
+        self.changed = self.changed.map(|c| c.checked_sub(std::time::Duration::from_secs(30)).unwrap_or(c));
     }
 
     /// In how many seconds what's changed is written (tick) — a window at rest wakes for it (main.rs).
@@ -252,6 +265,10 @@ mod tests {
         s.set("netherflow.vol", "0.5");
         s.tick(true);
         assert!(s.changed.is_none(), "closing writes at once");
+        s.set("netherflow.vol", "0.6");
+        s.soon();
+        s.tick(false);
+        assert!(s.changed.is_none(), "an import's written at the next tick");
     }
 
     // the twice-a-minute write goes on beside the window: one that comes late never goes over the newer closing one

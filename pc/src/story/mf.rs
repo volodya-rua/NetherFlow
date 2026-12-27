@@ -38,8 +38,7 @@ impl Drop for On {
 /// silence after its end; `got` told how much is in (0…1), `stop` asked as it goes.
 pub fn sound(url: &str, from: f64, secs: f64, got: &dyn Fn(f32), stop: &dyn Fn() -> bool) -> Result<(u32, Vec<[f32; 2]>), String> {
     unsafe {
-        let h = HSTRING::from(url);
-        let r = MFCreateSourceReaderFromURL(PCWSTR(h.as_ptr()), None::<&IMFAttributes>).map_err(e)?;
+        let r = netherflow_sound::reader(url).map_err(e)?;
         let first = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
         r.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false).map_err(e)?;
         r.SetStreamSelection(first, true).map_err(e)?;

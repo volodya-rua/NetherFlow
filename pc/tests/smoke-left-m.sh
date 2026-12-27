@@ -38,7 +38,7 @@ grep -o "plays 2 | frame [0-9]*" "$T/log" | tail -n 1 | grep -qx "plays 2 | fram
 # Scan a QR code: a photo of an album's code taken at a slant (the code a four-sided shape, not a square; the light
 # uneven) — found and read as jsQR reads one, and imported
 lmgo scan "importpage,scan,scanpic:$LM/pic-qr-slant.png,$(looks 8)" 6.5 \
-    'scan opened https://open.spotify.com/album/roadalbum0000000000000' 'bridge said Imported Crystal Clear: 11 songs, ready to play'
+    'scan opened https://open.spotify.com/album/roadalbum0000000000000' 'bridge said Crystal Clear: 11 of 11 songs are in'
 
 # Everything from Spotify, liked songs only (made here as Spotify makes the download): 24 of them, none with a cover
 # (Spotify's file has none) — 20 Apple has, 4 it hasn't; and 19 of them
@@ -68,18 +68,19 @@ lmgo few "$SPOT:$SP/few.zip,$(looks 6)" 5 'spotify said In your Library now: 19 
 ! grep -qF "prep Liked songs" "$T/log" || { echo "FAILED, run $n: 19 liked songs showed how far their covers are (that's for 20 or more)"; exit 1; }
 [ "$(asked)" -ge 1 ] || { echo "FAILED, run $n: the covers of fewer than 20 songs weren't got ahead, as every list's are"; exit 1; }
 # 24: each one's cover got from Apple's catalogue, ahead, one every 5 s (the page's prepPump: about 20 a minute is what
-# Apple's search takes, and the person's own searches go first) — in the 8 s till the run ends, two asked
+# Apple's search takes, and the person's own searches go first) — in the 8 s till the run ends, two asked. (1.6.7's quick
+# lookups on YouTube Music bring most covers along at once: none of them here, NETHERFLOW_YT_HOUR under one)
 rm -f "$NETLOG"
-lmgo liked "$SPOT:$SP/liked.zip,$(looks 20)" 11 'spotify said In your Library now: 24 liked songs.' 'prep Liked songs | '
+NETHERFLOW_YT_HOUR=0.5 lmgo liked "$SPOT:$SP/liked.zip,$(looks 20)" 11 'spotify said In your Library now: 24 liked songs.' 'prep Liked songs | '
 k=$(asked)
 [ "$k" -ge 1 ] && [ "$k" -le 2 ] || { echo "FAILED, run $n: $k covers asked in 8 s, not one every 5 s"; cat "$NETLOG"; exit 1; }
 # started again: on from where it was, 15 s after the start (the page's restart) — in 17.5 s, one asked
 rm -f "$NETLOG"
-lmgo liked "$(looks 40)" 17.5 "prep Liked songs | $k of 24 | left $((24 - k))" "prep Liked songs | $((k + 1)) of 24 | left $((23 - k))"
+NETHERFLOW_YT_HOUR=0.5 lmgo liked "$(looks 40)" 17.5 "prep Liked songs | $k of 24 | left $((24 - k))" "prep Liked songs | $((k + 1)) of 24 | left $((23 - k))"
 [ "$(asked)" = 1 ] || { echo "FAILED, run $n: $(asked) covers asked in the 17.5 s after a restart, not one (at 15 s)"; cat "$NETLOG"; exit 1; }
 # at a test's quicker pace (NETHERFLOW_PREP_GAP), all of it, Liked songs open: the loader at the top of it — how far,
 # what's left — then done: every cover in (Apple hasn't 4: they get theirs when played), said, and the loader gone
-NETHERFLOW_PREP_GAP=0.3 lmgo loader "$SPOT:$SP/liked.zip,key:Escape,liked,$(looks 30)" 16 \
+NETHERFLOW_YT_HOUR=0.5 NETHERFLOW_PREP_GAP=0.3 lmgo loader "$SPOT:$SP/liked.zip,key:Escape,liked,$(looks 30)" 16 \
     'spotify said In your Library now: 24 liked songs.' 'loader Getting every cover | ' ' | under a minute left | it plays meanwhile | ' \
     'bridge said Liked songs: every cover in (4 get theirs when played)' 'loader Every cover in | 24 songs, ready to play | 4 get their cover when played | 100%'
 awk '/^do /{b=""} {b=b $0 "\n"} END{printf "%s", b}' "$T/log" | grep -qF "loader " && { echo "FAILED, run $n: the loader stayed on after it was done"; exit 1; }

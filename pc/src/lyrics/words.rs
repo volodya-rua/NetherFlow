@@ -13,16 +13,20 @@ use super::listen::{decode, keep_order, stamp};
 use super::{timing, Lyr, Msg};
 use crate::App;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 
 /// What it remembers: App.lyrics.words.
 #[derive(Default)]
 pub struct State {
     tried: (u64, (usize, i64)), // (the song start and its lyrics — Lyr::ident — listened to, or being)
+    soon: Option<(u64, mpsc::Receiver<Heard>)>, // (a song start's sound, heard while its whole answer was still coming)
     timing: Option<u64>,        // (…being listened to now: that song start)
     log: String,                // (how their words went, for the tests' log)
     fit: (u64, String),         // (how their timing went: for which song start)
 }
+
+// a song's sound as it's listened to (or why it couldn't be), and its frames
+type Heard = Result<(Vec<f32>, Feats), String>;
 
 /// The answer, back on the screen's thread (Msg::Worded): for which song start and lyrics, kept under which keys (their
 /// fit, their words), the lines' texts it was for, how far they were off — when that was listened for: 0 when they fit
@@ -50,16 +54,37 @@ impl App {
         if st.words.timing.is_some() || st.listen.timing.is_some() {
             return;
         }
-        let Some(l) = self.lyrics_here().filter(|l| l.synced && l.keep && l.lines.len() >= 4).cloned() else { return };
-        let (load, id) = (st.load, l.ident());
-        if st.words.tried == (load, id) {
+        let (load, asking) = (st.load, st.asking);
+        let soon = self.lyrics.words.soon.take_if(|s| s.0 != load || !asking).filter(|s| s.0 == load);
+        let Some(l) = self.lyrics_own().filter(|l| l.synced && l.lines.len() >= 4).cloned() else { return };
+        let id = l.ident();
+        if self.lyrics.words.tried == (load, id) || !l.keep && (!asking || self.lyrics.words.soon.is_some()) {
             return;
         }
         let Some(cur) = self.pl.current.clone() else { return };
         let song = crate::search::song_key(&cur);
         // (ls3: how they fit, each line moved only where its own voice shows it — 21 Dec; ls. and ls2. kept from before: looked at again)
         let keys = (format!("netherflow.ls3.{song}"), format!("netherflow.wt4.{song}"));
-        if l.shift.is_none() {
+        let now = self.lyrics.now.clone();
+        let hear = move |url: &str| -> Heard {
+            let pcm = decode(url, &|| now.load(Ordering::Relaxed) != load)?;
+            let f = Feats::of(&pcm);
+            Ok((pcm, f))
+        };
+        // (the first answer shown, the whole one on its way: a song not listened to before will be, so it's heard meanwhile)
+        if !l.keep {
+            let new = self.store.get(&keys.0).is_empty() && self.store.get(&format!("{}.nv", keys.0)).is_empty();
+            if let Some(url) = self.heard().filter(|_| new) {
+                let (tx, rx) = mpsc::channel();
+                self.lyrics.words.soon = Some((load, rx));
+                std::thread::spawn(move || {
+                    quiet();
+                    let _ = tx.send(hear(&url));
+                });
+            }
+            return;
+        }
+        if l.shift.get().is_none() {
             // (kept for these very lyrics — as many lines, the first starting where it did —: moved at once)
             // ([by, lines, first] — or with each line's own move after: [by, lines, first, [moves]])
             let read = |k: &str| {
@@ -80,7 +105,7 @@ impl App {
             }
         }
         let texts: Vec<String> = l.lines.iter().map(|x| x.text.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
-        if l.shift.is_some() {
+        if l.shift.get().is_some() {
             if l.words {
                 return self.lyrics.words.tried = (load, id); // (all done)
             }
@@ -96,7 +121,7 @@ impl App {
         let Some(url) = self.heard() else { return };
         self.lyrics.words.tried = (load, id);
         self.lyrics.words.timing = Some(load);
-        let (fit_too, words_too) = (l.shift.is_none(), !l.words);
+        let (fit_too, words_too) = (l.shift.get().is_none(), !l.words);
         if words_too {
             self.lyrics.words.log = "timing".into();
         }
@@ -109,8 +134,8 @@ impl App {
         std::thread::spawn(move || {
             quiet();
             let t0 = std::time::Instant::now();
-            let heard = decode(&url, &|| now.load(Ordering::Relaxed) != load).map(|pcm| {
-                let f = Feats::of(&pcm);
+            let soon = soon.and_then(|s| s.1.recv().ok()?.ok());
+            let heard = soon.map_or_else(|| hear(&url), Ok).map(|(pcm, f)| {
                 let found = fit_too.then(|| fit(&f, &lines, pcm.len() as f64 / RATE));
                 let by = found.flatten().filter(|b| b.abs() >= 0.25).unwrap_or(0.);
                 let secs = t0.elapsed().as_secs_f32();
@@ -189,13 +214,17 @@ impl App {
     // the lyrics playing moved to fit the song — each line `by[i]` seconds — if they're still the ones it's for, not moved
     // yet (moved by 0: looked at, as they were)
     fn fit_apply(&mut self, load: u64, id: (usize, i64), by: &[f64]) {
-        let st = &mut self.lyrics;
-        let Some(l) = st.lyr.clone().filter(|l| st.load == load && l.shift.is_none() && l.ident() == id && l.lines.len() == by.len()) else { return };
+        let (at, st) = (self.t, &mut self.lyrics);
+        let Some(l) = st.lyr.clone().filter(|l| st.load == load && l.shift.get().is_none() && l.ident() == id && l.lines.len() == by.len()) else { return };
+        if by.iter().all(|x| *x == 0.) {
+            let _ = l.shift.set(0.); // (as they were: nothing on the stage changes)
+            return;
+        }
         let moved = Arc::new(l.moved(by));
         if let Some(k) = st.kept.get_mut(&st.song).filter(|k| Arc::ptr_eq(k, &l)) {
             *k = moved.clone();
         }
-        st.lyr = Some(moved);
+        super::put(st, moved, at);
     }
 
     // the words' times put on the lyrics: as the word-timed kind (each line's words stamped, their ends as heard) — if it's
@@ -230,11 +259,10 @@ impl App {
                 line.end = line.words.last().map_or(f64::NAN, |x| x.e);
             }
         }
-        (timed.credit, timed.dur, timed.shift) = (l.credit.clone(), l.dur, l.shift);
+        (timed.credit, timed.dur, timed.shift) = (l.credit.clone(), l.dur, l.shift.clone());
         let timed = Arc::new(timed);
         st.kept.insert(st.song.clone(), timed.clone());
-        st.lyr = Some(timed);
-        st.got = now;
+        super::put(st, timed, now);
     }
 
     /// Its line in the tests' log: how the song's words were timed, once they've been tried.
@@ -252,14 +280,14 @@ impl App {
 
 // this thread below the others: the song's listening is never in the way of the screen's
 #[cfg(windows)]
-fn quiet() {
+pub(super) fn quiet() {
     use windows::Win32::System::Threading::*;
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     }
 }
 #[cfg(not(windows))]
-fn quiet() {}
+pub(super) fn quiet() {}
 
 // where each line is sung (seconds): from its start to the next line's — the last, to the song's end —, none longer than 15 s
 // (a gap before the next line isn't singing)

@@ -467,6 +467,12 @@ impl Painter {
     ) {
         profiling::function_scope!();
 
+        // (NetherFlow: already set up at this size — the first frame's, just made with the window —: its pictures kept,
+        // not made again, which took the start 6 to 40 ms)
+        let size = (width_in_pixels.get(), height_in_pixels.get());
+        if self.surfaces.get(&viewport_id).is_some_and(|s| (s.width, s.height) == size) {
+            return;
+        }
         if self.surfaces.contains_key(&viewport_id) {
             self.resize_and_generate_depth_texture_view_and_msaa_view(
                 viewport_id,

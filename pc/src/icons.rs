@@ -193,26 +193,30 @@ impl Icons {
     }
 }
 
+// The logo's big picture (assets/logo.png, premultiplied), opened once: by the start, ahead of its first use (main.rs: Kept)
+pub fn logo() -> Option<&'static image::RgbaImage> {
+    static BIG: std::sync::OnceLock<Option<image::RgbaImage>> = std::sync::OnceLock::new();
+    let big = BIG.get_or_init(|| {
+        image::load_from_memory(include_bytes!("../assets/logo.png")).ok().map(|i| {
+            let mut i = i.to_rgba8();
+            for px in i.pixels_mut() {
+                let a = px[3] as u32;
+                for k in 0..3 {
+                    px[k] = ((px[k] as u32 * a + 127) / 255) as u8;
+                }
+            }
+            i
+        })
+    });
+    big.as_ref()
+}
+
 impl Icons {
     /// NetherFlow's logo, the melting record, in its own colours (assets/logo.png: the record alone, see-through),
     /// painted `h` points tall about `c`. Made at each height it's shown at, from the big picture, scaled down well
     /// (premultiplied, so its see-through edge has no dark fringe), and put on whole pixels: crisp at 1080p and 4K.
     pub fn paint_logo(&mut self, p: &egui::Painter, c: Pos2, h: f32) {
-        static BIG: std::sync::OnceLock<Option<image::RgbaImage>> = std::sync::OnceLock::new();
-        let Some(big) = BIG.get_or_init(|| {
-            image::load_from_memory(include_bytes!("../assets/logo.png")).ok().map(|i| {
-                let mut i = i.to_rgba8();
-                for px in i.pixels_mut() {
-                    let a = px[3] as u32;
-                    for k in 0..3 {
-                        px[k] = ((px[k] as u32 * a + 127) / 255) as u8;
-                    }
-                }
-                i
-            })
-        }) else {
-            return;
-        };
+        let Some(big) = logo() else { return };
         let ctx = p.ctx();
         let ppp = ctx.pixels_per_point();
         let ph = (h * ppp).round().max(1.) as u32;

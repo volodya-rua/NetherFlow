@@ -727,7 +727,7 @@ impl Job {
                     return Err("it didn't download".into());
                 }
                 self.send(Msg::Note(self.id, "Adding the song… 0%".into()));
-                match crate::uploads::resolve(t, known, "best", &crate::can_play(), *door) {
+                match crate::uploads::resolve(t, known, "best", &crate::can_play(), *door, &|| true) {
                     Ok(r) if r.preview.is_none() => r.url,
                     Err(e) if e.starts_with("not found") => return Err("it isn't on YouTube".into()),
                     _ => return Err("it didn't download".into()),
@@ -875,6 +875,9 @@ mod media {
 impl App {
     /// The song's options: Make a story, last (every song).
     pub fn story_menu(&self, t: &Track, items: &mut Vec<(&'static icons::Icon, String, String, crate::Act)>) {
+        if crate::phone::tv() {
+            return; // (a picture to share: from a phone)
+        }
         items.push((&STORY, "Make a story".into(), String::new(), crate::Act::Story(Act::Make(t.clone()))));
     }
 

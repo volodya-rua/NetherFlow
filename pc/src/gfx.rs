@@ -1001,6 +1001,13 @@ impl Gfx {
             }
             #[cfg(target_os = "android")]
             crate::android::least();
+            #[cfg(target_os = "linux")]
+            unsafe {
+                extern "C" {
+                    fn setpriority(which: i32, who: u32, nice: i32) -> i32;
+                }
+                setpriority(0, 0, 19); // (Linux's 0, 0: this thread alone)
+            }
             // (the themes' first, in their cards' order: the menu opens on their page, and Spider's city alone takes
             // some 3 s to make where Windows has only its older compiler: one picked there is then ready, or nearly;
             // then the backgrounds, in theirs)

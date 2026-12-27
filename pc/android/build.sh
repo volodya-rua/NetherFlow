@@ -19,15 +19,18 @@ for abi in ${ABIS:-x86_64}; do
   case $abi in
     arm64-v8a) triple=aarch64-linux-android ;;
     x86_64) triple=x86_64-linux-android ;;
+    armeabi-v7a) triple=armv7-linux-androideabi; export RUSTC_BOOTSTRAP=rav1d ;; # (many TVs: a 64-bit chip with 32-bit Android on it. rav1d asks for an unfinished part of Rust on 32-bit ARM alone: let it, that crate only)
     *) echo "no such kind of phone: $abi"; exit 1 ;;
   esac
   V=$(echo "$triple" | tr 'a-z-' 'A-Z_'); v=$(echo "$triple" | tr '-' '_')
-  export "CARGO_TARGET_${V}_LINKER=$BIN/$triple$API-clang$CMD"
+  cc="${triple/armv7-/armv7a-}" # (the NDK's own name for its 32-bit ARM compiler)
+  export "CARGO_TARGET_${V}_LINKER=$BIN/$cc$API-clang$CMD"
   export "CARGO_TARGET_${V}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384${NF_RUSTFLAGS:+ $NF_RUSTFLAGS}" # (16 KB pages: Android 15's phones load it too; NF_RUSTFLAGS: more of rustc's, e.g. a release's path remapping)
-  export "CC_$v=$BIN/$triple$API-clang$CMD" "CXX_$v=$BIN/$triple$API-clang++$CMD" "AR_$v=$BIN/llvm-ar$EXE" # (ring's C and assembly)
+  export "CC_$v=$BIN/$cc$API-clang$CMD" "CXX_$v=$BIN/$cc$API-clang++$CMD" "AR_$v=$BIN/llvm-ar$EXE" # (ring's C and assembly)
   (cd .. && cargo build --release --offline --target "$triple" --features android --example netherflow_android -j "${JOBS:-8}")
   mkdir -p "app/src/main/jniLibs/$abi"
-  cp "$OUT/$triple/release/examples/libnetherflow_android.so" "app/src/main/jniLibs/$abi/"
+  # (without its symbols' names, 13 MB nobody's phone needs: a crash names its line without them; the build folder's keeps them)
+  "$BIN/llvm-strip$EXE" --strip-unneeded -o "app/src/main/jniLibs/$abi/libnetherflow_android.so" "$OUT/$triple/release/examples/libnetherflow_android.so"
 done
 [ "$RUST" = only ] && exit 0
 export ANDROID_HOME="$SDK"

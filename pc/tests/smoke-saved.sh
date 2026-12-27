@@ -118,3 +118,63 @@ done
 # an upload that's gone, and one behind an age check (never passed): not saved, and each says why in the page's words
 go "search,type:paper moons,look,look,look,save:0,look,look,look,look,look" 5.5 "said Couldn't save Paper Moons: Video unavailable" ' | Paper Moons failed: Video unavailable | downloading 0'
 go "search,type:harbour lights,look,look,look,save:0,look,look,look,look,look,look,look" 6.5 "said Couldn't save Harbour Lights: Sign in to confirm your age" ' | Harbour Lights failed: Sign in to confirm your age | downloading 0'
+# a long list, in a profile of its own, its uploads known: with a visitor id YouTube no longer trusts (each stream refused at
+# its first megabyte) every song is saved, its address asked for anew once; and YouTube refusing half-way (yt-most) gives
+# none of it up — the rest waits, said so, no request made for it meanwhile, and goes on by itself once YouTube has rested
+SAVED_T=$T
+T=$SAVED_T/long
+long() { # <visitor id> [how many songs]
+    rm -rf "$T"; mkdir -p "$T/p"
+    python -I - "$T/p/store.json" "$1" "${2:-20}" <<'PY'
+import json, sys
+songs = [{"trackId": str(77000 + i), "trackName": "Long list %d" % i, "artistName": "The Testers", "trackTimeMillis": 100000, "ytId": "longlist%03d" % i} for i in range(int(sys.argv[3]))]
+json.dump({"netherflow.library": {"albums": [], "liked": [], "playlists": [{"id": "plong", "name": "Long", "tracks": songs}]}, "netherflow.fsvisitor": sys.argv[2], "netherflow.counted": "no"}, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+}
+long StaleLong%3D%3D
+NETHERFLOW_YT_MINUTE=600 go "list:0,saveall,nolyrics,$(printf 'rest:0.5,look,%.0s' $(seq 1 7))look" 8 'said Downloading 20 songs' 'said Saved 20 songs for offline' ' | button All downloaded'
+! grep -q "couldn't be saved\|Couldn't save" "$T/log" || { echo "FAILED: a song refused with an old visitor id wasn't asked for anew"; exit 1; }
+long Fresh%3D%3D
+echo "9 6" > "$SAVED_T/yt-most"
+NETHERFLOW_YT_REST=8 NETHERFLOW_YT_MINUTE=600 go "list:0,saveall,nolyrics,$(printf 'rest:1,minute,look,%.0s' $(seq 1 12))look" 20 'said YouTube is slowing this connection down: the rest follow by themselves while the app is open' \
+    'said Saved 20 songs for offline' ' | button All downloaded'
+rm -f "$SAVED_T/yt-most"
+grep -qE '\| downloading 0 \| queued [1-9]' "$T/log" || { echo "FAILED: the rest of the long list didn't wait"; grep -E '^   saved [0-9]' "$T/log"; exit 1; }
+! grep -q "couldn't be saved\|Couldn't save" "$T/log" || { echo "FAILED: a long list was given up when YouTube refused half-way"; exit 1; }
+[ "$(ls "$T/p/saved" | grep -cE '\.(webm|m4a)$')" = 20 ] || { echo "FAILED: not every song of the long list is here"; ls -la "$T/p/saved"; exit 1; }
+# (a new install, no visitor id yet, the first two YouTube gives not trusted: every song's saved all the same, three ids
+# asked for in all, and the one that's trusted kept for the next start)
+ids() { grep -c '/youtubei/v1/visitor_id' "$SAVED_T/net.log"; }
+long "" 6
+echo 2 > "$SAVED_T/vis-stale"
+was=$(ids)
+go "list:0,saveall,nolyrics,$(printf 'rest:0.5,look,%.0s' $(seq 1 7))look" 8 'said Saved 6 songs for offline' ' | button All downloaded'
+[ $(($(ids) - was)) = 3 ] || { echo "FAILED: $(($(ids) - was)) visitor ids asked for, not 3"; exit 1; }
+grep -q 'StandInVisitor%3D%3D' "$T/p/store.json" || { echo "FAILED: the visitor id isn't kept after downloads"; exit 1; }
+# (none trusted: after four it rests, the songs waiting)
+long "" 3
+echo 99 > "$SAVED_T/vis-stale"
+was=$(ids)
+go "list:0,saveall,nolyrics,rest:2,minute,rest:1,look" 6 'said YouTube is slowing this connection down: 3 downloads carry on by themselves' ' waits for YouTube | downloading 0 | queued 0 | waiting 3 | '
+[ $(($(ids) - was)) = 4 ] || { echo "FAILED: $(($(ids) - was)) visitor ids asked for, not 4"; exit 1; }
+rm -f "$SAVED_T/vis-stale"
+# (a few songs refused: they wait too, and nothing is asked of YouTube till it has rested — not a minute on, nor by the app
+# started again)
+long Fresh%3D%3D 3
+echo "0 90" > "$SAVED_T/yt-most"
+go "list:0,saveall,nolyrics,rest:1,look,rest:9,minute,rest:1,look" 14 'said YouTube is slowing this connection down: 3 downloads carry on by themselves' ' waits for YouTube | downloading 0 | queued 0 | waiting 3 | '
+python -I - "$T/p/store.json" <<'PY' || { echo "FAILED: a song YouTube refused was asked for again a minute on"; exit 1; }
+import json, sys
+v = json.load(open(sys.argv[1], encoding="utf-8"))["netherflow.ytpace"]
+a = (json.loads(v) if isinstance(v, str) else v)["asked"]
+print("YouTube asked %d times, all within %d s" % (len(a), max(a) - min(a)))
+sys.exit(not 1 <= len(a) <= 3 or max(a) - min(a) > 5)
+PY
+asks() { grep -cE '^(GET|POST) (www|music)\.youtube\.com/' "$SAVED_T/net.log"; }
+was=$(asks)
+go "rest:1,minute,look" 3 ' | downloading 0 | queued 3 | waiting 0'
+[ "$(asks)" = "$was" ] || { echo "FAILED: started again, it asked for a song YouTube had refused before its rest was over"; exit 1; }
+rm -f "$SAVED_T/yt-most"
+T=$SAVED_T
+rm -rf "$T/long"
+echo "ok: a long list is saved whole, an old visitor id or a refusal half-way"

@@ -8,11 +8,15 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -20,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
@@ -41,7 +46,7 @@ import kotlinx.coroutines.launch
 
 // The app's looks: its three faces, and the mood's four colours — read as things are drawn, so a mood gliding into
 // another draws again and composes nothing.
-class Pal(private val bg_: State<Color>, private val a_: State<Color>, private val b_: State<Color>, private val ink_: State<Color>) {
+class Pal(private val bg_: State<Color>, private val a_: State<Color>, private val b_: State<Color>, private val ink_: State<Color>, base: Pal? = null) {
     val bg get() = bg_.value
     val a get() = a_.value
     val b get() = b_.value
@@ -49,7 +54,14 @@ class Pal(private val bg_: State<Color>, private val a_: State<Color>, private v
     fun ink(k: Float) = ink_.value.copy(alpha = k)
     fun bg(k: Float) = bg_.value.copy(alpha = k)
     fun a(k: Float) = a_.value.copy(alpha = k)
+    /** (a TV) The colours of a row the remote's on (Tv.kt fills it): the ground's, or a theme's own; `base`: as they were. */
+    fun lit() = when (skin) { "" -> lit; "Spider", "Redline" -> white; "Blocks" -> sun; else -> this }
+    val base: Pal = base ?: this
+    private val lit by lazy { Pal(a_, bg_, bg_, bg_, this) }
+    private val white by lazy { Pal(bg_, WHITE, WHITE, WHITE, this) }
+    private val sun by lazy { Pal(bg_, mutableStateOf(Color(0xffffffa0)), b_, WHITE, this) }
 }
+private val WHITE = mutableStateOf(Color.White)
 val LocalPal = staticCompositionLocalOf<Pal> { error("no colours") }
 fun rgb(c: Int) = Color(0xFF000000.toInt() or c)
 
@@ -94,32 +106,43 @@ fun Txt(t: String, style: TextStyle, modifier: Modifier = Modifier, lines: Int =
     BasicText(t, modifier, if (align == TextAlign.Start && low == null) style else style.copy(textAlign = align, shadow = low ?: style.shadow), maxLines = lines, overflow = TextOverflow.Ellipsis, color = ColorProducer { color?.invoke() ?: pal.ink })
 }
 
-// A finger down: a light over what's pressed, and it goes in by `deep` of its size; let go, it springs back.
+// Pressed, by a finger or a TV's remote: a light over it, and it goes in by `deep` of its size; let go, it springs back.
+abstract class Press(var deep: Float) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
+    private val k = Animatable(0f)
+    fun down() { coroutineScope.launch { k.animateTo(1f, tween(60)) { invalidateDraw() } } }
+    // (a quick tap too is seen going in)
+    fun up() {
+        coroutineScope.launch {
+            if (k.value < 1f) k.animateTo(1f, tween(50)) { invalidateDraw() }
+            k.animateTo(0f, if (deep > 0f) spring(0.45f, 420f, 0.002f) else tween(260)) { invalidateDraw() }
+        }
+    }
+    protected fun ContentDrawScope.pressed() {
+        val x = k.value
+        if (deep > 0f && x != 0f) scale(1f - deep * x) { this@pressed.drawContent() } else drawContent()
+        if (x > 0f) drawRect(currentValueOf(LocalPal).ink(0.09f * x.coerceAtMost(1f)))
+    }
+}
 private data class Pressed(val deep: Float) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode = Node(interactionSource, deep)
-    private class Node(val s: InteractionSource, val deep: Float) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
-        val k = Animatable(0f)
-        override fun onAttach() {
-            coroutineScope.launch {
-                s.interactions.collect {
-                    when (it) {
-                        is PressInteraction.Press -> launch { k.animateTo(1f, tween(60)) { invalidateDraw() } }
-                        // (a quick tap too is seen going in)
-                        is PressInteraction.Release, is PressInteraction.Cancel -> launch {
-                            if (k.value < 1f) k.animateTo(1f, tween(50)) { invalidateDraw() }
-                            k.animateTo(0f, if (deep > 0f) spring(0.45f, 420f, 0.002f) else tween(260)) { invalidateDraw() }
-                        }
-                    }
-                }
-            }
-        }
-        override fun ContentDrawScope.draw() {
-            val x = k.value
-            if (deep > 0f && x != 0f) scale(1f - deep * x) { this@draw.drawContent() } else drawContent()
-            if (x > 0f) drawRect(currentValueOf(LocalPal).ink(0.09f * x.coerceAtMost(1f)))
-        }
+    private class Node(val s: InteractionSource, deep: Float) : Press(deep) {
+        override fun onAttach() { coroutineScope.launch { s.interactions.collect { when (it) { is PressInteraction.Press -> down(); is PressInteraction.Release, is PressInteraction.Cancel -> up() } } } }
+        override fun ContentDrawScope.draw() = pressed()
     }
 }
 
-/** Pressed: `f`; held: `held`; `deep`: how far it goes in under a finger. */
-fun Modifier.tap(held: (() -> Unit)? = null, on: Boolean = true, deep: Float = 0f, f: () -> Unit) = combinedClickable(null, Pressed(deep), enabled = on, role = Role.Button, onLongClick = held, onClick = f)
+/** Pressed: `f`; held: `held`; `deep`: how far it goes in under a finger. On a TV the remote stops at it (Tv.kt); `lit`: a row;
+ *  `go`: its press's word, where what it plays or opens is made ready before it (near). */
+fun Modifier.tap(held: (() -> Unit)? = null, on: Boolean = true, deep: Float = 0f, lit: MutableState<Boolean>? = null, first: Boolean = false, last: Boolean = false, go: String = "", f: () -> Unit) =
+    combinedClickable(null, Pressed(deep), enabled = on, role = Role.Button, onLongClick = held, onClick = f).then(if (on) Modifier.spot(held, deep, first, last, lit = lit, fill = lit != null, near = go, f = f) else Modifier).near(go)
+
+// A finger come down on it, and there still 40 ms on — a scroll's has moved by then —: told (Core.near)
+private fun Modifier.near(go: String) = if (go.isEmpty() || Core.tv) this else pointerInput(go) {
+    awaitEachGesture {
+        val at = awaitFirstDown(false).position
+        val gone = withTimeoutOrNull(40) {
+            do { val e = awaitPointerEvent().changes } while (e.any { it.pressed } && (e[0].position - at).getDistance() < viewConfiguration.touchSlop / 2)
+        }
+        if (gone == null) Core.near(go)
+    }
+}

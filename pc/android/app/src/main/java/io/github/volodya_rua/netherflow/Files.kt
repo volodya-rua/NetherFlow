@@ -56,10 +56,11 @@ object Files {
                     if (f.extension.lowercase() !in kinds) return@runCatching null
                     dir.mkdirs()
                     val to = generateSequence(0) { it + 1 }.map { File(dir, if (it == 0) f.name else "${f.nameWithoutExtension} ($it).${f.extension}") }.first { !it.exists() }
-                    a.contentResolver.openInputStream(u)!!.use { from -> to.outputStream().use { from.copyTo(it) } }
+                    runCatching { a.contentResolver.openInputStream(u)!!.use { from -> to.outputStream().use { from.copyTo(it) } } }.onFailure { to.delete() }.getOrThrow() // (none half copied stays)
                     to.path
                 }.getOrNull()
             }
+            dir.delete() // (none in it: gone too)
             Core.nativeSend("picked", got.joinToString("\n"))
         }.start()
     }

@@ -12,7 +12,7 @@
 // ponytail: the app closed before that's done — choose the file again: nothing is added twice
 
 use super::scan::{buttons, dialog, para};
-use super::{pending, read, song_key, Act, LIKED};
+use super::{pending, placed, read, Act, Own, Put, LIKED};
 use crate::model::Track;
 use crate::screen::Cx;
 use crate::search::{contains, same_words};
@@ -274,17 +274,20 @@ impl App {
     }
 
     // the download's music into the library: liked songs and each playlist — a song the library has already, matched, is
-    // that one (by its name and first artist); the rest wait for the matcher (a short list's every song matched now, a
-    // long one's as they're seen), their covers come slowly — then the rest in the background
-    fn spot_in(&mut self, x: Lib) {
-        let mine: HashMap<String, Track> = self.lib.liked.iter().chain(self.lib.playlists.iter().flat_map(|p| &p.tracks)).filter(|t| !pending(t) && t.ep.is_empty()).map(|t| (song_key(&t.title, &t.artist), t.clone())).collect();
-        // (into a list: the songs it hasn't — by their name and first artist —, once each; those added)
+    // that one (the very version); the rest wait for their lookup, as an import's do, their covers come slowly — then
+    // the rest in the background
+    fn spot_in(&mut self, mut x: Lib) {
+        let mine = Own::of(&self.lib);
+        // (into a list: the songs it hasn't, in their order — one that's twice in it twice; those added)
         let into = |list: &mut Vec<Track>, songs: &[[String; 3]]| -> Vec<Track> {
-            let mut have: HashSet<String> = list.iter().map(|t| song_key(&t.title, &t.artist)).collect();
-            let add: Vec<Track> = songs.iter().filter(|s| have.insert(song_key(&s[0], &s[1]))).map(|s| mine.get(&song_key(&s[0], &s[1])).cloned().unwrap_or_else(|| waiting(s))).collect();
+            let rows: Vec<(Vec<String>, Track, bool)> = songs.iter().map(waiting).map(|t| (std::iter::once(t.id.clone()).chain(crate::uploads::known_for(&t, &[]).map(|v| format!("yt:{v}"))).collect(), t, false)).collect();
+            let puts = placed(list, &rows, true);
+            let add: Vec<Track> = rows.into_iter().zip(puts).filter(|(_, p)| matches!(p, Put::New(_))).map(|(r, _)| mine.or(&super::song_key(&r.1.title, &r.1.artist), r.1)).collect();
             list.extend(add.iter().cloned());
             add
         };
+        let mut had = HashSet::new();
+        x.liked.retain(|s| had.insert(waiting(s).id)); // (liked: each song once)
         let liked = into(&mut self.lib.liked, &x.liked);
         // (20 or more of them with no cover: every one got, slowly, ahead — Liked songs' own record, the page's likedPrep;
         // fewer come as they're seen anyway)
@@ -314,17 +317,14 @@ impl App {
             let Some(l) = self.lib.playlists.iter_mut().find(|l| l.id == id) else { continue };
             let add = into(&mut l.tracks, items);
             songs += add.len();
-            let wait: Vec<String> = add.iter().filter(|t| pending(t)).map(|t| t.id.clone()).collect();
-            if l.tracks.len() <= 200 {
-                self.bridge.bulk.extend(wait.iter().cloned());
-            }
-            if let Some(r) = self.bridge.kept.get_mut(&id).and_then(Value::as_object_mut).filter(|_| wait.len() >= 20) {
+            let wait = add.iter().filter(|t| pending(t)).count();
+            if let Some(r) = self.bridge.kept.get_mut(&id).and_then(Value::as_object_mut).filter(|_| wait >= 20) {
                 r.entry("prep").or_insert_with(|| json!({ "miss": [] })); // (and every cover, slowly)
             }
         }
         self.keep_lib();
         self.bridge_keep();
-        self.bridge_match();
+        self.bridge_look();
         self.bridge_prep();
         let now: Vec<String> = [(liked > 0).then(|| many(liked, "liked song")), (made > 0).then(|| many(made, "playlist")), (songs > 0 && made == 0).then(|| many(songs, "new song") + " in your playlists")].into_iter().flatten().collect();
         let n = [x.albums.len(), x.artists.len(), x.shows.len()];

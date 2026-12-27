@@ -1270,7 +1270,7 @@ mod tests {
         }
         let src = root.join("NetherFlow-Setup.exe");
         let mut bytes = vec![b'N'; 1 << 20];
-        bytes.extend_from_slice(&footer_bytes(1 << 20, 0, "1.6.6"));
+        bytes.extend_from_slice(&footer_bytes(1 << 20, 0, "1.6.7"));
         std::fs::write(&src, &bytes).unwrap();
         let ft = read_footer(&bytes, bytes.len() as u64).unwrap();
         let prog: Prog = Default::default();

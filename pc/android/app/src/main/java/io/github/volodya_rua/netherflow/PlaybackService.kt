@@ -23,6 +23,7 @@ import android.media.browse.MediaBrowser
 import android.os.Bundle
 import android.service.media.MediaBrowserService
 import android.util.Log
+import android.view.KeyEvent
 import org.json.JSONObject
 
 // The music playing on with the app out of sight: a foreground service while a song is loaded, its media session
@@ -41,11 +42,14 @@ class PlaybackService : MediaBrowserService() {
         @Volatile var status = 0; private set // (0 nothing, 1 paused, 2 playing)
         @Volatile private var t = 0.0
         @Volatile private var d = 0.0
-        @Volatile private var running: PlaybackService? = null
+        @Volatile var running: PlaybackService? = null; private set
         private var told = 0L // (when the song's place was said)
         // (the engine's emptied while the next song's sound is looked for: the service, its notification and what keeps the
         // phone awake stay for it — with the screen off, Android 12 and later let no new one start, and the music ended there)
         @Volatile private var waiting = false
+        @Volatile private var stayed = false // (paused in that wait, till the song's tried again)
+        @Volatile private var fresh = false // (another song named since the engine last spoke)
+        @Volatile private var again = 0L // (when a wait was said with the broken song's last seconds still sounding)
         private val gone = Runnable { waiting = false; status = 0; running?.show() }
         @Volatile private var sung = "" // (the line being sung: Settings › Lyrics on the lock screen)
         @Volatile private var asked: String? = null // (what a car asked for with the app closed: it opened itself for it)
@@ -54,13 +58,22 @@ class PlaybackService : MediaBrowserService() {
 
         fun key(k: String) = Core.nativeSend("key", k)
 
-        // (Core.fromRust: "meta" its JSON, "state" "status t d")
+        // (Core.fromRust: "meta" its JSON, "state" "status t d" — "1 t d stays": paused in the wait, main.rs's stay;
+        // "1 t d waits": nothing sounds, the song will be tried again by itself, its wait_again)
         fun meta(ctx: Context, json: String) {
             val j = JSONObject(json)
-            sung = ""
+            // (another song that's looked for: not at the last one's place — nor when the engine says it's empty a moment after)
+            if (title != j.optString("title") || artist != j.optString("artist")) { fresh = true; if (waiting || stayed) { t = 0.0; d = 0.0 } }
             title = j.optString("title"); artist = j.optString("artist"); album = j.optString("album")
+            again = 0L
             val f = j.optString("art")
             cover = if (f.isEmpty()) null else BitmapFactory.decodeFile(f)
+            // (said at each try of a song: while it's tried, however long, the ten minutes till the service goes start over)
+            if (waiting || stayed) {
+                waiting = true; stayed = false; status = 2
+                work.removeCallbacks(gone)
+                work.postDelayed(gone, 10 * 60_000L)
+            }
             refresh(ctx)
         }
 
@@ -69,7 +82,16 @@ class PlaybackService : MediaBrowserService() {
             val now = android.os.SystemClock.elapsedRealtime()
             val (s2, t2, d2) = Triple(v.getOrNull(0)?.toIntOrNull() ?: 0, v.getOrNull(1)?.toDoubleOrNull() ?: 0.0, v.getOrNull(2)?.toDoubleOrNull() ?: 0.0)
             work.removeCallbacks(gone)
-            if (s2 == 0 && running?.started == true) {
+            val word = v.getOrNull(3)
+            // (said with the song's last two seconds still sounding: the engine's word as they end isn't the wait's end)
+            if (word != null) again = if (word == "waits" && status == 2 && !waiting) now else 0L
+            val waits = word == "waits" || word == null && s2 == 1 && now - again < 3000
+            stayed = word == "stays"
+            if (stayed && status == 0) return // (nothing's shown yet, and nothing plays)
+            val other = fresh; fresh = false
+            if (waits || s2 == 0 && running?.started == true) { // (waits: the first song after the app opened too)
+                // (the same song looked for again part-way: at the place it got to)
+                if (waits) { status = 2; t = t2; d = d2; running?.note = null } else if (other) { t = 0.0; d = 0.0 } else if (status == 2 && !waiting) t += (now - told) / 1000.0
                 waiting = true
                 refresh(ctx)
                 work.postDelayed(gone, 10 * 60_000L)
@@ -188,6 +210,13 @@ class PlaybackService : MediaBrowserService() {
             }.build()
         session = MediaSession(this, "NetherFlow").apply {
             setCallback(object : MediaSession.Callback() {
+                // (a remote's one button while a song's looked for: Android takes it for Play, as nothing sounds yet; it's Pause)
+                override fun onMediaButtonEvent(i: Intent): Boolean {
+                    @Suppress("DEPRECATION") val e = i.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+                    if (!waiting || e?.keyCode != KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) return super.onMediaButtonEvent(i)
+                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) onPause()
+                    return true
+                }
                 override fun onPlay() = if (status == 0) fromCar("play", "") else key("play")
                 override fun onPlayFromMediaId(id: String?, extras: Bundle?) = fromCar("id", id.orEmpty())
                 override fun onPlayFromSearch(q: String?, extras: Bundle?) = fromCar("search", q.orEmpty())
@@ -196,6 +225,8 @@ class PlaybackService : MediaBrowserService() {
                 override fun onStop() { focusPaused = false; key("pause") }
                 override fun onSkipToNext() = key("nexttrack")
                 override fun onSkipToPrevious() = key("previoustrack")
+                override fun onFastForward() = key("seekforward")
+                override fun onRewind() = key("seekbackward")
                 override fun onSeekTo(pos: Long) = key("seekto ${pos / 1000.0}")
             })
             setSessionActivity(PendingIntent.getActivity(this@PlaybackService, 0, Intent(this@PlaybackService, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
@@ -237,9 +268,10 @@ class PlaybackService : MediaBrowserService() {
         session.setPlaybackState(PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP or
+                PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND or
                 PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or PlaybackState.ACTION_PLAY_FROM_SEARCH)
             .setErrorMessage(note)
-            .setState(if (note != null) PlaybackState.STATE_ERROR else if (waiting) PlaybackState.STATE_BUFFERING else if (playing) PlaybackState.STATE_PLAYING else if (status == 0) PlaybackState.STATE_NONE else PlaybackState.STATE_PAUSED, (t * 1000).toLong(), if (playing) 1f else 0f, told)
+            .setState(if (note != null) PlaybackState.STATE_ERROR else if (playing) PlaybackState.STATE_PLAYING else if (status == 0) PlaybackState.STATE_NONE else PlaybackState.STATE_PAUSED, (t * 1000).toLong(), if (playing && !waiting) 1f else 0f, told)
             .build())
         NowPlayingWidget.refresh(this)
         if (!started) return // (only looked at, by a car or the phone's controls: no notification, no sound of its own)

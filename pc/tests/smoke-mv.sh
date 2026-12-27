@@ -72,7 +72,7 @@ go "unsave:0,look,look,set:Download music videos=Off,look" 3 'saved 0 | Crystal 
 echo broken > "$T/mv-tall"
 go "set:Video quality=4K,set:Extreme lyrics=Music video,find:crystal,look,look,look,result:0,look,look,seek:0.085,wait:1080 instead,wait:mv first frame,look,look,look,find:glass harbour,look,look,look,result:0,look,look" 10.5 \
     'mv stream mvofficial1 | itag 266 | video/mp4; codecs="avc1.640033" | 3840x2160 | 30 fps' "mv 2160 lines won't show here (" \
-    'mv stream mvofficial1 | itag 137 | video/mp4; codecs="avc1.640028" | 1920x1080 | 30 fps' 'mv first frame' 'mv looking for Glass Harbour | searching | height 1080'
+    'mv stream mvofficial1 | itag 137 | video/mp4; codecs="avc1.640028" | 1920x1080 | 30 fps' 'mv first frame' 'mv looking ahead for Glass Harbour | searching | height 1080' 'mv looking for Glass Harbour | looked for ahead | height 1080'
 in_step
 echo stall > "$T/mv-tall"
 go "find:crystal,look,look,look,result:0,look,look,wait:1080 instead,wait:mv first frame,look,look,look" 7 \

@@ -566,7 +566,7 @@ impl App {
     /// The mic's shown: Settings › Mic button On — or Hey NetherFlow on, its glow and pause being the button's —, where
     /// there's speech recognition (the header; on a phone its top line and Search).
     pub fn voice_mic(&self) -> bool {
-        cfg!(any(windows, target_os = "android")) && (self.store.get("netherflow.micbtn") == "On" || self.voice.hey)
+        cfg!(any(windows, target_os = "android")) && !crate::phone::DEAF.load(std::sync::atomic::Ordering::Relaxed) && (self.store.get("netherflow.micbtn") == "On" || self.voice.hey)
     }
 
     /// The header's buttons with the mic after Search (the page's #voiceBtn), where there's speech recognition: the row
@@ -819,6 +819,7 @@ impl App {
             // (paused already, if it was listening with the mic tapped; not with "Hey NetherFlow, pause")
             Cmd::Pause => {
                 self.pause_now();
+                self.radio_act(&ctx, crate::radio::Act::Stay); // (one waited for doesn't start by itself either)
                 now("Paused", false)
             }
             Cmd::Play => {

@@ -1,8 +1,10 @@
 # NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
-# The intro's record (src/intro.rs), from the logo's big picture (its path the one argument; the logo's renderer makes it,
-# outside this repository): pc/assets/record.png, the record cut out of it; pc/assets/record-edge.png, how far each place
-# is from its outline in its own pixels, as (d + 600) * 32 in 16 bits, below 0 inside, a pixel for each 2 x 2 of its own,
-# AROUND of them round it. Its hole is filled there: the intro draws it by itself.
+# The intro's record (src/intro.rs), from two pictures of the logo's record alone (the logo's renderer makes them, outside
+# this repository): the 2048 one its measures are of (the first argument: ZOOM 1.5), and a larger, closer one (the second:
+# ZOOM 1). Out of the first pc/assets/record-edge.png, how far each place is from its outline in its own pixels, as
+# (d + 600) * 32 in 16 bits, below 0 inside, a pixel for each 2 x 2 of its own, AROUND of them round it (its hole is
+# filled there: the intro draws it by itself); out of the second the picture that's shown, half as large again as BOX:
+# pc/assets/record.jpg, its colours times how much of it there is, and record-a.png, how much of it there is.
 import os
 import sys
 import numpy as np
@@ -12,8 +14,16 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pc", "asse
 BOX = (702, 444, 1312, 1557)
 AROUND, STEP, UP, HOLE = 360, 2, 3, (319, 325)
 
+big = Image.open(sys.argv[2]).convert("RGBA")
+b = np.asarray(big).astype(np.float32) / 255
+b = np.dstack([b[..., :3] * b[..., 3:], b[..., 3:]])
+at = tuple((v - 1024) * 1.5 * big.width / 2048 + big.width / 2 for v in BOX)
+b = [Image.fromarray(b[..., c], "F").resize((915, 1670), Image.LANCZOS, box=at) for c in range(4)]
+b = np.clip(np.dstack([np.asarray(c) for c in b]), 0, 1)
+b = (np.dstack([np.minimum(b[..., :3], b[..., 3:]), b[..., 3:]]) * 255 + 0.5).astype(np.uint8)
+Image.fromarray(b[..., :3]).save(OUT + "record.jpg", quality=95, subsampling=0, optimize=True)
+Image.fromarray(b[..., 3]).save(OUT + "record-a.png", optimize=True)
 pic = Image.open(sys.argv[1]).convert("RGBA").crop(BOX)
-pic.save(OUT + "record.png", optimize=True)
 W, H = pic.size
 # its outline's points: where how much of it there is crosses a half, found on a picture three times as fine
 a = Image.new("L", (W + 8, H + 8), 0)

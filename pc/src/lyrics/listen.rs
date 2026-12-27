@@ -54,7 +54,7 @@ impl App {
         if self.lyrics.listen.tried == self.lyrics.load || !self.voice_pack() {
             return;
         }
-        let Some(l) = self.lyrics_here().filter(|l| !l.synced && l.keep).cloned() else { return };
+        let Some(l) = self.lyrics_own().filter(|l| !l.synced && l.keep).cloned() else { return };
         let Some(url) = self.heard() else { return };
         let (load, lines) = (self.lyrics.load, l.lines.iter().map(|x| x.text.clone()).collect::<Vec<_>>());
         self.lyrics.listen.tried = load;
@@ -116,8 +116,7 @@ impl App {
         (timed.credit, timed.dur) = (l.credit.clone(), l.dur); // (the status line as it was, as the page's: whose words, the length they were found for)
         let timed = Arc::new(timed);
         st.kept.insert(st.song.clone(), timed.clone());
-        st.lyr = Some(timed);
-        st.got = now; // (the song map fades in)
+        super::put(st, timed, now);
     }
 
     /// The plain sheet's head (lyrics.rs), in the page's words: being timed, or not timed to the song.
@@ -178,18 +177,17 @@ pub(super) fn stamp(s: f64) -> String {
 }
 
 // the song as Whisper hears it — one channel at 16 kHz —, read from the app's own door by Windows' own decoders (as the
-// sound engine reads songs) and brought to that rate by the engine's own resampler; given up when another song plays
+// sound engine reads songs) and brought to that rate by the engine's own resampler, on a thread beside it (a third of the
+// time, one after the other); given up when another song plays
 #[cfg(windows)]
 pub(super) fn decode(url: &str, stop: &dyn Fn() -> bool) -> Result<Vec<f32>, String> {
-    use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Media::MediaFoundation::*;
     let e = |x: windows::core::Error| x.message().to_string();
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         MFStartup(0x0002_0070, 0).map_err(e)?; // (MF_VERSION, the whole of it: stopped again below)
         let all = (|| -> Result<Vec<f32>, String> {
-            let h = HSTRING::from(url);
-            let r = MFCreateSourceReaderFromURL(PCWSTR(h.as_ptr()), None::<&IMFAttributes>).map_err(e)?;
+            let r = netherflow_sound::reader(url).map_err(e)?;
             let first = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
             r.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false).map_err(e)?;
             r.SetStreamSelection(first, true).map_err(e)?;
@@ -199,8 +197,18 @@ pub(super) fn decode(url: &str, stop: &dyn Fn() -> bool) -> Result<Vec<f32>, Str
             r.SetCurrentMediaType(first, None, &mt).map_err(e)?;
             let now = r.GetCurrentMediaType(first).map_err(e)?;
             let ch = now.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS).map_err(e)?.max(1) as usize;
-            let mut rs = dsp::Resampler::new(now.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND).map_err(e)?.max(1), 16000);
-            let (mut out, mut fr) = (Vec::new(), Vec::new());
+            let rate = now.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND).map_err(e)?.max(1);
+            let (tx, rx) = mpsc::sync_channel::<Vec<[f32; 2]>>(64); // (so many at most between them: a song unpacked is 100 MB)
+            let heard = std::thread::spawn(move || {
+                super::words::quiet();
+                let (mut rs, mut out, mut fr) = (dsp::Resampler::new(rate, 16000), Vec::new(), Vec::new());
+                for frames in rx {
+                    rs.run(&frames, &mut fr);
+                    out.extend(fr.drain(..).map(|x| (x[0] + x[1]) * 0.5));
+                }
+                out
+            });
+            let mut all = 0;
             loop {
                 if stop() {
                     return Err("another song since".into());
@@ -217,13 +225,14 @@ pub(super) fn decode(url: &str, stop: &dyn Fn() -> bool) -> Result<Vec<f32>, Str
                 let f = std::slice::from_raw_parts(p as *const f32, n as usize / 4);
                 let frames: Vec<[f32; 2]> = f.chunks_exact(ch).map(|c| [c[0], c[ch.min(2) - 1]]).collect();
                 b.Unlock().map_err(e)?;
-                rs.run(&frames, &mut fr);
-                out.extend(fr.drain(..).map(|x| (x[0] + x[1]) * 0.5));
-                if out.len() > 16000 * 60 * 20 {
+                all += frames.len();
+                if all > rate as usize * 60 * 20 {
                     return Err("longer than 20 minutes".into());
                 }
+                let _ = tx.send(frames);
             }
-            Ok(out)
+            drop(tx);
+            heard.join().map_err(|_| "it couldn't be brought to 16 kHz".to_string())
         })();
         let _ = MFShutdown();
         all

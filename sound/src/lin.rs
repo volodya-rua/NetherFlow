@@ -18,10 +18,10 @@ use std::sync::{mpsc, Arc};
 #[allow(unused_imports)]
 use std::time::{Duration, Instant};
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL, CODEC_TYPE_OPUS};
+use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_MP3, CODEC_TYPE_NULL, CODEC_TYPE_OPUS};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
-use symphonia::core::io::{MediaSource, MediaSourceStream};
+use symphonia::core::io::{MediaSource, MediaSourceStream, ReadBytes, SeekBuffered};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::units::{Time, TimeBase};
@@ -73,13 +73,41 @@ pub fn probe() -> String {
 #[cfg(target_os = "linux")]
 const RATE: u32 = 48000;
 
-// the output's writer: stopped, and the device closed, when this goes (another output picked, or the device lost)
-pub struct Out(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
+// the output's writer: stopped, and the device closed, when this goes (another output picked, or the device lost); a
+// phone's let stand still, kept open, and run again (lib.rs's Rest, and brisk)
+#[derive(Default)]
+struct Word {
+    quit: AtomicBool,
+    rest: AtomicBool,
+}
+pub struct Out(Arc<Word>, Option<std::thread::JoinHandle<()>>);
+impl Out {
+    pub fn pause(&self) -> Result<(), ()> {
+        self.0.rest.store(true, Relaxed);
+        Ok(())
+    }
+    pub fn play(&self) -> Result<(), ()> {
+        self.0.rest.store(false, Relaxed);
+        let t = self.1.as_ref().filter(|t| !t.is_finished()).ok_or(())?;
+        t.thread().unpark();
+        Ok(())
+    }
+}
 impl Drop for Out {
     fn drop(&mut self) {
-        self.0.store(true, Relaxed);
+        self.0.quit.store(true, Relaxed);
         if let Some(t) = self.1.take() {
+            t.thread().unpark();
             let _ = t.join();
+        }
+    }
+}
+#[cfg(target_os = "android")]
+impl Word {
+    // the writer at rest: till it's to run again, or to end
+    fn park(&self) {
+        while self.rest.load(Relaxed) && !self.quit.load(Relaxed) {
+            std::thread::park();
         }
     }
 }
@@ -110,13 +138,13 @@ pub fn open_out(sh: Arc<Shared>, broken: Arc<AtomicBool>) -> Option<(Out, String
     };
     let pcm = Pcm(pcm);
     let mut run = crate::graph(sh.clone(), RATE, 2);
-    let stop = Arc::new(AtomicBool::new(false));
-    let quit = stop.clone();
+    let word = Arc::new(Word::default());
+    let told = word.clone();
     let null = dev == "null"; // (the tests' device takes everything at once: paced here as a real one would be)
     let th = std::thread::spawn(move || {
         let pcm = pcm;
         let (mut buf, mut s16) = (vec![0f32; period * 2], vec![0i16; if float { 0 } else { period * 2 }]);
-        while !quit.load(Relaxed) {
+        while !told.quit.load(Relaxed) {
             run(&mut buf);
             if !float {
                 for (o, x) in s16.iter_mut().zip(&buf) {
@@ -145,7 +173,7 @@ pub fn open_out(sh: Arc<Shared>, broken: Arc<AtomicBool>) -> Option<(Out, String
         }
         unsafe { (a.snd_pcm_close)(pcm.0) };
     });
-    Some((Out(stop, Some(th)), dev))
+    Some((Out(word, Some(th)), dev))
 }
 
 #[cfg(target_os = "android")]
@@ -158,6 +186,9 @@ api!(AAudio, "libaaudio.so", {
     AAudioStreamBuilder_delete: fn(*mut c_void) -> i32;
     AAudioStream_requestStart: fn(*mut c_void) -> i32;
     AAudioStream_requestStop: fn(*mut c_void) -> i32;
+    AAudioStream_requestPause: fn(*mut c_void) -> i32;
+    AAudioStream_requestFlush: fn(*mut c_void) -> i32;
+    AAudioStream_waitForStateChange: fn(*mut c_void, i32, *mut i32, i64) -> i32;
     AAudioStream_close: fn(*mut c_void) -> i32;
     AAudioStream_write: fn(*mut c_void, *const c_void, i32, i64) -> i32;
     AAudioStream_getSampleRate: fn(*mut c_void) -> i32;
@@ -205,15 +236,30 @@ pub fn open_out(sh: Arc<Shared>, broken: Arc<AtomicBool>) -> Option<(Out, String
     let burst = unsafe { (a.AAudioStream_getFramesPerBurst)(s) }.clamp(64, 4096) as usize;
     let pcm = Pcm(s);
     let mut run = crate::graph(sh.clone(), rate, 2);
-    let stop = Arc::new(AtomicBool::new(false));
-    let quit = stop.clone();
+    let word = Arc::new(Word::default());
+    let told = word.clone();
     let th = std::thread::spawn(move || {
         let pcm = pcm;
         let mut buf = vec![0f32; burst * 2];
-        while !quit.load(Relaxed) {
+        while !told.quit.load(Relaxed) {
+            if told.rest.load(Relaxed) {
+                // (paused, and once it is, what's still queued — silence — dropped: what's written after is heard the sooner)
+                unsafe {
+                    (a.AAudioStream_requestPause)(pcm.0);
+                    (a.AAudioStream_waitForStateChange)(pcm.0, 5, &mut 0, 500_000_000); // (5: PAUSING; ns)
+                    (a.AAudioStream_requestFlush)(pcm.0);
+                }
+                told.park();
+                if !told.quit.load(Relaxed) && unsafe { (a.AAudioStream_requestStart)(pcm.0) } != 0 {
+                    broken.store(true, Relaxed); // (gone meanwhile — headphones pulled out: opened again)
+                    unsafe { (a.AAudioStream_close)(pcm.0) };
+                    return;
+                }
+                continue;
+            }
             run(&mut buf);
             let mut done = 0;
-            while done < burst && !quit.load(Relaxed) {
+            while done < burst && !told.quit.load(Relaxed) {
                 let r = unsafe { (a.AAudioStream_write)(pcm.0, buf[done * 2..].as_ptr().cast(), (burst - done) as i32, 1_000_000_000) };
                 if r < 0 {
                     broken.store(true, Relaxed); // (disconnected: opened again)
@@ -233,7 +279,7 @@ pub fn open_out(sh: Arc<Shared>, broken: Arc<AtomicBool>) -> Option<(Out, String
             (a.AAudioStream_close)(pcm.0);
         }
     });
-    Some((Out(stop, Some(th)), "the phone's".into()))
+    Some((Out(word, Some(th)), "the phone's".into()))
 }
 
 // ---- decoding ----
@@ -472,6 +518,9 @@ pub struct Source {
     rs: Resampler,
     skip_to: f64,
     pre: usize, // (Opus in WebM: the encoder's lead-in, dropped at the start — Ogg's trims say it themselves; Android's decoder drops it itself)
+    mp3: Option<(u64, u64)>, // (an MP3 from the internet: its bytes, and its samples — far)
+    now: u64, // (the samples read up to)
+    lost: bool, // (a far jump whose bytes didn't come: its reader at the new place, its clock at the old)
 }
 
 impl Source {
@@ -481,12 +530,18 @@ impl Source {
         } else {
             Box::new(std::fs::File::open(url.strip_prefix("file://").unwrap_or(url)).map_err(|e| e.to_string())?)
         };
+        let bytes = src.byte_len().filter(|_| url.starts_with("http://"));
+        let mut src = MediaSourceStream::new(src, Default::default());
+        let mut tag = [0; 10]; // (an MP3's tag comes first, with its cover: no sound in it)
+        let _ = src.read_buf_exact(&mut tag);
+        src.seek_buffered(0);
+        let tag = if tag.starts_with(b"ID3") { 10 + tag[6..].iter().fold(0, |n, b| n << 7 | *b as u64) } else { 0 };
         let mut hint = Hint::new();
         if let Some(x) = url.split(['?', '#']).next().and_then(|p| p.rsplit_once('.')).map(|x| x.1).filter(|x| x.len() <= 4 && !x.contains('/')) {
             hint.with_extension(x); // (the files the app writes for it: their kind in their names)
         }
         let opts = FormatOptions { enable_gapless: true, ..Default::default() };
-        let fmt = symphonia::default::get_probe().format(&hint, MediaSourceStream::new(src, Default::default()), &opts, &MetadataOptions::default()).map_err(|e| e.to_string())?.format;
+        let fmt = symphonia::default::get_probe().format(&hint, src, &opts, &MetadataOptions::default()).map_err(|e| e.to_string())?.format;
         let t = fmt.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or("no sound in it")?;
         let (track, p) = (t.id, t.codec_params.clone());
         let dur = match (p.n_frames, p.time_base, p.sample_rate) {
@@ -505,7 +560,8 @@ impl Source {
         } else {
             (Dec::Sym(symphonia::default::get_codecs().make(&p, &DecoderOptions::default()).map_err(|e| e.to_string())?, None), p.sample_rate.unwrap_or(44100), 0)
         };
-        Ok(Self { fmt, dec, track, tb: p.time_base, rate, out, dur, rs: Resampler::new(rate, out), skip_to: 0., pre })
+        let mp3 = bytes.map(|b| b.saturating_sub(tag)).zip(p.n_frames).filter(|_| p.codec == CODEC_TYPE_MP3);
+        Ok(Self { fmt, dec, track, tb: p.time_base, rate, out, dur, rs: Resampler::new(rate, out), skip_to: 0., pre, mp3, now: 0, lost: false })
     }
 
     pub fn set_out(&mut self, out: u32) {
@@ -515,17 +571,46 @@ impl Source {
 
     pub fn seek(&mut self, t: f64) {
         // (from a little before: the decoder settles on the way, and what's before the second asked for is dropped)
-        let _ = self.fmt.seek(SeekMode::Accurate, SeekTo::Time { time: Time::from((t - 0.1).max(0.)), track_id: Some(self.track) });
+        let to = (t - 0.1).max(0.);
+        let far = self.lost || self.far(to);
+        let mut cut = || {
+            let r = self.fmt.seek(if far { SeekMode::Coarse } else { SeekMode::Accurate }, SeekTo::Time { time: Time::from(to), track_id: Some(self.track) });
+            matches!(r, Err(Error::IoError(e)) if e.kind() != io::ErrorKind::UnexpectedEof) // (that one is its end)
+        };
+        // (a far jump whose bytes didn't come is made once more, from nothing; if they don't come then either, the next
+        // read says so, and the song's loaded again from there. Read on as it is, it'd be somewhere else without a word)
+        self.lost = cut() && far && cut();
         match &mut self.dec {
             Dec::Opus(o) => o.reset(),
             Dec::Sym(d, _) => d.reset(),
         }
-        self.rs = Resampler::new(self.rate, self.out);
+        self.rs.reset();
         (self.skip_to, self.pre) = (t, 0);
+    }
+
+    // a jump back, or over a megabyte on, in an MP3 from the internet whose frames are all of one size (the next 32, and
+    // as many bytes a second as the whole file): its place is worked out, right to a frame (two seconds an hour out at
+    // most, in one with something else after its sound). The exact way reads all there is up to it: tens of megabytes of a
+    // long podcast, from its start for a jump back
+    fn far(&mut self, to: f64) -> bool {
+        let Some((bytes, samples)) = self.mp3 else { return false };
+        let each = bytes as f64 / samples as f64;
+        if (0. ..1e6).contains(&((to * self.rate as f64 - self.now as f64) * each)) {
+            return false;
+        }
+        let (mut b, mut d, mut least, mut most) = (0, 0, usize::MAX, 0);
+        for _ in 0..32 {
+            let Ok(p) = self.fmt.next_packet() else { return false };
+            (b, d, least, most) = (b + p.data.len(), d + p.block_dur(), least.min(p.data.len()), most.max(p.data.len()));
+        }
+        most <= least + 1 && (b as f64 / d as f64 / each - 1.).abs() < 0.0005
     }
 
     /// The next piece, stereo at the output's rate (maybe empty); None at the end.
     pub fn read(&mut self) -> Result<Option<Vec<[f32; 2]>>, String> {
+        if self.lost {
+            return Err("the stream was cut short".into());
+        }
         let pk = match self.fmt.next_packet() {
             Ok(p) => p,
             Err(Error::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
@@ -544,6 +629,7 @@ impl Source {
         if pk.track_id() != self.track {
             return Ok(Some(Vec::new()));
         }
+        self.now = pk.ts + pk.dur;
         let mut fr: Vec<[f32; 2]> = match &mut self.dec {
             Dec::Sym(d, sb) => match d.decode(&pk) {
                 Ok(b) => {
@@ -614,6 +700,8 @@ pub mod mpris {
         dbus_bus_get_private: fn(c_int, *mut c_void) -> *mut c_void;
         dbus_bus_request_name: fn(*mut c_void, *const c_char, c_uint, *mut c_void) -> c_int;
         dbus_connection_set_exit_on_disconnect: fn(*mut c_void, u32);
+        dbus_connection_get_unix_fd: fn(*mut c_void, *mut c_int) -> u32;
+        dbus_connection_has_messages_to_send: fn(*mut c_void) -> u32;
         dbus_connection_read_write: fn(*mut c_void, c_int) -> u32;
         dbus_connection_pop_message: fn(*mut c_void) -> *mut c_void;
         dbus_connection_send: fn(*mut c_void, *mut c_void, *mut u32) -> u32;
@@ -904,19 +992,43 @@ pub mod mpris {
         }
     }
 
+    #[repr(C)]
+    struct Fd {
+        fd: c_int,
+        want: i16,
+        got: i16,
+    }
+    extern "C" {
+        fn poll(fds: *mut Fd, n: c_ulong, ms: c_int) -> c_int; // (the C library's, which Rust's own links)
+    }
+
     pub fn start(tx: mpsc::Sender<String>) -> mpsc::Sender<Msg> {
-        let (s, rx) = mpsc::channel::<Msg>();
+        let (s, news_in) = mpsc::channel::<Msg>();
         std::thread::spawn(move || unsafe {
             let Some(d) = Dbus::get() else { return };
             let mut st = St { status: 0, t: 0., d: 0., at: Instant::now(), track: 0, title: String::new(), artist: String::new(), album: String::new(), art: String::new() };
             let (mut c, mut tried): (*mut c_void, bool) = (std::ptr::null_mut(), false);
-            loop {
-                if c.is_null() {
-                    let Ok(m) = rx.recv() else { return };
-                    news(d, &mut c, &mut tried, &mut st, m);
-                    continue;
+            while c.is_null() {
+                let Ok(m) = news_in.recv() else { return };
+                news(d, &mut c, &mut tried, &mut st, m);
+            }
+            // (on the bus: asleep till it or the engine has something to say — the engine's news passed on with a ring at
+            // a socket of our own, which can be waited on together with the bus's)
+            let Ok((mut ring, mut bell)) = std::os::unix::net::UnixStream::pair() else { return };
+            let (mut bus, ears) = (-1, std::os::fd::AsRawFd::as_raw_fd(&ring));
+            if ring.set_nonblocking(true).is_err() || (d.dbus_connection_get_unix_fd)(c, &mut bus) == 0 {
+                return;
+            }
+            let (pass, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                for m in news_in {
+                    if pass.send(m).is_err() || io::Write::write_all(&mut bell, &[1]).is_err() {
+                        return;
+                    }
                 }
-                if (d.dbus_connection_read_write)(c, 50) == 0 {
+            });
+            loop {
+                if (d.dbus_connection_read_write)(c, 0) == 0 {
                     return; // (the bus gone)
                 }
                 loop {
@@ -936,6 +1048,10 @@ pub mod mpris {
                         Err(_) => return,
                     }
                 }
+                // (1: something to read, 4: room to write what's still waiting to go)
+                let out = if (d.dbus_connection_has_messages_to_send)(c) != 0 { 4 } else { 0 };
+                poll([Fd { fd: bus, want: 1 | out, got: 0 }, Fd { fd: ears, want: 1, got: 0 }].as_mut_ptr(), 2, -1);
+                while io::Read::read(&mut ring, &mut [0; 64]).is_ok_and(|n| n == 64) {}
             }
         });
         s

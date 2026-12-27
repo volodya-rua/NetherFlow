@@ -61,7 +61,7 @@ impl App {
     // nothing typed: liked songs, the searches songs were lately played from, what was played lately
     fn search_history(&mut self, b: &mut Vec<Value>) {
         let armed = self.sure.as_ref().is_some_and(|(x, until)| x == "history" && self.t < *until);
-        let clear = (if armed { "Tap again to clear" } else { "Clear history" }, self.tap(Act::ClearHistory));
+        let clear = (if armed { crate::phone::or_tv("Tap again to clear", "Press again to clear") } else { "Clear history" }, self.tap(Act::ClearHistory));
         let liked: Vec<Track> = self.lib.liked.iter().take(20).cloned().collect();
         if !liked.is_empty() {
             b.push(head("Liked songs", Some(("See all", self.tap(Act::Open(View::Liked))))));

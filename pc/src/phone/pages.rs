@@ -239,7 +239,7 @@ impl App {
             words_.insert(0, link("Rename", g));
             let armed = self.sure.as_ref().is_some_and(|(x, until)| x == id && self.t < *until);
             let g = self.tap(Act::DeleteList(id.clone()));
-            words_.insert(1, json!({ "t": if armed { "Tap again to delete" } else { "Delete" }, "do": g, "bad": true, "go": true }));
+            words_.insert(1, json!({ "t": if armed { or_tv("Tap again to delete", "Press again to delete") } else { "Delete" }, "do": g, "bad": true, "go": true }));
             words_.push(files);
         }
         more.extend(words_);
@@ -259,9 +259,9 @@ impl App {
         let songs = self.shown(v);
         if n == 0 {
             b.push(match v {
-                View::Liked => empty("HEART", "No liked songs yet", "Tap the heart on any song and it lands here."),
+                View::Liked => empty("HEART", "No liked songs yet", or_tv("Tap the heart on any song and it lands here.", "Press the heart on any song and it lands here.")),
                 View::Saved => empty("DOWN", "Nothing saved yet", "On any song, ⋯ then Save for offline."),
-                _ => empty("NOTE", "An empty playlist", "Tap Add songs, or on any song ⋯ then Add to playlist."),
+                _ => empty("NOTE", "An empty playlist", or_tv("Tap Add songs, or on any song ⋯ then Add to playlist.", "Choose Add songs, or on any song ⋯ then Add to playlist.")),
             });
         } else if songs.is_empty() {
             b.push(empty("FIND", "Nothing like that here", "No song in this list has those words."));

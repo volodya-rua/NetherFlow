@@ -89,7 +89,7 @@ impl App {
     fn queue_sheet(&mut self) -> Value {
         let mut b = Vec::new();
         let shuffled = self.pl.shuffling();
-        let left = if shuffled { self.pl.shuffle_order() } else { Vec::new() };
+        let left = if shuffled { self.pl.shuffle_order(50) } else { Vec::new() };
         let mut list = |a: &mut App, head: &str, x: Option<(&str, Act)>, l: Vec<(Track, Act, Option<Act>)>, mv: &str| {
             let mut t = title(head);
             if let Some((w, act)) = x {
@@ -124,7 +124,7 @@ impl App {
             list(self, "Next in queue", Some(("Clear", Act::ClearUp)), l, "qu");
         }
         if !left.is_empty() {
-            let l = left.iter().take(50).map(|t| (t.clone(), Act::PlayRest(self.pl.queue.iter().position(|q| q.id == t.id).unwrap_or(0)), None)).collect();
+            let l = left.iter().map(|t| (t.clone(), Act::PlayRest(self.pl.queue.iter().position(|q| q.id == t.id).unwrap_or(0)), None)).collect();
             list(self, "Next, shuffled", Some(("Shuffle off", Act::Shuffle)), l, "");
         }
         let at = self.pl.qi + 1;
@@ -218,6 +218,7 @@ impl App {
             }
             b.push(match r.label {
                 "Top buttons" => self.phone_lay(true),
+                crate::place::ROW if tv() => continue,
                 crate::place::ROW => self.phone_lay(false),
                 _ if !r.live => continue,
                 _ => on_page(held(self.setting(&r), r.label, notes), pg),
@@ -294,6 +295,9 @@ impl App {
 // and Layout), not a computer's window, its file boxes and its apps, nor its island or its lyrics over other apps
 fn phone_row(r: &settings::Row) -> bool {
     const PC: [&str; 11] = ["Cursor", "Keyboard focus", "Interface size", crate::fonts::EMOJI_ROW, crate::dbl::ROW, "Discord status", "Listen together requests", "Lyrics timing", "Voice pack", "Hey NetherFlow", "Your other NetherFlow"];
+    if tv() && (r.label == crate::place::ROW || r.label == "Drive mode" || r.label == own::NEWS || r.label == "Mic button" && DEAF.load(Relaxed)) {
+        return false; // (nothing to drag its parts with; no road; no notifications; nothing to speak into)
+    }
     r.label != "Home" && (r.live || r.label == "Top buttons" || r.label == crate::place::ROW) && !PC.contains(&r.label) && !island(r.label)
 }
 

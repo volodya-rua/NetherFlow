@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
@@ -116,6 +117,10 @@ fun Shell() {
     // (Wheel mode open: the song's page stays down under it — nothing of the stage drawn under its own ground: Wheel.kt)
     val wheel = Ui.sheet?.key == "wheel"
     LaunchedEffect(Ui.asked) { if (Ui.asked != asked) { asked = Ui.asked; if (!wheel) up.to(1f) } }
+    // (what a link opened is seen, not the song's page that was up over the same page)
+    var low by remember { mutableIntStateOf(Ui.low) }
+    var under by remember { mutableStateOf<String?>(null) } // (the song's page was up over this one as a screen opened: back up as it's left)
+    LaunchedEffect(Ui.low) { if (Ui.low != low) { low = Ui.low; under = null; up.to(0f) } }
     LaunchedEffect(wheel) { if (wheel) up.to(0f) }
     val on = Ui.now != null
     LaunchedEffect(on) { if (!on) up.to(0f) }
@@ -129,7 +134,6 @@ fun Shell() {
     SideEffect { kept = screen; if (screen != null) screens[at!!] = screen }
     // (a page opened from the song's — Go to artist, a mood from its panel —: that goes down to show it)
     turn.to(at ?: Ui.page)
-    var under by remember { mutableStateOf<String?>(null) } // (the song's page was up over this one as a screen opened: back up as it's left)
     LaunchedEffect(turn.key) {
         if (turn.moving) {
             if (at != null && up.goal > 0.5f) under = Ui.page
@@ -140,15 +144,23 @@ fun Shell() {
     }
     // (a theme's clock or dash in the head: where, while the head's there)
     val room = LocalWindowInfo.current.containerSize
-    val top = WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(den) / Ui.ppp + 38 * Ui.front(room.width, room.height)
-    val right = room.width / Ui.ppp - WindowInsets.displayCutout.getRight(den, androidx.compose.ui.unit.LayoutDirection.Ltr) / Ui.ppp - 18 * Ui.front(room.width, room.height)
+    val top = if (Core.tv) edges.getTop(den) / Ui.ppp + 26 else WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(den) / Ui.ppp + 38 * Ui.front(room.width, room.height)
+    val right = if (Core.tv) room.width / Ui.ppp / 2 + 75 else room.width / Ui.ppp - WindowInsets.displayCutout.getRight(den, androidx.compose.ui.unit.LayoutDirection.Ltr) / Ui.ppp - 18 * Ui.front(room.width, room.height)
     val head by remember { derivedStateOf { Ui.look.skin in HUDS && Ui.sheet?.key != "wheel" && (home(turn.key) || up.k > 0.5f) } }
     LaunchedEffect(head, top, right) { Core.nativeSend("hud", if (head) "$right $top" else "0 0") }
     // (the backdrop under home's words and the library's toned down, a page's own ground plain, as 1.6.5's: Rust draws it so,
     // and lifts it for the song)
     val dim = if (wheel) 1f else if (home(turn.key)) 0.25f else if (turn.key == "Some(Library)") 0.42f else 1f
     LaunchedEffect(dim) { Core.nativeSend("dim", "$dim") }
+    // (a TV: what's on top, and so what its remote works — Tv.kt)
+    if (Core.tv) LaunchedEffect(Unit) {
+        snapshotFlow {
+            val s = Ui.sheet?.takeUnless { it.key in SCREENS }; val k = turn.key
+            if (s != null) "sheet:${s.key}" else if (up.goal > 0.5f) "song" else if (home(k)) "home" else if (k.startsWith("screen:")) "screen:${screens[k]?.key}" else k
+        }.collect { Tv.top(it) }
+    }
     BackHandler {
+        if (Tv.wake()) return@BackHandler // (its controls hidden: back, and nothing else)
         when {
             Ui.sheet?.must == true -> Core.act?.moveTaskToBack(true) // (a question that has to be answered)
             Ui.sheet != null -> Core.press("back")
@@ -158,7 +170,7 @@ fun Shell() {
             else -> Core.act?.moveTaskToBack(true)
         }
     }
-    Box(Modifier.fillMaxSize()) {
+    val all: @Composable () -> Unit = { Box(Modifier.fillMaxSize()) {
         // the app's one screen — its head, home's words or the song, the song's controls — and the other pages over it
         val front by remember { derivedStateOf { home(turn.key) || up.k > 0.5f } }
         Front(up, turn, Modifier.zIndex(if (front) 1f else 0f))
@@ -166,7 +178,8 @@ fun Shell() {
         Sheets()
         Wheel()
         Toasts(up, turn, Modifier.align(Alignment.BottomCenter).zIndex(3f))
-    }
+    } }
+    if (Core.tv) CompositionLocalProvider(LocalBringIntoViewSpec provides Near(0.2f)) { all() } else all()
 }
 
 // Every page but home: what comes rises in row by row from the top (Blocks.kt, Rise), what goes moves on a little and
@@ -186,7 +199,7 @@ private fun Pages(up: Lift, turn: Turn, screen: (String) -> Page?) {
             translationY = -x * 60.dp.toPx() + (if (turn.back) 18f else -18f) * density * g
             compositingStrategy = CompositingStrategy.ModulateAlpha
         }.then(if (here && low) Modifier.pointerInput(Unit) { detectTapGestures {} } else Modifier)) {
-            if (low && p != null) keep.SaveableStateProvider(k) { CompositionLocalProvider(LocalHere provides remember { Here(turn, k) }) { if (k.startsWith("screen:")) ScreenView(p) else PageView(p) } }
+            if (low && p != null) keep.SaveableStateProvider(k) { CompositionLocalProvider(LocalHere provides remember { Here(turn, k) }) { if (k.startsWith("screen:")) ScreenView(p) else CompositionLocalProvider(LocalLayer provides k) { PageView(p) } } }
         }
     } }
 }
@@ -233,15 +246,28 @@ fun Top(k: () -> Float, flat: Boolean, has: (String) -> Boolean, part: @Composab
                     Txt(if (skin == "Tactical") l.app.uppercase() else l.app, name(if (skin.isEmpty()) 28.sp else 25.sp), Modifier.padding(start = 11.dp))
                     Caps("FM", Modifier.padding(start = 9.dp, top = 1.dp), 9.sp, true, ls = 0.15f) { pal.a }
                 }
-                if (flat) Arranged("top", Modifier.weight(1f).plate(18.dp).padding(horizontal = 30.dp), has = has, part = part) else Spacer(Modifier.weight(1f).widthIn(min = 6.dp))
-                // (Tactical's and Ops' clock, Redline's dash: Rust draws them there)
-                if (l.skin in HUDS) Spacer(Modifier.size(150.dp, 44.dp).tap { Ui.panel("moods") }) else Row(Modifier.clip(RoundedCornerShape(22.dp)).tap(deep = 0.05f) { Ui.panel("moods") }.height(44.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.size(14.dp).drawBehind { orb(listOf(pal.a, pal.b, pal.ink, pal.a, pal.a), center, size.width / 2) })
-                    Caps(l.name, Modifier.padding(start = 10.dp).widthIn(max = 104.dp), 11.sp, bold = true) { pal.a }
-                }
+                if (flat && !Core.tv) Arranged("top", Modifier.weight(1f).plate(18.dp).padding(horizontal = 30.dp), has = has, part = part) else Spacer(Modifier.weight(1f).widthIn(min = 6.dp))
+                if (!Core.tv) Mood(l)
+            }
+            // (a TV: the mood in the middle and the icons at the right, as 1.6.5's)
+            if (Core.tv) {
+                Box(Modifier.fillMaxSize(), Alignment.Center) { Mood(l) }
+                val n = Lay.of("top").count(has)
+                Arranged("top", Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).width(48.dp * n).fillMaxHeight(), has = has, part = part)
             }
         }
-        if (!flat) Parts(true, Modifier.fillMaxWidth().height(46.dp).plate(8.dp), has, part) { Arranged("top", Modifier.fillMaxSize().padding(horizontal = 16.dp), has = has, part = part) }
+        if (!flat && !Core.tv) Parts(true, Modifier.fillMaxWidth().height(46.dp).plate(8.dp), has, part) { Arranged("top", Modifier.fillMaxSize().padding(horizontal = 16.dp), has = has, part = part) }
+    }
+}
+
+// the mood, pressed for its panel
+@Composable
+private fun Mood(l: Look) {
+    val pal = LocalPal.current
+    // (Tactical's and Ops' clock, Redline's dash: Rust draws them there)
+    if (l.skin in HUDS) Spacer(Modifier.size(150.dp, 44.dp).ring(8.dp).tap { Ui.panel("moods") }) else Row(Modifier.ring(y = 4.dp).clip(RoundedCornerShape(22.dp)).tap(deep = 0.05f) { Ui.panel("moods") }.height(44.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Spacer(Modifier.size(14.dp).drawBehind { orb(listOf(pal.a, pal.b, pal.ink, pal.a, pal.a), center, size.width / 2) })
+        Caps(l.name, Modifier.padding(start = 10.dp).widthIn(max = 104.dp), 11.sp, bold = true) { pal.a }
     }
 }
 
@@ -255,24 +281,24 @@ private fun PageView(p: Page) {
     LaunchedEffect(dragged) { if (dragged) focus.clearFocus() }
     val foot = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
     val n = across()
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
+    Column(Modifier.fillMaxSize().windowInsetsPadding((if (Core.tv) edges else WindowInsets.statusBars.union(WindowInsets.displayCutout)).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
         Rise {
-            Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp)) {
+            Box(Modifier.fillMaxWidth().height(if (Core.tv) 44.dp else 56.dp).padding(horizontal = 16.dp)) {
                 Stub("Back", Modifier.align(Alignment.CenterStart), "ARROW", 11.5.sp) { Core.press("back") }
                 Caps(p.blocks.firstOrNull()?.takeIf { it.k == "hero" && it.over.isNotEmpty() }?.over ?: p.t, Modifier.align(Alignment.CenterEnd).padding(start = 96.dp), 11.sp) { pal.ink(0.5f) }
             }
         }
-        LazyColumn(Modifier.fillMaxSize().then(bitwise()), list, PaddingValues(bottom = foot)) { blocks(p.blocks, n) }
+        LazyColumn(Modifier.fillMaxSize().then(bitwise()).scrolls(list), list, PaddingValues(bottom = foot)) { blocks(p.blocks, n) }
     }
 }
 // Settings and the Equalizer as screens: what their panels held, on a page's own ground, the whole screen theirs.
 @Composable
 private fun ScreenView(p: Page) {
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.ime)).padding(horizontal = 16.dp, vertical = 10.dp), Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().windowInsetsPadding(edges.union(WindowInsets.ime)).padding(horizontal = 16.dp, vertical = 10.dp), Alignment.TopCenter) {
         Box(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
             CompositionLocalProvider(LocalRoom provides PANEL) {
                 // (Settings to Customize and back: a step, as in the panel)
-                AnimatedContent(p, Modifier.fillMaxSize(), { step() }, contentKey = { it.key }, label = "screen") { SheetView(it, remember { Fit() }, true) }
+                AnimatedContent(p, Modifier.fillMaxSize(), { step() }, contentKey = { it.key }, label = "screen") { CompositionLocalProvider(LocalLayer provides "screen:${it.key}") { SheetView(it, remember { Fit() }, true) } }
             }
         }
     }
@@ -282,7 +308,7 @@ private fun AnimatedContentTransitionScope<Page>.step(): ContentTransform {
     val d = if (initialState.deep && !targetState.deep) -1 else 1
     return (fadeIn(tween(120, 20)) + slideInHorizontally(spring(1f, 1500f)) { d * it / 7 }) togetherWith (fadeOut(tween(70)) + slideOutHorizontally(spring(1f, 1500f)) { -d * it / 12 })
 }
-private val SCREENS = setOf("settings", "customize", "eq")
+private val SCREENS get() = if (Core.tv) emptySet() else setOf("settings", "customize", "eq") // (a TV: beside the song, as 1.6.5's)
 
 // A long list comes a part of the screen at a time, over the first few pictures of its page's or panel's coming in: all of
 // it in one took that picture the time of several.
@@ -382,7 +408,7 @@ private fun Sheets() {
                 val r = drop(); val q = m.measure(Constraints.fixed(r.width.roundToInt().coerceAtLeast(0), r.height.roundToInt().coerceAtLeast(0)))
                 layout(q.width, q.height) { q.place(r.left.roundToInt(), r.top.roundToInt()) }
             }.slab(pal, { round(drop()) }))
-            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.ime)).padding(start = 16.dp, end = 16.dp, top = if (p.full && tall / den > 560) HEAD_H else 10.dp, bottom = if (p.bar) 134.dp else 12.dp), if (p.full) Alignment.TopCenter else if (p.bar) Alignment.BottomCenter else Alignment.Center) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(edges.union(WindowInsets.ime)).padding(start = 16.dp, end = 16.dp, top = if (p.full && (Core.tv || tall / den > 560)) HEAD_H else 10.dp, bottom = if (p.bar) 134.dp else 12.dp), if (p.full) (if (Core.tv) Alignment.TopEnd else Alignment.TopCenter) else if (p.bar) Alignment.BottomCenter else Alignment.Center) {
                 // (the computer's panel: a card near black, a thin line round it, clear of the screen's sides)
                 Box((if (p.by) Modifier.beside({ at }) { base } else if (p.bar) Modifier.widthIn(max = 300.dp) else Modifier.widthIn(max = 560.dp).fillMaxWidth()).heightIn(max = (tall / den * if (p.full) 1f else 0.82f).dp).onPlaced { rest = base?.localBoundingBoxOf(it, false) ?: Rect.Zero }.then(if (still && fit.h == null) Modifier.slab(pal) else if (still) Modifier.graphicsLayer { if (Ui.look.frosted && Frost.has) compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
                     // (cut as it's drawn, not as it's touched: a finger under a short page slides to the next one too)
@@ -393,9 +419,9 @@ private fun Sheets() {
                     alpha = c * seen(); translationY = 12.dp.toPx() * (1f - c); compositingStrategy = CompositingStrategy.Offscreen
                     val r = drop(); val q = round(r); clip = true
                     shape = Part(r.translate(-rest.left, -rest.top - translationY), q)
-                }).pointerInput(Unit) { detectTapGestures { if (it.y > card().height) Core.press("back") } }.nestedScroll(pull)) {
+                }).pointerInput(Unit) { detectTapGestures { if (it.y > card().height) Core.press("back") } }.then(if (Core.tv) Modifier else Modifier.nestedScroll(pull))) {
                     CompositionLocalProvider(LocalRoom provides if (p.by) MENU else PANEL) {
-                        AnimatedContent(p, Modifier, { step() }, contentKey = { it.key }, label = "sheet") { SheetView(it, fit) }
+                        AnimatedContent(p, Modifier, { step() }, contentKey = { it.key }, label = "sheet") { CompositionLocalProvider(LocalLayer provides "sheet:${it.key}") { SheetView(it, fit) } }
                     }
                 }
             }
@@ -505,19 +531,20 @@ private fun SheetView(p: Page, fit: Fit, screen: Boolean = false) {
         }
         // (its pages' room worked out from the whole screen's: a keyboard up changes nothing in them)
         if (p.tabs && q.isBlank()) {
-            val win = LocalWindowInfo.current.containerSize; val den = LocalDensity.current; val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+            val win = LocalWindowInfo.current.containerSize; val den = LocalDensity.current; val bars = edges
             val tall = with(den) { (win.height - bars.getTop(den) - bars.getBottom(den)).toDp() }
             val wide = with(den) { (win.width - bars.getLeft(den, LayoutDirection.Ltr) - bars.getRight(den, LayoutDirection.Ltr)).toDp() } - 32.dp
-            return@Column Slides(p, minOf(wide, 560.dp), tall - (if (screen) 20.dp else (if (with(den) { win.height.toDp() } > 560.dp) HEAD_H else 10.dp) + 12.dp) - 51.dp, 51.dp, n, fit, Modifier.fillMaxWidth())
+            return@Column Slides(p, minOf(wide, 560.dp), tall - (if (screen) 20.dp else (if (Core.tv || with(den) { win.height.toDp() } > 560.dp) HEAD_H else 10.dp) + 12.dp) - 51.dp, 51.dp, n, fit, Modifier.fillMaxWidth())
         }
         val body = Modifier.fillMaxWidth().weight(1f, false)
         val room = PaddingValues(top = 6.dp, bottom = 14.dp)
         if (q.isNotBlank()) {
             val l = remember(p.blocks, q) { found(p.blocks, q) }
-            LazyColumn(body, contentPadding = room) { if (l.isEmpty()) item { Txt("Nothing called that here.", mono(11.sp), Modifier.padding(20.dp)) { pal.ink(0.55f) } } else blocks(l, n) }
+            val at = rememberLazyListState()
+            LazyColumn(body.scrolls(at), at, room) { if (l.isEmpty()) item { Txt("Nothing called that here.", mono(11.sp), Modifier.padding(20.dp)) { pal.ink(0.55f) } } else blocks(l, n) }
         } else {
             // (a question that has to be answered: its answers always in sight, under what it says)
-            LazyColumn(body.then(if (p.by) Modifier else bitwise()).thumb(list) { pal.a }, list, room) { blocks(if (p.must) p.blocks.dropLast(2) else p.blocks, n) }
+            LazyColumn(body.then(if (p.by) Modifier else bitwise()).scrolls(list).thumb(list) { pal.a }, list, room) { blocks(if (p.must) p.blocks.dropLast(2) else p.blocks, n) }
             if (p.must) { Hair(Modifier.padding(horizontal = 12.dp)); LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 8.dp)) { blocks(p.blocks.takeLast(2), n, "z") } }
         }
     }
@@ -532,7 +559,7 @@ private fun Modifier.thumb(list: LazyListState, a: () -> Color) = drawWithConten
     val f = v.first(); val past = f.index + (l.viewportStartOffset - f.offset).coerceAtLeast(0) / f.size.coerceAtLeast(1).toFloat()
     val left = l.totalItemsCount - past; val seen = v.size.toFloat()
     val k = if (!list.canScrollForward) 1f else (past / (past + left - seen).coerceAtLeast(1f)).coerceIn(0f, 1f)
-    val h = (size.height * seen / l.totalItemsCount).coerceIn(44.dp.toPx(), size.height * 0.6f)
+    val h = minOf((size.height * seen / l.totalItemsCount).coerceAtLeast(44.dp.toPx()), size.height * 0.6f) // (a very short panel's: shorter than that)
     drawRoundRect(a(), Offset(size.width - 8.dp.toPx(), 4.dp.toPx() + (size.height - 8.dp.toPx() - h) * k), Size(3.dp.toPx(), h), CornerRadius(1.5.dp.toPx()), alpha = 0.6f)
 }
 
@@ -550,7 +577,7 @@ private fun Ruler(modifier: Modifier, set: (Float) -> Unit) {
     val s = held ?: slid
     val now by rememberUpdatedState(s)
     val go by rememberUpdatedState { at: Float -> val n = at.roundToInt().toFloat(); if (n != Ui.shown(Ui.loud)) set(Ui.strength(n)) } // (a whole number at a time)
-    Spacer(modifier.pointerInput(Unit) {
+    Spacer(modifier.ring(10.dp).spot(arrow = { x, _, n -> x != 0 && true.also { set(Ui.strength(Ui.shown(Ui.loud) + x * if (n > 10) 5 else 1)) } }) {}.pointerInput(Unit) {
         val per = 7.dp.toPx() // (a tick a number)
         awaitEachGesture {
             val d = awaitFirstDown()
@@ -612,7 +639,7 @@ private fun Volume() {
             Icon(if (Ui.loud <= 0f) "VOL_MUTE" else if (n < 50f) "VOL_LOW" else "VOL_HIGH", 15.dp) { pal.a }
             if (Ui.look.ruler) Ruler(Modifier.weight(1f).padding(start = 7.dp, end = 22.dp).height(52.dp), set) // (how loud: on its pill)
             else { // (Classic, as it was — Settings › Volume slider: half of it to 100, half the booster's, to 300, as the computer's; a whole number at a time)
-                Slide(if (n <= 100f) n / 200f else 0.5f + (n - 100f) / 400f, Modifier.weight(1f).padding(start = 7.dp).height(44.dp)) { f, _ ->
+                Slide(if (n <= 100f) n / 200f else 0.5f + (n - 100f) / 400f, Modifier.weight(1f).padding(start = 7.dp).height(44.dp), 0.005f) { f, _ ->
                     val to = (if (f <= 0.5f) f * 200f else 100f + (f - 0.5f) * 400f).roundToInt().toFloat()
                     if (to != Ui.shown(Ui.loud)) set(Ui.strength(to))
                 }
@@ -620,10 +647,11 @@ private fun Volume() {
             }
         }
         Txt("Past 100% boosts it. Go easy on your ears.", mono(11.5.sp), Modifier.padding(start = 30.dp, top = 8.dp, bottom = 12.dp), 5) { pal.ink(0.6f) }
-        Row(Modifier.fillMaxWidth().height(42.dp).tap(deep = 0.03f) { if (Ui.loud > 0f) { was = Ui.loud; set(0f) } else set(was) }, verticalAlignment = Alignment.CenterVertically) {
-            Icon("VOL_MUTE", 15.dp) { pal.a }
+        Lit { lit -> Row(Modifier.fillMaxWidth().height(42.dp).tap(deep = 0.03f, lit = lit) { if (Ui.loud > 0f) { was = Ui.loud; set(0f) } else set(was) }, verticalAlignment = Alignment.CenterVertically) {
+            val on = LocalPal.current
+            Icon("VOL_MUTE", 15.dp) { on.a }
             Txt(if (Ui.loud > 0f) "Mute" else "Unmute", mono(12.sp, true), Modifier.padding(start = 15.dp))
-        }
+        } }
     }
 }
 
@@ -649,10 +677,11 @@ private fun Singing(b: Block) {
 private fun Finder(hint: String, q: String, modifier: Modifier, f: (String) -> Unit) {
     val pal = LocalPal.current
     val keys = androidx.compose.ui.platform.LocalFocusManager.current
-    Row(modifier.height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+    val box = remember { Typing() }
+    Row(modifier.height(44.dp).ring(8.dp, 4.dp).typed(box, last = true), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f), Alignment.CenterStart) {
             if (q.isEmpty()) Caps(hint, size = 10.5.sp) { pal.ink(0.5f) }
-            androidx.compose.foundation.text.BasicTextField(q, f, Modifier.fillMaxWidth(), textStyle = mono(12.sp).copy(color = pal.ink), singleLine = true, cursorBrush = androidx.compose.ui.graphics.SolidColor(pal.a),
+            androidx.compose.foundation.text.BasicTextField(q, f, Modifier.fillMaxWidth().types(box), textStyle = mono(12.sp).copy(color = pal.ink), singleLine = true, cursorBrush = androidx.compose.ui.graphics.SolidColor(pal.a),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search), keyboardActions = androidx.compose.foundation.text.KeyboardActions { keys.clearFocus() })
         }
         if (q.isNotEmpty()) Tool("X", 12.dp, 36.dp) { f(""); keys.clearFocus() }
@@ -667,8 +696,8 @@ private fun Toasts(up: Lift, turn: Turn, modifier: Modifier) {
     LaunchedEffect(t) { if (t != null) { on = true; delay(2600); on = false } }
     val k by animateFloatAsState(if (on) 1f else 0f, if (on) spring(0.8f, 300f) else tween(220), label = "toast")
     if (t == null || k <= 0f) return
-    val foot = if (home(turn.key) || up.goal > 0.5f) 262.dp else 14.dp // (over the song's controls)
-    Box(modifier.navigationBarsPadding().padding(bottom = foot, start = 24.dp, end = 24.dp).graphicsLayer { alpha = k.coerceIn(0f, 1f); translationY = (1 - k) * 22.dp.toPx(); scaleX = 0.94f + 0.06f * k; scaleY = scaleX }.clip(RoundedCornerShape(20.dp)).drawBehind { drawRect(pal.ink) }.padding(horizontal = 20.dp, vertical = 11.dp)) {
+    val foot = if (home(turn.key) || up.goal > 0.5f) (if (Core.tv) 152.dp else 262.dp) else 14.dp // (over the song's controls)
+    Box(modifier.windowInsetsPadding(if (Core.tv) edges.only(WindowInsetsSides.Bottom) else WindowInsets.navigationBars).padding(bottom = foot, start = 24.dp, end = 24.dp).graphicsLayer { alpha = k.coerceIn(0f, 1f); translationY = (1 - k) * 22.dp.toPx(); scaleX = 0.94f + 0.06f * k; scaleY = scaleX }.clip(RoundedCornerShape(20.dp)).drawBehind { drawRect(pal.ink) }.padding(horizontal = 20.dp, vertical = 11.dp)) {
         Caps(t.t, bold = true, lines = 6, align = TextAlign.Center, ls = 0.1f) { pal.bg }
     }
 }

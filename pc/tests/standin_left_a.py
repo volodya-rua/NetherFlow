@@ -3,7 +3,8 @@
 #   - a music video's own link: YouTube Music's "next" for it says what it is, a music video (OMV) of "Crystal Clear",
 #     so the app plays the song's album recording instead (bridge.rs: shared_song);
 #   - covers from image servers that aren't well (screen.rs: ask_cover): yt3 says "too many" (429), yt4 hasn't got the
-#     size asked for (404), yt5 doesn't answer its first four times and then does (the internet back).
+#     size asked for (404), yt5 doesn't answer its first five times (the page's four, the warm-up's one) and then does
+#     (the internet back).
 import standin_radio
 
 MUSIC_VIDEO = "omv00001001"
@@ -16,7 +17,7 @@ def route(h, me, host, path, q, sent, body):
         return True
     if host == "yt5.ggpht.com":
         UNANSWERED[0] += 1
-        if UNANSWERED[0] <= 4:
+        if UNANSWERED[0] <= 5:
             h.close_connection = True  # (no answer: the connection closed with nothing said)
             return True
         h.answer(200, me.picture(path), "image/png")

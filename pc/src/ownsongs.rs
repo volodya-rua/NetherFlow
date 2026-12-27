@@ -222,7 +222,10 @@ impl App {
             }
             Act::Drop([x, y], files) => match self.own_target(ctx, Some(egui::pos2(x, y))) {
                 Some(id) => self.own_act(ctx, Act::Add(id, files.into_iter().filter(|f| song_file(f)).collect())),
-                None => self.note("songdrop on no folder".into()),
+                None => {
+                    self.note("songdrop on no folder".into());
+                    self.open(files); // (as a real drop does)
+                }
             },
             Act::Edit(t) => {
                 self.menu = None;
@@ -289,15 +292,7 @@ impl App {
         for f in &files {
             crate::songs(f, &mut all);
         }
-        let tracks = all
-            .iter()
-            .map(|f| {
-                let g = crate::tags::read(f);
-                let src = f.to_string_lossy().into_owned();
-                Track { id: format!("file:{src}"), title: g.title, artist: g.artist, album: g.album, src, dur: g.dur, ..Default::default() }
-            })
-            .collect();
-        done(Done::Songs(id, tracks));
+        done(Done::Songs(id, crate::tags::tracks(&all)));
     }
 
     // Save: its title and artist everywhere, its link read (a song's, by a service: what it names the song)

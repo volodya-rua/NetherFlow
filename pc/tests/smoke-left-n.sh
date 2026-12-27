@@ -14,6 +14,7 @@ came() {
 # Crystal Clear's words under Voxel: Classic, Lens, Wave, Cylinder, Spiral, Swarm, Atom; then under Poster: Atom, Helix,
 # Classic (shots/left-n-classic-voxel.png; the word being sung black on its block, shots/left-n-lens-hype.png and
 # shots/left-n-stack-foil.png)
+go "set:Lyrics animation=Classic,look" 2.5 'fonts Poster |'
 go "set:Lyrics font=Voxel,find:crystal clear,look,look,look,result:0,look,look,look,seek:0.1,look,set:Lyrics animation=Lens,look,set:Lyrics animation=Wave,look,set:Lyrics animation=Cylinder,look,set:Lyrics animation=Spiral,look,set:Lyrics animation=Swarm,look,set:Lyrics animation=Atom,look,set:Lyrics font=Poster,look,set:Lyrics animation=Helix,look,set:Lyrics animation=Classic,look" 13 \
     'fonts Voxel |' 'look Atom (3D) | Atom: ' ', 3 orbits ' 'fonts Poster |'
 came "seek:0.1" "fonts Voxel | " && came "seek:0.1" "| to come 30 %"

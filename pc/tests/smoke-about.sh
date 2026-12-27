@@ -32,7 +32,9 @@ go "set:Privacy=Count me once,set:Privacy=Count me once,look,look,look,set:Priva
 go "set:Privacy=Count me once,look" 1.5 'counted 1'
 posts=$(grep -c "^POST netherflow-relay.netherflow.workers.dev/c" "$T/net.log")
 [ "$posts" = 2 ] || { echo "FAILED: Settings' Count me once sent $(($posts - 1)) counts, not one"; cat "$T/net.log"; exit 1; }
-# a run that isn't NetherFlow as people install it (no stand-in: this one, as from the source) never counts
+# a run with no stand-in is never counted: a build from the source says why, one as people install it reaches no internet
+# in a test
 NET="--profile $T/pd"
-go "set:Privacy=Count me once,look" 1.5 'said Not counted: source and test builds never count' 'counted -'
+go "set:Privacy=Count me once,look" 1.5 'said Not counted: '
+grep -qE 'counted (-|retry) ' "$T/log" || { echo "FAILED, run $n: a test's run was counted"; grep "about sections" "$T/log"; exit 1; }
 NET=$NET0

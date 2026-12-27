@@ -21,28 +21,51 @@ go "search,type:crystal,look,look,look,result:1,look,look,look,look" 5 'ahead ke
 [ "$(grep -c 'videoplayback .*vid00001100' "$T/net.log")" = 1 ] || { echo "FAILED, run $n: the kept start was asked for again"; grep "videoplayback" "$T/net.log"; exit 1; }
 # Settings: Kept song starts › Clear deletes them, said so; Instant start › Off keeps none from then on
 go "settings,look,set:Kept song starts=Clear,look,look,set:Instant start=Off,look" 3.5 'said Cleared: songs start as usual till you play them again' 'instant true | starts kept 0' 'instant false | starts kept 0'
-# Fifteen seconds (aheadfast: a tenth of them) after a song's sound and lyrics are in, the list's next song is found;
+# The moment a song's sound is in, the list's next song is found;
 # Next: it starts from that, and from its first part fetched with it (kept in memory: Instant start is off)
-go "set:Autoplay=Off,aheadfast,recent:0,look,look,look,look,look,look,look,look,look,next,look,look" 8.5 'ahead looking Crystal Clear | 15 s in' 'ahead handed Crystal Clear | vid00001001' \
+go "set:Autoplay=Off,recent:0,look,look,look,look,look,look,look,look,look,next,look,look" 8.5 'ahead looking Crystal Clear | the song'"'"'s sound is in' 'ahead handed Crystal Clear | vid00001001' \
     'instant false | starts kept 0 | quick starts 1'
 sed '/^stream Crystal Garden/q' "$T/log" | grep -q '^ahead looking' && { echo "FAILED, run $n: the next song was looked for before the song's own sound was in"; grep -E "^(do|play|stream|ahead)" "$T/log"; exit 1; }
-# YouTube limiting the connection (its "unusual traffic" page, for a search): a song played meanwhile is its preview,
-# said so; its full song is looked for 9 s on (the guard lets a check through every 8) and played from its start
-rm -f "$T/net.log"
-go "find:robotcheck,look,recent:0,$(printf 'look,%.0s' $(seq 1 30))look" 14 'status ◇ 30s preview | YouTube is slowing you down, full song soon' \
+# (and its lyrics, found meanwhile: there as it starts)
+grep -q '^lyrics ahead shown Crystal Clear | ready' "$T/log" || { echo "FAILED, run $n: the next song's lyrics weren't there as it started"; grep -E "^(do|play|lyrics ahead)" "$T/log"; exit 1; }
+# YouTube limiting the connection (yt-refuse: its "unusual traffic" page, whatever it's asked): a song played meanwhile is
+# its preview, said so; its full song is looked for 9 s on (the guard lets a check through every 8) and played from its start
+echo all > "$T/yt-refuse"
+(for i in $(seq 1 150); do grep -q '30s preview | YouTube is slowing you down' "$T/log" 2>/dev/null && break; sleep 0.2; done; sleep 1; rm -f "$T/yt-refuse" "$T/net.log") &
+go "recent:0,$(printf 'look,%.0s' $(seq 1 45))look" 20 'status ◇ 30s preview | YouTube is slowing you down, full song soon' \
     'said YouTube is slowing you down for now: songs may start late.' 'ahead full song now Crystal Clear' 'said Crystal Clear: the full song now'
 sed -n '/^ahead full song now/,$p' "$T/log" | grep -q '^stream Crystal Clear | vid00001001 | itag 251' || { echo "FAILED, run $n: the full song didn't follow its preview"; grep -E "^(do recent|play|stream|ahead)" "$T/log"; exit 1; }
 [ "$(grep -c '/player .* vid00001001' "$T/net.log")" = 1 ] || { echo "FAILED, run $n: the full song's stream was asked for more than once"; grep "/player" "$T/net.log"; exit 1; }
 # Audius: the artist's own upload of a song there (on their verified account, by its very name, at the album's length)
-# plays it — the stand-in's others' uploads of it passed over — its file asked for once, through the app's door; one
-# whose stream fails: the same song from YouTube
+# plays it from its second play on — the first doesn't wait for Audius's answer — the stand-in's others' uploads of it
+# passed over — its file asked for once, through the app's door; one whose stream fails: the same song from YouTube
 rm -f "$T/net.log"
-go "search,type:crystal orchard,look,look,look,result:0,look,look,look,look,look,look,look,look" 6 'status ◆ full song | Audius 320 kbps' 'stream Crystal Orchard |  | itag 0 | audio/mpeg | 213 s | preview false'
+go "search,type:crystal orchard,look,look,look,result:0,look,look,look,result:0,look,look,look,look,look,look,look,look" 7.5 'status ◆ full song | Audius 320 kbps' 'stream Crystal Orchard |  | itag 0 | audio/mpeg | 213 s | preview false'
 grep -qE 'Crystal Orchard \| playing true \| t (0\.[1-9]|[1-9])[0-9.]* / 100\.' "$T/log" || { echo "FAILED, run $n: Audius's upload didn't play"; grep -E "^do" "$T/log"; exit 1; }
 [ "$(grep -c '^GET api.audius.co/v1/tracks/AuOwn01/stream {"app_name": "NetherFlow"}' "$T/net.log")" = 1 ] || { echo "FAILED, run $n: Audius's file wasn't asked for once"; grep audius "$T/net.log"; exit 1; }
 rm -f "$T/net.log"
-go "search,type:crystal summer,look,look,look,result:0,$(printf 'look,%.0s' $(seq 1 14))look" 8 'stream Crystal Summer |  | itag 0 | audio/mpeg | 233 s' 'stream Crystal Summer | vid00001109 | itag 251' 'status ◆ full song |'
+go "search,type:crystal summer,look,look,look,result:0,look,look,look,result:0,$(printf 'look,%.0s' $(seq 1 14))look" 9.5 'stream Crystal Summer |  | itag 0 | audio/mpeg | 233 s' 'stream Crystal Summer | vid00001109 | itag 251' 'status ◆ full song |'
 [ "$(grep -c 'api.audius.co/v1/tracks/AuOwn02/stream' "$T/net.log")" = 1 ] || { echo "FAILED, run $n: the failing Audius stream was asked for again"; grep audius "$T/net.log"; exit 1; }
+# An album's card (an artist's the same way) the pointer rests on: what its page asks the catalogue is asked then; pressed,
+# nothing's asked again and its songs are there at once
+rm -f "$T/net.log"
+go "search,type:crystal nights,wait:quick false,look,hover:300:450,rest:1,look,click:300:450,look,look" 6.5 'ahead page album 9007' 'page Some(Album("9007"))'
+sed '/^do click/q' "$T/log" | grep -q '^ahead page album 9007' && [ "$(grep -c '^GET itunes.apple.com/lookup .*9007' "$T/net.log")" = 1 ] || { echo "FAILED, run $n: an album pointed at wasn't asked for before its press, or was again at it"; grep -E "^(do|ahead)" "$T/log"; grep lookup "$T/net.log"; exit 1; }
+# Started again on a song a search found with its upload (the store's list has it, the song itself says no upload): the
+# upload was kept as it played, so what Play needs — its address, its start, the piece it carries on from — is here before
+# the press, nothing searched for again and no byte asked for twice
+again() {
+    n=$((n + 1))
+    rm -f "$T/log" "$T/net.log"
+    timeout 180 "$EXE" --offscreen --mute --size 1280x800 --profile "$T/again" --log "$T/log" $NET --do "$1" --quit "$2" || { echo "FAILED, run $n: the app stopped answering or fell over ($1)"; tail -n 20 "$T/log"; exit 1; }
+}
+again "search,type:crystal,wait:quick false,look,result:3,rest:5,look" 12
+grep -q '^stream Crystal Morning | vid00001102 | itag 251' "$T/log" || { echo "FAILED, run $n: the song to carry on with didn't play"; grep -E "^(do|play|stream|ahead)" "$T/log"; exit 1; }
+again "rest:2.5,look,play,rest:1.5,look,look" 8
+sed '/^do play/q' "$T/log" | grep -q '^ahead near Crystal Morning' && grep -q '^stream Crystal Morning | vid00001102 | itag 251' "$T/log" && grep -qE '^do look -> Crystal Morning \| playing true \| t [1-9]' "$T/log" || { echo "FAILED, run $n: the song to carry on with wasn't readied, or didn't play"; grep -E "^(do|play|stream|ahead)" "$T/log"; exit 1; }
+grep -E '(youtubei/v1/search|www.youtube.com/results) .*Crystal Morning' "$T/net.log" && { echo "FAILED, run $n: a song played before the app was started again was searched for again"; exit 1; }
+[ -z "$(grep "^GET [^ ]*/videoplayback .*vid00001102" "$T/net.log" | sort | uniq -d)" ] || { echo "FAILED, run $n: the song carried on with had bytes fetched twice:"; grep videoplayback "$T/net.log"; exit 1; }
+echo "ok $n: started again, the last song carried on with at once"
 # Played again in the same run — pressed again after another song, sought back to its start, round again by Repeat
 # one — a song's bytes come from memory: none asked for twice (its two megabytes, once), none kept on the disk for it
 rm -f "$T/net.log"

@@ -88,7 +88,8 @@ with zipfile.ZipFile(os.path.join(sys.argv[1], "liked.zip"), "w", zipfile.ZIP_DE
     z.writestr("Spotify Account Data/YourLibrary.json", json.dumps(lib))
     z.writestr("Spotify Account Data/Playlist1.json", json.dumps({"playlists": []}))
 EOF
-NETHERFLOW_PREP_GAP=0.3 lbrun lb-covers "importpage,spotmove,spotpick,spotagree,spotfiles:$LB/spot/liked.zip,look,look,find:paper moons,$(lblooks 45)" 23 \
+# (without 1.6.7's quick lookups on YouTube Music, which bring covers along: NETHERFLOW_YT_HOUR under one)
+NETHERFLOW_YT_HOUR=0.5 NETHERFLOW_PREP_GAP=0.3 lbrun lb-covers "importpage,spotmove,spotpick,spotagree,spotfiles:$LB/spot/liked.zip,look,look,find:paper moons,$(lblooks 45)" 23 \
     'spotify said In your Library now: 24 liked songs.' 'found "paper moons" | quick false' 'bridge said Liked songs: every cover in (4 get theirs when played)'
 python - "$T/log-lb-covers" <<'EOF' || { echo "FAILED, run $n: Liked songs' covers weren't held 8 s after the app asked Apple"; grep -E "^do |   prep" "$T/log-lb-covers" | sed 's/ -> .* | t / t /; s/ | qi .*//'; exit 1; }
 import re, sys
@@ -128,5 +129,5 @@ light = np.linspace(1.08, 0.7, 500)[None, :] * np.linspace(1.0, 0.85, 420)[:, No
 Image.fromarray(np.clip(np.asarray(ph, float) * light, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7)).save(sys.argv[2])
 EOF
 lbrun lb-scan "importpage,scan,scanpic:$LB/qr-side.png,$(lblooks 8)" 6.5 \
-    'scan opened https://open.spotify.com/album/roadalbum0000000000000' 'bridge said Imported Crystal Clear: 11 songs, ready to play'
+    'scan opened https://open.spotify.com/album/roadalbum0000000000000' 'bridge said Crystal Clear: 11 of 11 songs are in'
 T=$LASTBITS_T

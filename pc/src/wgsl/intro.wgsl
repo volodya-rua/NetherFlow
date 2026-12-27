@@ -1,91 +1,62 @@
 // The intro (intro.rs), after head.wgsl. Its numbers in G: res the window (px), bres the name's picture at rest (px),
-// c0.xy where the name's middle rests (px), c0.z whether its picture is there and c0.w 1 by day, time its clock (s), f.x
-// how much of it shows (a skip's fade), calm 1 for the short, still one. ta: the name — r crisp, g / b / a blurred
+// c0.xy where the name's middle rests (px), c0.z whether its picture is there and c0.w 1 by day, time its clock (s),
+// f.x how much of it shows (a skip's fade), calm 1 for the short, still one. ta: the name — r crisp, g / b / a blurred
 // (bevel, soft focus, glow). Every colour of it made from the logo's own — the crimson marble record's reds, its ember
 // orange, its dark veins and its cream — out of its palette's table at the end (intro.rs keeps the one it plays). Act 1
-// (0 - 3.8 s) the logo: four molten arcs sweep in from all sides and settle into the record's ring, thinner lines drawing
-// its label's ring, its hole's and two of its grooves (0 - 1.3 s); the ring melts down into its drips and its drop (1 -
-// 1.95 s); the record itself is poured in from its top, a white-hot front running down it, each line flaring as it
-// passes and cooling into the record's own ring there (1.4 - 2.45 s); a shine passes over it, then we go into its hole
-// (3.1 - 3.72 s). Every line's light is heat: white-hot in its core, cooling through the palette's colours to its
-// deepest red at the edge of its glow, hotter where lines meet. ta is the record's picture there, as large as it's shown
-// (its colours times how much of it there is), c1.xy that size (px), c1.z whether it's there, c1.w one of its own pixels
-// on the screen; tb how far each place is from its outline. Act 2 (3.8 - 7.1 s) the name in glass in a universe: by
-// night near-black deep space full of small stars, the floor's light low at its edges and along its horizon, faint
-// beams rising from it, held to the end; by day (6:00 - 17:59) every move the same, its colours a lit room's: flooding
-// from dark into the palette's light, deeper toward its top, a pool of light by its floor, the name in dark glass. Every
-// move eased.
+// (0 - 3.8 s) the logo, spun out of light: threads by the hundred in three depths, silk in a slow wind (0 - 0.5 s); a
+// whirl draws them in round the window's middle, and each lays itself down as a groove of the record, the outermost
+// first (0.4 - 1.5 s); as the rest are reeled in, what they covered comes up out of the dark: black and crimson liquid
+// in folds of satin, wound about the record, a wave of light running out over it (1.3 - 2.5 s); the last threads close
+// its label's ring, its hole's and, the brightest, its rim (1.25 - 1.95 s); its colours soak out through the grooves, its
+// lower rim sags and runs down as its drips and its drop (1.55 - 2.55 s), a lamp's two wedges of light turning over it
+// till they lie where its picture has them; then we go into its hole, the satin on through it (3.1 - 3.72 s). Every
+// line's light is heat: white-hot in its core, cooling through the palette's colours to its deepest red at the edge of
+// its glow, hotter where lines meet. ta is the record's picture there (its colours times how much of it there is), c1.xy
+// its size (px), c1.z whether it's there, c1.w one of the record's own pixels in it; tb how far each place is from its
+// outline. Act 2 (3.8 - 7.1 s) the name in glass in a universe: by night near-black deep space full of small stars, the
+// floor's light low at its edges and along its horizon, faint beams rising from it, held to the end; by day (6:00 -
+// 17:59) every move the same, its colours a lit room's: flooding from dark into the palette's light, deeper toward its
+// top, a pool of light by its floor, the name in dark glass. Every move eased.
 
-// (everything after the arcs, as it was when the rim was drawn round in 0.6 s: SHIFT later — intro.rs's LEN has it too)
+// (Act 2's times are this much later than they're written, since the logo's part was made longer — intro.rs's LEN has it
+// too)
 const SHIFT = 0.6;
 
 fn win(t: f32, a: f32, b: f32) -> f32 { return clamp((t - a) / (b - a), 0., 1.); }
 fn eo(x: f32) -> f32 { let t = clamp(x, 0., 1.); return 1. - (1. - t) * (1. - t) * (1. - t); }
 fn eo4(x: f32) -> f32 { let t = 1. - clamp(x, 0., 1.); return 1. - t * t * t * t; }
 fn eio(x: f32) -> f32 { let t = clamp(x, 0., 1.); return t * t * t * (t * (t * 6. - 15.) + 10.); }
+fn sq(x: f32) -> f32 { return x * x; }
 fn d2(v: vec2f) -> f32 { return dot(v, v); }
 
 // (light as heat, e how much: at its faintest the palette's deepest red, then its reds and its hot colours, white-hot at
 // the most — HOT how quickly red, green and blue fill up with it, HOT2 the white heat's)
 fn heat(e: f32) -> vec3f { return 1. - exp(-(HOT * e + HOT2 * e * e)); }
 
-// (a line's heat, px from it, lw its width: its core, and its glow — hot close to it, a long faint red haze)
-fn line_core(d: f32, lw: f32) -> f32 { return 1. - smoothstep(lw * 0.5, lw * 0.5 + 1.4, d); }
-fn line_glow(d: f32, lw: f32) -> f32 { return exp(-d / (0.8 * lw)) * 5. + exp(-d / (4. * lw)) * 1.1 + exp(-d / (14. * lw)) * 0.42; }
-fn line_heat(d: f32, lw: f32) -> f32 { return line_core(d, lw) * 4. + line_glow(d, lw); }
+// (a line's heat, px from it, lw its width: its core, and its glow — hot close to it, a faint red haze farther out)
+fn line_heat(d: f32, lw: f32) -> f32 { return (1. - smoothstep(lw * 0.5, lw * 0.5 + 1.2, d)) * 3.5 + exp(-d / lw) * 2. + exp(-d / (6. * lw)) * 0.5; }
 
-// (how far from an oval's line, below 0 inside it: near enough, exact on the line)
-fn oval(x: vec2f, ax: vec2f) -> f32 {
-  let k0 = length(x / ax);
-  return k0 * (k0 - 1.) / max(length(x / (ax * ax)), 1e-6);
+// (a light's reflection, c how nearly it's turned to us, n how sharp: never sharper than the surface turns within a px,
+// so a thin crest is a line of light, not a row of dots)
+fn shine(c: f32, n: f32, turns: f32) -> f32 {
+  let k = 1. / (1. + n * turns * 0.05);
+  return pow(c, n * k) * sqrt(k);
 }
 
-// (one arc of light sweeping in: on its own wider ellipse, tilted th, its half-axes e0 at first, circling the middle
-// clockwise from off its side and tightening onto the record's ring — mid its middle, ax its half-axes — as it slows, its
-// head coming to rest he round it (an angle), dh short of where it began; from t1, settled at 1.2 s. Its heat: its head
-// white-hot, its tail cooling behind it, k how hot it runs)
-fn sweep_arc(p: vec2f, t: f32, t1: f32, th: f32, e0: vec2f, he: f32, dh: f32, lw: f32, k: f32, mid: vec2f, ax: vec2f) -> f32 {
-  if (t <= t1) { return 0.; }
-  let u = win(t, t1, 1.2);
-  let e = 1. - (1. - u) * (1. - u);
-  let a = th * (1. - e);
-  let x = mat2x2f(cos(a), -sin(a), sin(a), cos(a)) * (p - mid * e); // (into its own tilt)
-  let ea = mix(e0, ax, e);
-  // (how far behind its head, round it; a little ahead of it: below 0 — its glow comes a little before it, rounded)
-  let s = fmod(atan2(x.y / ea.y, x.x / ea.x) - (he + dh * (1. - e)) + 0.4, 6.28318) - 0.4;
-  let len = mix(0.7, 2.4, e);
-  if (s >= len) { return 0.; } // (past its tail: none of it)
-  let d = abs(oval(x, ea)) * g.res.y;
-  let tail = 1. - smoothstep(len * 0.4, len, s);
-  let core = line_core(d, lw) * smoothstep(-0.03, 0., s) * tail;
-  let gl = line_glow(d, lw) * smoothstep(-0.4, 0.02, s) * tail;
-  let head = exp(-pow(s / 0.08, 2.)) * (1. - e * 0.85);
-  return (core * 4. + gl) * (1. + head * 0.9) * k * smoothstep(t1, t1 + 0.2, t);
+// (a light's crest on a fold: a soft one, how much of it, with a needle in it)
+fn crest(c: f32, turns: f32, soft: f32) -> f32 {
+  return shine(c, 90., turns) * soft + shine(c, 420., turns) * 1.2;
 }
 
-// (the four: from the top left, the right, below and the left, each running a little hotter or cooler than the others;
-// their heads come to rest about a quarter of the way round from one another, so that together they make the whole
-// ring. Each: its start (s), its tilt, its ellipse's half-axes at first; where its head comes to rest, how far round it
-// comes, how hot it runs)
-// (picked by number, not from arrays: an array read by a number that changes is kept in memory, one a pixel, and a
-// phone's graphics take many times as long over it)
-fn arc4(i: i32, a: vec4f, b: vec4f, c: vec4f, d: vec4f) -> vec4f { return select(select(select(d, c, i == 2), b, i == 1), a, i == 0); }
-fn sweep(p: vec2f, t: f32, lw: f32, mid: vec2f, ax: vec2f) -> f32 {
-  var e = 0.;
-  // (its count read from the frame's numbers: a loop the shader compiler keeps a loop, not four copies — its program
-  // made quickly)
-  for (var i = 0; i < 4 + i32(g.f.y); i++) {
-    let a = arc4(i, vec4f(0.00, 0.50, 1.30, 0.72), vec4f(0.05, -0.55, 1.15, 0.80), vec4f(0.10, 0.95, 1.10, 0.62), vec4f(0.03, -1.00, 1.25, 0.70));
-    let b = arc4(i, vec4f(3.60, 4.47, 1.10, 0.), vec4f(2.00, 5.11, 0.80, 0.), vec4f(5.15, 5.05, 1.00, 0.), vec4f(0.45, 4.02, 0.70, 0.));
-    e += sweep_arc(p, t, a.x, a.y, a.zw, b.x, b.y, lw, b.z, mid, ax);
-  }
-  return e;
+// (a surface under the lamp at L, s its slope: how nearly its reflection is turned to us, what it takes of its light)
+fn lamped(s: vec2f, L: vec3f) -> vec2f {
+  let nn = normalize(vec3f(-s, 1.));
+  return vec2f(max(dot(nn, normalize(L + vec3f(0., 0., 1.))), 0.), sq(max(dot(nn, L), 0.)));
 }
 
 // ---------- Act 1: the logo ----------
-// (the record in its own pixels, 610 x 1113: its ring's middle and half-axes; its hole's middle, where we go in; its
-// label's cream ring and its hole's, and two of its grooves, as they are on the record (measured from it); the room round
-// it in the picture of its outline (tb: 665 x 916, each of its pixels 2 of the record's), tools/record.py)
+// (the record in its own pixels, 610 x 1113: its ring's middle and half-axes; its hole's middle, where we go in; the room
+// round it in the picture of its outline (tb: 665 x 916, each of its pixels 2 of the record's): tools/record.py)
 const PIC = vec2f(610., 1113.);
 const RING = vec2f(305., 325.);
 const RAX = vec2f(302., 325.);
@@ -94,10 +65,9 @@ const LABEL_AT = vec2f(317.4, 324.7);
 const LABEL = vec2f(98., 103.7);
 const SPINDLE_AT = vec2f(318.4, 324.7);
 const SPINDLE = vec2f(17.2, 18.9);
-const GROOVES_AT = vec2f(320.5, 321.);
-const GROOVE1 = vec2f(162.4, 175.9);
-const GROOVE2 = vec2f(234.4, 257.8);
 const AROUND = 360.;
+const UNIT = 300.;
+const TAU = 6.28318;
 
 // (how far r is from its outline, below 0 inside; past the picture's edges, on from there)
 fn outline(r: vec2f) -> f32 {
@@ -105,31 +75,347 @@ fn outline(r: vec2f) -> f32 {
   return textureSampleLevel(tb, smp, (c + AROUND) / (PIC + 2. * AROUND), 0.).r + length(r - c);
 }
 
-// (a line drawn round an oval clockwise from an angle, u of it (0 - 1), its ends round; px one of the record's pixels on
-// the screen. Its heat, a hot point where it's being drawn)
-fn drawn(r: vec2f, mid: vec2f, ax: vec2f, from_: f32, u: f32, px: f32, lw: f32) -> f32 {
-  let x = r - mid;
-  let to = u * 6.28318;
-  let on = fmod(atan2(x.y / ax.y, x.x / ax.x) - from_, 6.28318) <= to;
-  let tip = length(x - ax * vec2f(cos(from_ + to), sin(from_ + to))) * px;
-  let ends = min(length(x - ax * vec2f(cos(from_), sin(from_))) * px, tip);
-  let d = select(ends, abs(oval(x, ax)) * px, on || u >= 1.);
-  let pen = exp(-tip * tip / (5. * lw * lw)) * 5. * (1. - smoothstep(0.85, 1., u));
-  return (line_heat(d, lw) + pen) * smoothstep(0., 0.12, u);
+// (its picture at r, nothing past its edges)
+fn picture(r: vec2f) -> vec4f {
+  let uv = r / PIC;
+  return textureSampleLevel(ta, smp, uv, 0.) * select(0., 1., all(uv > vec2f(0.)) && all(uv < vec2f(1.)));
 }
 
-// (sparks rising off the molten line as it melts and pours, cooling as they rise: one at most in a cell of the screen,
-// EMBERS of the cells holding one, each flickering)
-fn embers(fp: vec2f, t: f32) -> f32 {
-  let sc = max(g.res.y / 1080., 0.5);
-  let cs = 23. * sc;
-  let qq = vec2f(fp.x, fp.y + t * 95. * sc) / cs;
-  let id = floor(qq);
-  if (hl(id + 71.) > EMBERS) { return 0.; }
-  let at = id + 0.5 + (vec2f(hl(id + 73.), hl(id + 79.)) - 0.5) * 0.7;
-  let dp = length(qq - at) * cs;
-  let fl = 0.55 + 0.45 * sin(t * (8. + 9. * hl(id + 83.)) + hl(id + 89.) * 40.);
-  return exp(-dp * dp / (1.3 * sc * sc)) * fl * (2. + 4. * hl(id + 97.));
+// (the nearer of two shapes, run together where they meet)
+fn melt(a: f32, b: f32, k: f32) -> f32 {
+  let h = max(1. - abs(a - b) / k, 0.);
+  return min(a, b) - h * h * k * 0.25;
+}
+
+// (picked by number, not from arrays: an array read by a number that changes is kept in memory, one a pixel, and a
+// phone's graphics take many times as long over it)
+fn three(i: i32, a: vec4f, b: vec4f, c: vec4f) -> vec4f { return select(select(c, b, i == 1), a, i == 0); }
+
+// (as far out as the last threads still are, the others drawn in to the rim)
+fn reeled(t: f32) -> f32 { return mix(9., 0.70, eo(win(t, 0.9, 2.15))); }
+
+// (the threads, in three depths: the far ones fine and dim, the near ones soft. Each depth is one spiral, v counting its
+// turns — a sheaf of threads to a turn, told apart by where in it they lie: hundreds, and no loop over them. Loose, its
+// middle is far outside the window and the wind bends it: long sheaves of silk. Gathered, its middle is the disc's: its
+// turns close up on the rim from outside, and inside it they're laid evenly, a groove a turn, from the rim in to `eye`.
+// X from the disc's middle, its rim 1, Xx and Xy how it changes from a pixel to the next; fix what its shape has more
+// than a circle, and how that changes; W2 half the window, in the same; L where the lamp is; lw a thread's width (px).
+// Its light, as heat)
+fn sweep(X: vec2f, Xx: vec2f, Xy: vec2f, fix: vec3f, t: f32, W2: vec2f, L: vec2f, lw: f32) -> f32 {
+  let s = eio(win(t, 0.03, 1.12));
+  let loose = 1. - s;
+  let eye = mix(1.25, 0.30, eio(win(t, 0.42, 1.5)));
+  let reel = reeled(t);
+  let laid = 19.4 * eio(win(t, 0.3, 1.15)); // (its grooves: 58 in the three)
+  let edge = mix(0.4, 0.012, eo(win(t, 0.4, 1.5)));
+  let wound = 2.6 * eio(win(t, 0.7, 2.2)); // (how many turns more are drawn up against the rim)
+  // (how far it all goes in one frame: a thread that runs across the screen is drawn as wide and as faint as a film
+  // would have it, half the frame open — a thin line hopping from place to place would flicker)
+  let ds = s - eio(win(t - 1. / 60., 0.03, 1.12));
+  let dw = wound - 2.6 * eio(win(t - 1. / 60., 0.7, 2.2));
+  let still = eio(win(t, 1.1, 1.8));
+  let under = t > 2.6 && t < 3.3; // (the record lies on them)
+  let gathered = s >= 1.; // (the three a third of a turn from each other: the first draws the grooves of all)
+  let turn = 0.36 * (1. - eio(win(t, 0.25, 1.5)));
+  let open = win(t, 0.9, 1.3);
+  let hot = 1.2 * (1. - eio(win(t, 1.3, 2.0)));
+  var e = 0.;
+  // (its count read from the frame's numbers: a loop the shader compiler keeps a loop, not three copies — its program
+  // made quickly)
+  for (var i = 0; i < select(3, 1, t > 2.2) + i32(g.f.y); i++) {
+    // its middle at first (half windows from the disc's), how much nearer us (its log), how soft (px at 1080)
+    let a = three(i, vec4f(-0.90, -2.40, 0.1, 0.9), vec4f(-1.30, -1.90, 0.3, 1.0), vec4f(-1.60, -2.30, 0.9, 12.));
+    // how steeply it winds, the folds in a turn, how bright, its seed
+    let b = three(i, vec4f(0.38, 5., 0.7, 1.), vec4f(0.50, 4., 1.0, 2.), vec4f(0.34, 5., 0.9, 3.));
+    let silk = i == 0;
+    let near = exp(-a.z * loose);
+    var x = (X - a.xy * W2 * loose) * near;
+    let wind = vec3f(x.y * 1.5 + t * 1.3 + b.w, x.x * 0.95 + t * 1.6 + b.w * 2., x.x * 2.5 - t * 2.2 + b.w * 5. + x.y * 2.);
+    if (loose > 0.) { x += loose * vec2f(0.14 * sin(wind.x), 0.36 * sin(wind.y) + 0.10 * sin(wind.z)); }
+    let il = inverseSqrt(max(dot(x, x), 1e-6));
+    let r = max(dot(x, x) * il + fix.x * s, 1e-3);
+    // (nothing in the eye while it's open, on the label, past the last of them, under the record)
+    if (r > max(0.9 * eye * near, 0.32) && (r < 1.02 || r < 1.4 * reel) && (r > 1. || !(under || (gathered && !silk)))) {
+      // (how x, r and v change from a pixel to the next, worked out: v itself jumps a whole turn where the angle does)
+      var bend = vec3f(0.);
+      if (loose > 0.) { bend = loose * near * vec3f(0.21 * cos(wind.x), 0.342 * cos(wind.y) + 0.25 * cos(wind.z), 0.20 * cos(wind.z)); }
+      let xx = Xx * near + vec2f(bend.x * Xx.y, bend.y * Xx.x + bend.z * Xx.y);
+      let xy = Xy * near + vec2f(bend.x * Xy.y, bend.y * Xy.x + bend.z * Xy.y);
+      let rr = vec2f(dot(x, xx), dot(x, xy)) * il + fix.yz * s;
+      let ph = atan2(x.y, x.x);
+      var up = step(r, 1.);
+      if (!silk && wound > 0.) { up = exp(-(max(r, 1.) - 1.) / 0.45); }
+      var lay = vec2f(0.); // (how many grooves are laid from there in, and how close)
+      if (laid > 0.) {
+        let sp = exp(min((1. - r) / edge, 80.));
+        lay = laid * vec2f(edge * log(1. + sp), sp / (1. + sp));
+      }
+      let m = select(1., 3., gathered && r < 1.);
+      let K = select(b.x * loose, b.x, r > 1.);
+      let lr = log(r);
+      var v = m * (K * lr - wound * up - lay.x + ph / TAU + f32(i) / 3. + turn);
+      let gr = m * ((K / r + select(0., wound * up / 0.45, r > 1.) + lay.y) * rr + vec2f(x.x * xx.y - x.y * xx.x, x.x * xy.y - x.y * xy.x) * (il * il / TAU));
+      // its folds: a sheaf's threads drawn together at one edge of it, thinning out to the other
+      let free = select(loose, max(loose, 0.8 * smoothstep(1., 1.6, r)), silk);
+      let steep = max(length(gr), 1e-6);
+      let soft = max(lw, a.w * loose * g.res.y / 1080.); // (a thread's width, px; thin: in turns)
+      var gl = steep;
+      var co = 0.;
+      var env = 1.;
+      if (free > 0.) {
+        let th = v * b.y * TAU + (6. - b.y) * ph + t * 1.1 + b.w * 2.;
+        let bu = free * (0.62 + 0.32 * cos(ph * 3. - t * 0.9 + b.w));
+        co = cos(th);
+        v += bu / (b.y * TAU) * sin(th);
+        gl *= abs(1. + bu * co);
+        let tx = fract(th / TAU);
+        env = mix(1., smoothstep(0., max(0.02, (soft + 0.7) * steep * b.y), tx) * (1. - tx) * sqrt(1. - tx), free);
+      }
+      let f = fract(v);
+      let thin = soft * gl;
+      let iw = inverseSqrt(d2(vec2f(thin, 0.08 * (dot(gr, a.xy * g.res) * 0.5 * ds - m * dw * up)))); // (one over its width as it runs)
+      // a groove: a turn's one bright thread. Then its finer ones, eight to one before them, till they're too close to be
+      // told apart (and the finest of all in the far ones only): from there on their mean
+      var l = 0.;
+      if (r < 1.02) {
+        let d = (f - 0.5) * iw;
+        l = mix(1.5 * thin, exp(-d * d * 1.4) * thin * iw, smoothstep(3.5, 7., m * iw)) * 1.1 * smoothstep(eye * 0.97, eye * 1.03, r) * smoothstep(1.02, 0.98, r);
+      }
+      let mean = 0.22 * m * smoothstep(4., 90., m / gl);
+      let free_end = r < 1.;
+      let last = select(0.72, 0.72 * (1. - still), silk);
+      var J = 7.;
+      var iwj = iw / 7.;
+      var am = vec2f(1., 1.85 + last); // (this one's share of the light, and all those still to come)
+      let n = select(2, 3, silk);
+      for (var j = 0; j < n + i32(g.f.y); j++) {
+        let vis = smoothstep(2.4, 5., iwj);
+        var hh = vec2f(0.5);
+        var one = mean * am.y;
+        if (vis > 0.) {
+          let z = f * J;
+          let id = floor(z);
+          let h1 = hl(vec2f(id + 40., b.w + J));
+          let h2 = fract(h1 * 97.31);
+          let d = (z - id - 0.5) * iwj - (h2 - 0.5) * 0.9 * max(iwj - 3.2, 0.);
+          var run = 1.;
+          if (loose > 0.) { run += loose * (0.4 * sin(9. * ph + TAU * 3. * h2 - t * 6. * (0.6 + h1)) - 0.1); } // (light running along it)
+          one = am.x * mix(mean, exp(-d * d * 1.4) * thin * iw * (0.14 + 1.9 * h1 * h1 * h1 * h1) * run, vis) + select(0., mean * (am.y - am.x), j == n - 1);
+          hh = mix(hh, vec2f(h1, h2), vis);
+        }
+        if (r < 1.45 * eye * near) { one *= smoothstep(eye * (0.9 + 0.25 * hh.y), eye * (1.05 + 0.4 * hh.y), r / near); }
+        if (r > 0.8 * reel && !free_end) { one *= smoothstep(reel * (1.05 + 0.35 * hh.x), reel * (0.8 + 0.25 * hh.x), r); }
+        l += one;
+        if (vis <= 0.) { break; }
+        J *= 8.;
+        iwj *= 0.125;
+        am = vec2f(select(0.85, last, j == 1), am.y - am.x);
+      }
+      // the lamp: a thread shines where it runs across its light — a sheen on the silk, on the grooves its two wedges
+      let ld = abs(dot(gr, L)) / steep;
+      let ld6 = ld * ld * ld * ld * ld * ld;
+      let sh = ld6 * ld6 * ld * ld;
+      l *= env * mix(1.0 + 0.6 * co + 1.7 * ld6, 0.22 + 2.2 * sh, s);
+      if (abs(r - 1.) < 0.1) { l *= mix(1., smoothstep(0., 4.5, abs(r - 1.) / max(length(rr), 1e-5)), open); } // (the rim: a dark line till it's closed)
+      // (hotter the closer they run to the rim)
+      var bright = b.z;
+      if (m > 1.) {
+        let which = fmod(v, 3.);
+        bright = 0.7 + 0.3 * step(which, 1.) + 0.2 * step(2., which);
+      }
+      e = e * (1. - 0.6 * env * loose) + l * bright * (1. + hot * exp(-abs(r - 1.) * 1.3)) * smoothstep(0.32, 0.335, r);
+    }
+  }
+  return e;
+}
+
+// ---- the liquid ----
+// What lies at a place of the window: where in the still marble it came from (s), how that changes across the screen
+// (dx, dy: known, not asked of the pixels beside it — how far it's drawn out there), its waves' slope (g).
+struct Flow { s: vec2f, dx: vec2f, dy: vec2f, g: vec2f };
+
+// (stirred, a how much: five waves pushing it aside one after another, each finer and across the one before, its hole
+// where it was)
+fn stirred(x: vec2f, t: f32, a: f32) -> Flow {
+  var f: Flow;
+  f.s = x;
+  f.dx = vec2f(1., 0.);
+  f.dy = vec2f(0., 1.);
+  f.g = vec2f(0.);
+  var d = vec2f(0.45, 0.893);
+  var k = 1.25;
+  var w = 0.50;
+  var ph = 5.1 + t * 0.35;
+  // (its count read from the frame's numbers: a loop the shader compiler keeps a loop, its program made quickly)
+  for (var i = 0; i < 5 + i32(g.f.y); i++) {
+    let v = dot(f.s, d) * k + ph;
+    let gv = vec2f(dot(f.dx, d), dot(f.dy, d)) * k;
+    let c = cos(v);
+    let e = vec2f(-d.y, d.x) * w * a;
+    f.g += w * c * gv;
+    f.s += e * (sin(v) - sin(ph));
+    f.dx += e * c * gv.x;
+    f.dy += e * c * gv.y;
+    d = vec2f(-0.737 * d.x - 0.676 * d.y, 0.676 * d.x - 0.737 * d.y);
+    k *= 1.42;
+    w *= 0.70;
+    ph += 1.9;
+  }
+  return f;
+}
+
+// (then drawn in by k, the more the farther out, and wound into a spiral as it is; turned; whirled close round the hole.
+// gk, gt: how k and turn themselves change with the place)
+fn coiled(f0: Flow, k: f32, gk: vec2f, turn: f32, gt: vec2f, whirl: f32) -> Flow {
+  var f = f0;
+  let r2 = dot(f.s, f.s);
+  let q = 1. / (1. + k * r2);
+  let r3 = r2 * q; // (how far out it came from, squared)
+  let we = whirl * exp(-r3 / 0.055);
+  let a = log(1. + k * r2) + turn + we;
+  let to = mat2x2f(cos(a), sin(a), -sin(a), cos(a)) * sqrt(q);
+  f.s = to * f0.s;
+  let across = vec2f(-f.s.y, f.s.x);
+  let pull = across * (2. * k * q - we * 2. / 0.055 * q * q) - f.s * k * q; // (how it moves as r2 / 2 grows)
+  let more = across * r3 - f.s * 0.5 * r3; // (as k does)
+  f.dx = to * f0.dx + pull * dot(f0.s, f0.dx) + more * gk.x + across * gt.x;
+  f.dy = to * f0.dy + pull * dot(f0.s, f0.dy) + more * gk.y + across * gt.y;
+  return f;
+}
+
+// The folds it lies in: three sizes, the finer following the larger, each gone before it's finer than the screen can show
+// (te: one px of it, in the liquid's measure). g their slope; o how high on the largest we are (0 - 1), go how that
+// changes; v how far from a fine one's crease (px); w how much the slope turns within a px; op how much light gets down
+// here, on the marble and in the pool: little between the largest, less in a sharp bottom.
+struct Folds { g: vec2f, o: f32, go: vec2f, v: f32, w: f32, op: vec2f };
+fn folds(f: Flow, t: f32, te: f32) -> Folds {
+  let a = vec2f(0.8, 0.6);
+  let b = vec2f(-0.5, 0.86);
+  let e = vec2f(0.28, 0.96);
+  let ga = vec2f(dot(f.dx, a), dot(f.dy, a));
+  let gb = vec2f(dot(f.dx, b), dot(f.dy, b));
+  let gc = vec2f(dot(f.dx, e), dot(f.dy, e));
+  let v0 = dot(f.s, b) * 4. + t * 0.5;
+  let v1 = dot(f.s, a) * 12. + 1.6 * sin(v0);
+  let g1 = ga * 12. + 6.4 * cos(v0) * gb;
+  let v2 = dot(f.s, b) * 31. + 2.2 * sin(v1 * 0.7 + 1.);
+  let g2 = gb * 31. + 1.54 * cos(v1 * 0.7 + 1.) * g1;
+  let v3 = dot(f.s, e) * 97. + 1.7 * sin(v2) + 2.1 * sin(v1);
+  let g3 = gc * 97. + 1.7 * cos(v2) * g2 + 2.1 * cos(v1) * g1;
+  let l1 = length(g1);
+  let l2 = length(g2);
+  // (how steep each could be hereabouts at the most)
+  let m1 = length(ga) * 12. + length(gb) * 6.4;
+  let m2 = length(gb) * 31. + m1 * 1.54;
+  let k1 = smoothstep(2.4, 1.2, m1 * te);
+  let k2 = smoothstep(2.0, 1.0, m2 * te);
+  let k3 = smoothstep(1.6, 0.7, (length(gc) * 97. + m2 * 1.7 + m1 * 2.1) * te);
+  // (round on top, sharp at the bottom: each slope goes as s / d)
+  let l = vec3f(l1, l2, length(g3));
+  let k = vec3f(0.62 * k1, 0.30 * k2, 0.18 * k3);
+  let s = sin(vec3f(v1, v2, v3));
+  let c = cos(vec3f(v1, v2, v3));
+  let d = vec3f(1.12 + l1 * te, 1.3 + l2 * te * 1.5, 1.25) + c;
+  let back = vec3f(26. * dot(gb, gb), 1.1 * l1 * l1, 1.7 * l2 * l2 + 2.1 * l1 * l1); // (how soon each turns back on itself)
+  let slope = s / d * k / (l + vec3f(1.5, 6., 9.) + vec3f(2., 1., 1.) * back * te);
+  let sharp = max(-(c * d + s * s) / (d * d) * k * l * te, vec3f(0.));
+  var o: Folds;
+  o.g = -slope.x * g1 - slope.y * g2 - slope.z * g3;
+  o.o = 0.5 + 0.43 * c.x * k1 + 0.07 * c.y * k2;
+  o.go = -0.43 * s.x * g1 * k1 - 0.07 * s.y * g2 * k2;
+  o.v = abs(fract(v2 / 6.28318) - 0.5) * 6.28318 / max(l2 * te * k2, 1e-3);
+  o.w = 0.0012 + te * te * (0.6 * (l1 * l1 + back.x) + 0.1 * (l2 * l2 + back.y));
+  o.op = vec2f(0.06, 0.135) + vec2f(0.94, 0.865) * smoothstep(0.02, 0.5, o.o);
+  o.op /= 1. + dot(sharp * sharp, vec3f(60., 15., 15.));
+  return o;
+}
+
+// ---- the pool ----
+// What the record hangs over once the threads are drawn in: black liquid in folds of satin, wound about it, ember on their
+// ridges — lit by the lamp (L), by a second one low and across from it, by the record's own glow, and by a wave of light
+// that runs out over it as the rim closes. x the place, from the hole, in UNITs; te one px of the screen in that; tp its
+// clock; far how many of the disc's radii out, gf which way; own how far outside the record (px), r where in its picture.
+struct Pool { c: vec3f, hot: f32, op: f32, sheen: f32 };
+fn pool(x: vec2f, te: f32, tp: f32, into: bool, far: f32, gf: vec2f, own: f32, r: vec2f, px: f32, L: vec3f, big: f32, t: f32) -> Pool {
+  // (z how much of it is stirred: none close to the record, all of it farther out, and closer and closer as it goes)
+  let under = 0.45 * eio(win(t, 1.62, 3.));
+  let z0 = mix(1.03, 0.4, under);
+  let z1 = mix(2., 0.95, under) - z0;
+  let zt = select(clamp((far - z0) / z1, 0., 1.), 1., into);
+  let z = zt * zt * (3. - 2. * zt);
+  let gz = 6. * zt * (1. - zt) / z1 * UNIT * gf / RAX / max(far, 1e-3);
+  let az = 0.8 * z;
+  var f0 = stirred(x, tp, az);
+  let drift = (f0.s - x) / max(az, 1e-3) * 0.8; // (how it moves as z grows)
+  f0.dx += drift * gz.x;
+  f0.dy += drift * gz.y;
+  let turn = 1.8 * eo(tp / 3.4);
+  let f = coiled(f0, 2.2 * z, 2.2 * gz, turn * z + select(0., 3., into), turn * gz, select(0., 2.8, into));
+  let fo = folds(f, tp, te);
+  let gl = fo.go * te;
+  let fold = f0.g * 0.35 + fo.g - gl / (length(gl) + fo.w) * 0.8;
+  let at = lamped(fold, L);
+  let low = max(dot(normalize(vec3f(-fold, 1.)), normalize(vec3f(-L.xy, 1.62))), 0.);
+  let glow = select(exp(-max(far - 1., 0.)), 0.4, into);
+  let front = mix(0.4, 7., win(t, 1.45, 2.45));
+  let wave = exp(-sq((far - front) / 0.7)) * smoothstep(1.45, 1.65, t) * (1. - smoothstep(2.1, 2.5, t));
+  // (at first only what light the threads still about the disc throw on it, the rest in the dark; lit where the wave has been)
+  let day = select(max(1.2 * exp(-max(far - reeled(t), 0.) * 1.1), smoothstep(front + 0.9, front - 0.9, far)) * 0.8 + 0.2, 1., into || t > 2.6);
+  let lamp = 0.30 + exp(-d2((x - vec2f(0.1, 0.35)) * vec2f(0.30, 0.42)));
+  let lit = fo.op.y * (shine(at.x, 30., fo.w) * 0.75 + at.y * 0.2 + shine(low, 12., fo.w) * 0.38) * ((0.75 + 1.45 * glow) * day + 1.3 * wave);
+  // (darker close under the record and in its shadow, which turns with the lamp)
+  var dark = 1.;
+  if (!into) {
+    dark = 1. - 0.7 * exp(-max(own, 0.) / (86. * px)) * smoothstep(1.65, 2.3, t);
+    if (t > 1.9) { dark *= 1. - 0.7 * smoothstep(34., -20., outline(r + L.xy * 34.)) * smoothstep(1.9, 2.6, t); }
+  }
+  // (gold threads in the creases of the fine folds; a haze on the largest ones' ridges; the last of the record's glow
+  // lying on the folds under its drop)
+  let mo = n(x * 2.3 + vec2f(t * 0.9, -t * 0.6)); // (its heat is never even)
+  let crease = (exp(-fo.v / big / 1.1) * 1.6 + exp(-fo.v / big / 5.) * 0.5) * smoothstep(0.35, 0.8, fo.o) * smoothstep(0.5, 0.85, mo);
+  let haze = exp(-max(1.03 - fo.o, 0.) / max(length(gl), 0.003) / (26. * big)) * 0.22;
+  var last = 0.;
+  if (!into) {
+    last = exp(-sq((r.x - 285.) / 330.) - max(r.y - PIC.y, 0.) / 340.) * smoothstep(960., 1130., r.y) * smoothstep(1.8, 2.6, t)
+      * (0.10 + fo.op.x * (0.45 + 2.2 * shine(at.x, 14., fo.w)));
+  }
+  var o: Pool;
+  o.c = (GROUND + 1. - exp(-(SATIN * lit + HOT2 * lit * lit))) * dark;
+  o.hot = ((crest(at.x, fo.w, 3.) * fo.op.x * (1. + 0.8 * wave) + crease * 2.4 * (0.3 + glow + 1.5 * wave)) * lamp * dark + haze) * day * smoothstep(1.28, 1.7, t) + last;
+  o.op = fo.op.x;
+  o.sheen = shine(at.x, 14., fo.w);
+  return o;
+}
+
+// (a ring drawn round by the last thread to come to it: d how far from its line (px), x from its middle, u of it drawn
+// from an angle, its tip hot)
+fn closing(d: f32, x: vec2f, from_: f32, u: f32, w: f32) -> f32 {
+  let a = fract((atan2(x.y, x.x) - from_) / TAU);
+  let v = u * 1.07; // (on past where it began, which fades in: no seam)
+  let on = mix(smoothstep(v + 0.01, v - 0.01, a + 1.), smoothstep(v + 0.01, v - 0.01, a), smoothstep(0., 0.05, a)) * step(0.001, u);
+  let at = (fract(a - v + 0.5) - 0.5) * 26.;
+  let tip = exp(-at * at) * smoothstep(0., 0.1, u) * (1. - smoothstep(0.9, 1., u));
+  let dd = d * d / (w * w);
+  return exp(-dd * 1.4) * 1.6 * (on + tip * 3.) + exp(-d / (3. * w)) * 0.25 * on + exp(-dd * 0.1) * 0.6 * tip;
+}
+
+// (how far ahead of the others the colour is in groove i, at an angle)
+fn soak(a: f32, i: f32) -> f32 {
+  let k = hl(vec2f(i, 5.)) * TAU;
+  return 0.075 * sin(a * 2. + k * 3.) + 0.05 * sin(a * 3. - k * 7.) + 0.035 * sin(a * 7. + k * 11.);
+}
+
+// (its drips: each as long as c.x, between the columns c.y and c.z of its picture; how far down they've run, how far r is
+// from one)
+fn runs(len: f32, t: f32) -> f32 { return eio(win(t, 1.55 + 0.15 * (1. - len / 328.), 2.5)); }
+fn drip(r: vec2f, c: vec3f, t: f32) -> f32 {
+  let x = clamp(r.x, c.y, c.z);
+  let y = r.y + (c.x + 48.) * (1. - runs(c.x, t)) - 712. - c.x;
+  return outline(vec2f(x, 712. + c.x + min(y, 0.))) + max(y, 0.) + abs(r.x - x);
+}
+fn column(x: f32, between: f32) -> vec3f {
+  let c = select(select(vec3f(82., 90., 183.), vec3f(213., 183., between), x > 183.), vec3f(328., between, 348.), x > between);
+  return select(select(c, vec3f(141., 348., 428.), x > 348.), vec3f(31., 428., 520.), x > 428.);
 }
 
 fn record(fp: vec2f, t: f32) -> vec3f {
@@ -137,79 +423,156 @@ fn record(fp: vec2f, t: f32) -> vec3f {
   // the ground: the palette's dark, a little lighter in its middle, its own colour at the very edges
   var c = mix(GROUND0, GROUND1, exp(-d2(p * vec2f(0.7, 1.0)) * 2.4));
   c = mix(c, EDGE, smoothstep(0.42, 1.0, length(p * vec2f(0.56, 1.0))));
-  // the record's place: its corner on whole pixels, a pixel of its picture on each of the screen's — crisp; the flare: we
-  // go into its hole, which comes to the middle of the window
+  // the record's place: its corner on whole pixels; its disc in the window's middle and nearer us till it melts; the
+  // flare: we go into its hole, which comes to the middle of the window
   let flare = win(t, 3.1, 3.72);
   let k = exp(3.2 * pow(flare, 1.8));
   let u = g.c1.w;
   let o = floor((g.res - g.c1.xy) * 0.5);
   let eye = o + HOLE * u;
-  let q = eye + (fp - mix(eye, g.res * 0.5, eio(flare))) / k;
-  let r = (q - o) / u;
-  let px = u * k;
-  let lw = max(2., g.c1.y / 240.);
-  // its line: the ring at first; then it melts down into the drips and the drop, evenly — a drip as far down as `reach`
-  let own = outline(r);
-  let reach = 900. * eio(win(t, 1.0, 1.95));
-  let s = mix(oval(r - RING, RAX), own, mix(reach / (reach + 24.), 1., smoothstep(780., 900., reach))) * px;
-  let d = s / max(length(vec2f(dpdx(s), dpdy(s))), 0.3); // (as wide a line where the two shapes pull apart)
-  let whole = eio(win(t, 0.95, 1.3)); // (once the arcs have made it)
-  let inside = smoothstep(1.2, -1.2, d) * whole;
-  c *= 1. - 0.30 * inside;
-  // poured in from its top: `front` how far down
-  let pour = eio(win(t, 1.4, 2.45));
-  let y = r.y + 13. * sin(r.x * 0.021 + t * 3.1) + 8. * sin(r.x * 0.047 - t * 4.3);
-  let front = mix(-60., 1190., pour);
-  let full = smoothstep(4., -4., y - front);
-  let pouring = smoothstep(0., 0.05, pour) * (1. - smoothstep(0.93, 1., pour));
-  let near = max(front - y, 0.);
-  // (where it's poured, as `full` but softly, and only once it pours: its line's glow reaches far, and a hard edge there
-  // was a faint wavy line through it, above the ring before it poured and between the drips as it did)
-  let poured = smoothstep(40., -40., y - front) * smoothstep(0., 0.05, pour);
-  // its glow behind it, close to it and farther out, coming down with it
-  let away = max(own, 0.) / px * u;
-  c += (HALO0 * exp(-away / 40.) * 0.42 + HALO1 * exp(-away / 150.) * 0.50) * smoothstep(0., 0.2, pour) * smoothstep(200., -80., r.y - front) * (1. - flare);
-  // the record itself, white-hot right behind the front and cooling into its own colours; then a shine passing over it
-  let uv = (q - o) / g.c1.xy;
-  let in_it = all(uv > vec2f(0.)) && all(uv < vec2f(1.));
-  let pic = textureSampleLevel(ta, smp, uv, 0.) * select(0., 1., in_it) * g.c1.z * full * (1. - eio(win(flare, 0.35, 0.9)));
-  let hot = heat((exp(-near / 9.) * 10. + exp(-near / 60.) * 2.) * pouring);
-  let shine = exp(-pow((r.x + r.y * 0.45 - mix(-260., 1360., eio(win(t, 2.4, 3.1)))) / 60., 2.)) * 0.28;
-  c = c * (1. - pic.a) + pic.rgb + (hot + SHINE * shine) * pic.a;
-  // everything drawn in light, as heat — summed, then coloured once: hotter where lines meet
-  // (the light of what's coming, on the glass under it)
-  var e = exp(-max(y - front, 0.) / 80.) * inside * (1. - full) * pouring * 1.2;
-  // its lines, thinner: the label's ring, the hole's, two grooves, drawn round one after another; as the record's poured
-  // over them, a flash of heat where the front passes, then cooling into its own rings there
-  let thin = lw * 0.7;
-  let lines = drawn(r, LABEL_AT, LABEL, 2.6, eio(win(t, 0.35, 1.15)), px, thin) * 0.8 + drawn(r, SPINDLE_AT, SPINDLE, 5.0, eio(win(t, 0.6, 1.2)), px, thin) * 0.7
-    + (drawn(r, GROOVES_AT, GROOVE1, 0.9, eio(win(t, 0.5, 1.4)), px, thin) + drawn(r, GROOVES_AT, GROOVE2, 4.0, eio(win(t, 0.65, 1.55)), px, thin)) * 0.35;
-  e += lines * mix(1., 1.6 * exp(-near / 24.) + 0.25 * exp(-near / 90.), full);
-  // its line: molten, a breath of more heat as the arcs land; as the record's poured in, a flash where the front passes,
-  // then cooled to the record's own edge; then gone
-  let land = 1. + 0.5 * exp(-pow((t - 1.2) / 0.1, 2.));
-  let rim = (line_core(abs(d), lw) * 4. + line_glow(abs(s), lw)) * whole * land * (1. - eio(win(t, 2.1, 2.8)));
-  e += rim * mix(1., 0.4 + 1.4 * exp(-near / 30.), poured);
-  // the arcs sweeping in, till they're its ring
-  if (whole < 1.) {
-    let mid = o + RING * u - g.res * 0.5;
-    e += sweep(p, t, lw, vec2f(mid.x, -mid.y) / g.res.y, RAX * u / g.res.y) * 0.8 * (1. - whole);
+  let mid = o + RING * u;
+  let back = eio(win(t, 0.9, 2.4));
+  let zoom = mix(1.3, 1., back);
+  let at = mix(eye, g.res * 0.5, eio(flare));
+  let r = (eye + (mid + (fp - mix(g.res * 0.5, mid, back)) / zoom - at) / k - o) / u;
+  let px = u * k * zoom;
+  // (its hole: how far outside it (px) as it opens, whether we see through it)
+  let hd = (length((r - HOLE) / vec2f(0.9, 1.)) - 5. - 165. * eio(win(flare, 0.15, 0.92))) * px;
+  let into = flare > 0. && hd < 0.;
+  let lw = max(1.1, g.c1.y / 708.);
+  let big = max(g.c1.y / 777., 0.5); // (its light reaches as far for its size, whatever that is)
+  // the disc's own coordinates, its rim 1 and its label's middle its own: round at first, its lower half sagging as it
+  // melts till it's the record's shape (worked out from its outline: 7 of its pixels off at most)
+  let sag = eio(win(t, 1.25, 2.3));
+  let far = length((r - RING) / RAX);
+  var X = (r - RING - vec2f(18.2, -0.4) * (1. - min(far, 1.))) / RAX;
+  let y2 = max(X.y, 0.) * max(X.y, 0.);
+  let low = y2 * y2 / (y2 * y2 + 1.6);
+  X.y -= 0.364 * low * sag;
+  var rho = length(X);
+  if (sag > 0.) {
+    let off = max(far - 1., 0.) * 2.5;
+    let nx = 2. + 1.72 * sag * pow(low, 0.66) / (1. + off * off);
+    rho = pow(pow(abs(X.x), nx) + pow(abs(X.y), nx), 1. / nx);
   }
-  // molten, never even: hotter and cooler places moving along it
-  e *= 0.8 + 0.45 * n(r * 0.03 + vec2f(t * 1.1, -t * 0.7));
-  // sparks off it as it melts and pours, near it (only then: none drawn for nothing before or after)
-  if (EMBERS > 0. && t > 1. && t < 2.8) {
-    e += embers(fp, t) * exp(-abs(s) / (9. * lw)) * smoothstep(1.0, 1.3, t) * (1. - smoothstep(2.3, 2.8, t)) * (1. - flare);
+  let y1 = r.y + 172. * low * (1. - sag);
+  let R = 313. * px;
+  let body = (rho - 1.) * 313.;
+  var rim = body;
+  var od = 1e3;
+  var hang = 1e3;
+  var len = 0.;
+  var rd = r;
+  let settled = t >= 2.55; // (all of it where it stays: as its outline is)
+  if (t > 1.25 && !settled) {
+    if (rho > 0.75 && rho < 1.4 && y1 < 680.) { rim = mix(body, outline(vec2f(r.x, y1)), smoothstep(0.75, 1., rho) * sag * (1. - smoothstep(480., 680., y1))); }
+    if (y1 > 640.) {
+      // its drips run down out of it, the longest first; its drop let go by that one, slowing to where it hangs
+      let between = 247. + 17. * smoothstep(1.95, 2.25, t) * (1. - smoothstep(780., 880., y1));
+      let col = column(r.x, between);
+      len = col.x;
+      let held = 1. - eio(win(t, 2.0, 2.55));
+      rd = vec2f(r.x - 16. * held, y1 + (83. + 376. * (1. - eio(win(t, 1.55, 2.5)))) * held);
+      od = outline(vec2f(rd.x, max(rd.y, 1046.))) + max(1046. - rd.y, 0.);
+      let ry = vec2f(r.x, y1);
+      hang = min(drip(ry, col, t), drip(ry, column(select(col.z + 1., col.y - 1., r.x - col.y < col.z - r.x), between), t));
+      let over = max(716. - y1, 0.);
+      rim = melt(rim, min(hang, od) + 0.03 * over * over, 26.);
+    }
   }
-  c += heat(e);
-  // the flare: we go into it, and its heat is all about us — hottest in the middle, where its hole was, the palette's
-  // deepest red at the edges, slowly stirring; never a white screen
-  let fv = eio(win(t, 3.15, 3.65));
-  if (fv > 0.) {
-    let w = fbm(p * 2.2 + vec2f(-t, t * 0.4) * 0.3 + 7.7);
-    let middle = exp(-d2(p * vec2f(0.75, 1.1)) * 3.);
-    c = mix(c, c * FLARE_MUL, fv * 0.75);
-    c += heat(fv * (FLARE_E + FLARE_E2 * middle * eio(win(t, 3.4, 3.66))) * (0.45 + 1.1 * w));
+  if (t > 2.3) { rim = mix(rim, mix(body, outline(r), smoothstep(0.75, 1., rho)), eio(win(t, 2.3, 2.55))); }
+  // the lamp, going round it once and slowing to where the record's own light lies
+  let la = 1.033 - 6.34 * pow(1. - win(t, 0., 3.1), 2.);
+  let L = vec2f(cos(la), sin(la));
+  let up = vec2f(dpdx(rho), dpdy(rho));
+  let wl = abs(dot(up, L)) / max(length(up), 1e-6);
+  let Xr = X * (rho / max(length(X), 1e-4));
+  let fix = (rim - body) / 313. * select(smoothstep(40., 0., rim) * smoothstep(640., 600., y1), 1., rim < 0.);
+  let Xx = dpdx(Xr);
+  let Xy = dpdy(Xr);
+  let fixed = vec3f(fix, dpdx(fix), dpdy(fix));
+  let own = rim * px;
+  let sl = vec2f(dpdx(own), dpdy(own));
+  var e = 0.;
+  if (t < 2.6) { e = sweep(Xr, Xx, Xy, fixed, t, g.res * 0.5 / R, L, lw); }
+  // the disc dark under its grooves; round it, where the threads are gone, the pool
+  let there = eio(win(t, 1.0, 1.9));
+  let inside = smoothstep(1., -1., own);
+  c *= 1. - 0.75 * there * inside;
+  e *= 1.6 * smoothstep(0., 0.12, t);
+  let bare = select(smoothstep(0.9, 1.35, far / reeled(t)) * smoothstep(1.3, 1.6, t), 1., into);
+  var pl = Pool(vec3f(0.), 0., 0., 0.);
+  if (bare > 0.004 && (into || own > -3.)) {
+    let te = select(1. / (UNIT * px), mix(1.5, 0.75, flare) / (UNIT * u), into); // (one px of the screen, in its measure)
+    pl = pool(select((r - HOLE) / UNIT, (fp - at) * te, into), te, select(t, 0.12 + 0.45 * (t - 3.1), into), into, far, (r - RING) / RAX, own, r, px, normalize(vec3f(-L * 0.83, 0.62)), big, t);
+    let s = bare * (1. - select(inside, 0., settled));
+    c = mix(c, pl.c, s);
+    e += pl.hot * s;
+  }
+  // (down a drip only the outermost of them: its middle is dark)
+  e *= 1. - eio(win(t, 1.5, 1.8)) * smoothstep(672., 692., y1) * smoothstep(-7., -13., rim);
+  // the last threads: the rim's, the label's ring, the hole's
+  if (t > 1.25 && t < 2.5) {
+    let lit = pow(wl, 4.);
+    if (abs(rim) * px < 18. * lw) { e += closing(abs(rim) * px, X, 2.2, eio(win(t, 1.45, 1.95)), lw) * (0.35 + 1.1 * lit) * (1. - eio(win(t, 2.0, 2.5))); }
+    if (rho < 0.5) {
+      let lx = (r - LABEL_AT) / LABEL;
+      let hx = (r - SPINDLE_AT) / SPINDLE;
+      let two = closing(abs(length(lx) - 1.) * 101. * px, lx, 5.0, eio(win(t, 1.25, 1.65)), lw)
+        + closing(abs(length(hx) - 1.) * 18. * px, hx, 1.0, eio(win(t, 1.4, 1.7)), lw);
+      e += two * (0.6 + 1.8 * lit) * (1. - eio(win(t, 1.8, 2.2)));
+    }
+  }
+  if (t > 1.5 && rim < 6. && !into) {
+    // its colours soak out from its hole along its grooves, each its own way ahead or behind, then down its drips
+    let rm = vec2f(r.x, y1 + (len + 48.) * (1. - runs(len, t)) * (1. - exp(-pow(max(y1 - 690., 0.) / 25., 2.))));
+    let gv = rho * 58.2;
+    let gw = R / 58.2;
+    let ga = clamp(0.5 + (fract(gv) - 1.) * gw, 0., 0.5) - clamp(0.5 - fract(gv) * gw, 0., 0.5);
+    let ang = atan2(X.y, X.x);
+    let ahead = mix(soak(ang, floor(gv)), soak(ang, floor(gv) + sign(ga)), abs(ga)) * smoothstep(0.30, 0.45, rho);
+    let behind = 2.415 * eio(win(t, 1.55, 2.45)) - 0.14 - select(rho, 1. + (rm.y - 700.) / 400., rm.y > 700.)
+      + select(ahead, 0.05 * sin(r.x * 0.62) + 0.05 * sin(r.x * 0.27 + 1.), y1 > 700.);
+    let in_it = all(rm > vec2f(0.)) && all(rm < vec2f(PIC.x, select(718. + len, PIC.y, settled)));
+    var pic = textureSampleLevel(ta, smp, rm / PIC, 0.) * select(0., 1., in_it);
+    if (od < 4. && rd.y < PIC.y) {
+      let drop = textureSampleLevel(ta, smp, rd / PIC, 0.) * smoothstep(-8., 0., hang);
+      pic = pic * (1. - drop.a) + drop;
+    }
+    pic *= g.c1.z * smoothstep(6., 3., rim) * smoothstep(0., 0.05, behind);
+    if (flare > 0.) {
+      // (in the dive, drawn out from the hole as far as it grows while a frame is up)
+      pic = vec4f(0.);
+      let st = (HOLE - r) * 0.007 * pow(flare, 0.8);
+      for (var i = 0; i < 6 + i32(g.f.y); i++) { pic += picture(r + st * f32(i)); }
+      pic *= g.c1.z / 6.;
+    }
+    // (wet at their edge: dark, the threads still glowing through)
+    let wet = exp(-max(behind, 0.) / 0.10) * (1. - eio(win(t, 2.3, 2.6)));
+    // the lamp's two wedges turning over it
+    let lamp = pow(wl, 16.) * (0.75 + 0.25 * cos(gv * TAU)) * smoothstep(0.335, 0.36, rho) * (1. - smoothstep(0.94, 0.985, rho))
+      * eio(win(t, 1.9, 2.3)) * (1. - eio(win(t, 2.75, 3.2)));
+    c = c * (1. - pic.a) + pic.rgb * (1. - 0.6 * wet) + SHINE * lamp * pic.a * 0.34;
+    e *= 1. - pic.a * (1. - wet * 0.9);
+    // a light sliding down each drip, on the side that faces the lamp
+    e += exp(-sq((rm.y - mix(660., 1230., eio(win(t, 1.95, 3.05)))) / 40.)) * smoothstep(700., 740., rm.y) * smoothstep(1.95, 2.1, t)
+      * exp(-sq((own / big + 5.) / 3.)) * max(-sl.x / max(length(sl), 1e-3), 0.) * inside * 6.;
+  }
+  c = 1. - (1. - c) * (1. - heat(e));
+  // the dive: the record lit by what's through its hole, whose edge is hot; through it, its heat all about us, never white
+  if (flare > 0.) {
+    var h = line_heat(abs(hd), 3. * big) * smoothstep(0., 0.3, flare);
+    if (into) {
+      let middle = exp(-d2(p * vec2f(0.75, 1.1)) * 3.);
+      h += eio(win(t, 3.15, 3.65)) * (FLARE_E + FLARE_E2 * middle * eio(win(t, 3.4, 3.66))) * (0.25 + 1.3 * pl.op * (0.3 + pl.sheen));
+      c *= mix(vec3f(1.), vec3f(1., 0.35, 0.2), smoothstep(3.54, 3.70, t));
+    } else {
+      let near = smoothstep(0.2, 0.75, flare);
+      let by = exp(-hd / (0.12 * g.res.y));
+      c *= mix(vec3f(1.), FLARE_MUL * (0.22 + 1.1 * by), near) + vec3f(0.5, 0.3, 0.1) * by * smoothstep(0.05, 0.3, flare);
+      h += near * (0.04 + exp(-hd / (0.032 * g.res.y)));
+    }
+    c = 1. - (1. - c) * (1. - heat(h));
   }
   return c;
 }
@@ -447,8 +810,8 @@ fn seen_as(c0: vec3f, fp: vec2f, t: f32, alpha: f32, top: vec3f) -> vec4f {
 
 // ---------- its palettes ----------
 // Each the film's every colour, made from the logo's own (intro.rs plays the first; a test's --intro-palette another).
-// Act 1: its ground (at the edges, in its middle, at the very edges of the window), its heat (HOT, HOT2: see heat), how
-// many sparks fly (EMBERS), the record's glow close and farther out, its shine; the flare: the record as we go in, its
+// Act 1: its ground (at the edges, in its middle, at the very edges of the window), its heat (HOT, HOT2: see heat), the
+// record's warmth on the silk behind it, the lamp's light on it; the flare: the record as we go in, its
 // heat at the edges and in the middle (FLARE_E, FLARE_E2: heat, as the lines'). Act 2 by night: its space, its depth,
 // its floor, the air over the floor, the floor's light at its corners and in its middle, its walls, along its horizon,
 // the beams low at the sides and high, the stars (most and a few), the glass's body, its faces' light at their tops and
@@ -460,14 +823,13 @@ fn seen_as(c0: vec3f, fp: vec2f, t: f32, alpha: f32, top: vec3f) -> vec4f {
 // its glossy floor's tint (the light it holds, deepened).
 
 //# molten
+const GROUND = vec3f(0.0084, 0.0028, 0.0035);
+const SATIN = vec3f(1.0, 0.034, 0.040);
 const GROUND0 = vec3f(0.024, 0.008, 0.010);
 const GROUND1 = vec3f(0.060, 0.016, 0.019);
 const EDGE = vec3f(0.012, 0.004, 0.006);
 const HOT = vec3f(1.0, 0.06, 0.045);
 const HOT2 = vec3f(0.0, 0.045, 0.012);
-const EMBERS = 0.20;
-const HALO0 = vec3f(0.66, 0.08, 0.05);
-const HALO1 = vec3f(0.30, 0.03, 0.035);
 const SHINE = vec3f(1.0, 0.90, 0.78);
 const FLARE_MUL = vec3f(1.0, 0.55, 0.42);
 const FLARE_E = 0.3;
@@ -523,14 +885,13 @@ const DAY_UNDER1 = vec3f(0.95, 0.56, 0.40);
 const FLOOR_TINT = vec3f(1.0, 0.62, 0.66);
 
 //# garnet
+const GROUND = vec3f(0.0091, 0.0021, 0.0046);
+const SATIN = vec3f(1.0, 0.020, 0.072);
 const GROUND0 = vec3f(0.026, 0.006, 0.013);
 const GROUND1 = vec3f(0.068, 0.014, 0.030);
 const EDGE = vec3f(0.013, 0.003, 0.008);
 const HOT = vec3f(1.0, 0.035, 0.085);
 const HOT2 = vec3f(0.0, 0.035, 0.030);
-const EMBERS = 0.0;
-const HALO0 = vec3f(0.62, 0.05, 0.14);
-const HALO1 = vec3f(0.28, 0.02, 0.08);
 const SHINE = vec3f(1.0, 0.88, 0.90);
 const FLARE_MUL = vec3f(1.0, 0.50, 0.62);
 const FLARE_E = 0.3;
@@ -586,14 +947,13 @@ const DAY_UNDER1 = vec3f(0.95, 0.56, 0.64);
 const FLOOR_TINT = vec3f(1.0, 1.0, 1.0);
 
 //# eclipse
+const GROUND = vec3f(0.0035, 0.0028, 0.0035);
+const SATIN = vec3f(1.0, 0.022, 0.034);
 const GROUND0 = vec3f(0.010, 0.008, 0.010);
 const GROUND1 = vec3f(0.036, 0.012, 0.015);
 const EDGE = vec3f(0.016, 0.021, 0.029);
 const HOT = vec3f(1.0, 0.03, 0.04);
 const HOT2 = vec3f(0.0, 0.06, 0.07);
-const EMBERS = 0.10;
-const HALO0 = vec3f(0.66, 0.03, 0.05);
-const HALO1 = vec3f(0.22, 0.015, 0.025);
 const SHINE = vec3f(0.92, 0.95, 1.0);
 const FLARE_MUL = vec3f(1.0, 0.40, 0.42);
 const FLARE_E = 0.3;

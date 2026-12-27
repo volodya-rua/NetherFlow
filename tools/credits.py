@@ -33,6 +33,8 @@ EXTRA = {
     # monochrome_emoji_fonts, not turned on)
     "epaint_default_fonts": ["fonts/Hack-Regular.txt", "fonts/UFL.txt", "fonts/emoji-icon-font-mit-license.txt"],
 }
+# (assembly built in on one platform only, Cargo.toml's "asm", with names its package's LICENSE doesn't carry)
+BUILT_IN = {("linux", "rav1d"): ["rav1d-asm.txt"]}
 # a crate whose licence names more than the app builds in of it: what it's used under as built (its EXTRA texts beside
 # that), and why
 AS_BUILT = {
@@ -185,7 +187,8 @@ def write(platform, crates):
             missing.append(c)
             rows.append(f"{c} · {c.expr or 'no licence named'} · NO LICENCE TEXT FOUND")
             continue
-        texts = [(lid, t) for lid, ts, _ in got for t in ts] + [(" AND ".join(sorted(kinds(t))) or "its own words on its licences", t) for t in c.extra]
+        texts = [(lid, t) for lid, ts, _ in got for t in ts] + [(" AND ".join(sorted(kinds(t))) or "its own words on its licences", t)
+                                                     for t in c.extra + [(OUT / n).read_text(encoding="utf-8") for n in BUILT_IN.get((platform, c.name), [])]]
         gs = {}
         for lid, t in texts:
             g = groups.setdefault(norm(t), [lid, t.strip("\n"), []])

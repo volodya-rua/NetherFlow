@@ -6,7 +6,7 @@ T=$SAFE_T/safe
 mkdir -p "$T"
 # an imported list's record broken in the store (its covers still to get a word, not an object: edited by hand, or an
 # older app's), the list imported again: it says what's new in it (it fell over — the record written into)
-go "import:https://open.spotify.com/playlist/roadsongs0000000000000,look,look,look,look" 3.5 'bridge said Imported Road songs: 30 songs, ready to play'
+go "import:https://open.spotify.com/playlist/roadsongs0000000000000,look,look,look,look" 3.5 'bridge said Road songs: 30 of 30 songs are in'
 python - "$T/p/store.json" <<'EOF'
 import json, sys
 s = json.load(open(sys.argv[1], encoding="utf-8"))

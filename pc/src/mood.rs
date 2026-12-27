@@ -81,8 +81,8 @@ fn now_hm() -> (i64, u32) {
             return (crate::explore::local_now().0, m);
         }
     }
-    // ponytail: the world's clock (UTC) where Windows' isn't asked
-    let s = crate::epoch_ms() / 1000;
+    // (elsewhere the clock where the person is — a phone's, a TV's, Linux's: local_ms)
+    let s = crate::local_ms() / 1000;
     ((s / 86400) as i64, (s / 60 % 1440) as u32)
 }
 
@@ -226,6 +226,8 @@ impl App {
                 (m.until, m.song, m.drift) = (None, false, "Off".into());
                 if self.playing {
                     self.act(ctx, Act::Toggle);
+                } else {
+                    self.radio_act(ctx, crate::radio::Act::Stay); // (a song waited for just then: it doesn't start by itself in the night)
                 }
                 self.eq.mood.hold = Some(now + Duration::from_millis(1000));
                 self.say("Drift off: paused");
@@ -242,6 +244,10 @@ impl App {
                 (m.hold, snap) = (None, !self.playing);
             }
         }
+        // (a fade under way on a phone, out of sight too: its steps ten a second, as before)
+        if d > 0. && d < 1. && crate::phone::on() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         let v = json!({ "op": "mood", "dream": self.eq_choice("Dream mode"), "drift": (d * 500.).round() / 500., "profile": self.eq_choice("Audio profile"), "tune": self.profile_tune(), "snap": snap });
         let (msg, quiet) = (v.to_string(), d == 0. && !snap && v["dream"] == "Off" && v["profile"] == "Off");
         let m = &mut self.eq.mood;
@@ -249,6 +255,16 @@ impl App {
             (m.line, m.sent) = (msg.clone(), msg);
             self.eng.send(v);
         }
+        // (paused, the sound's output rests after a minute, and the computer can sleep — never with Wake up set: its
+        // running is what keeps the computer awake for it —, nor while songs are being saved, a mix crosses, a TV plays or
+        // is looked for, others listen along, or the sound goes where it's slow to come back: a phone's Bluetooth, a TV's
+        // HDMI. Nor while a song or a download is waited for: the computer, asleep, would never carry on with it — not a
+        // phone, whose processor it'd keep running all night offline: the connection's return wakes that one)
+        use crate::people::together::Role;
+        let alone = self.people.tg.role == Role::Off && self.people.tg.coming == Role::Off;
+        let waits = !crate::phone::on() && (self.radio_waiting() || self.saved.waits());
+        let busy = self.playing || mixing || waits || self.saved.coming() || self.casting() || self.cast.looking || !self.phone.own.bt.is_empty() || crate::phone::tv();
+        self.eng.rest(alone && !busy && self.wake_at().is_none());
     }
 }
 
@@ -275,6 +291,13 @@ mod tests {
         assert_eq!(minutes("45 min"), Some(45.));
         assert_eq!(minutes("0.5 min"), Some(0.5));
         assert_eq!(minutes("End of song"), None);
+    }
+
+    // Wake up's minute is of the clock where the person is, as the app's other times (off Windows it was Greenwich's)
+    #[test]
+    fn the_minute_is_of_the_clock_here() {
+        let (was, (day, min), is) = (crate::explore::local_now(), now_hm(), crate::explore::local_now());
+        assert!([was, is].contains(&(day, min / 60)));
     }
 
     // Your own: any time of day, any number of minutes — kept as typed, read back the same

@@ -44,7 +44,7 @@ impl App {
             let s = |x: Option<f64>, w: &str| x.map_or(format!("{w} here"), |x| format!("{w} {}", long(x)));
             let (go, end, stop) = (self.tap(Act::Radio(radio::Act::PartStart)), self.tap(Act::Radio(radio::Act::PartEnd)), self.tap(Act::Radio(radio::Act::Part(false))));
             let items = vec![btn(&s(a, "Start"), "PLAY", go), btn(&s(b, "End"), "REPEAT", end), btn("Stop", "X", stop)];
-            return Some(json!({ "key": "part", "t": "Repeat a part", "s": "Tap Start where it begins, End where it ends", "blocks": [btns(items)] }));
+            return Some(json!({ "key": "part", "t": "Repeat a part", "s": crate::phone::or_tv("Tap Start where it begins, End where it ends", "Press Start where it begins, End where it ends"), "blocks": [btns(items)] }));
         }
         None
     }
@@ -64,15 +64,19 @@ impl App {
         if d > 0. {
             b.push(json!({ "k": "meter", "t": format!("{} | {}", long(t), long(d)), "v": (t / d).clamp(0., 1.) }));
         }
-        let (prev, play, next) = (self.tap(Act::Prev), self.tap(Act::Toggle), self.tap(Act::Next));
-        b.push(btns(vec![btn("Previous", "PREV", prev), json!({ "t": if self.playing { "Pause" } else { "Play" }, "icon": if self.playing { "PAUSE" } else { "PLAY" }, "do": play, "main": true }), btn("Next", "NEXT", next)]));
+        let hold = self.radio_waiting(); // (a song starts by itself: the button pauses that, as the player's)
+        let (prev, play, next) = (self.tap(Act::Prev), self.tap(if hold { Act::Radio(crate::radio::Act::Stay) } else { Act::Toggle }), self.tap(Act::Next));
+        let pause = self.playing || hold;
+        b.push(btns(vec![btn("Previous", "PREV", prev), json!({ "t": if pause { "Pause" } else { "Play" }, "icon": if pause { "PAUSE" } else { "PLAY" }, "do": play, "main": true }), btn("Next", "NEXT", next)]));
         let jump = self.jump();
         let liked = cur.as_ref().is_some_and(|c| c.ep.is_empty() && self.lib.is_liked(&c.id));
         let mut small = vec![btn(&format!("Back {jump} s"), "PREV", self.tap(Act::Skip(-(jump as f64))))];
         if cur.as_ref().is_some_and(|c| c.ep.is_empty()) {
             small.push(btn(if liked { "Liked" } else { "Like" }, if liked { "HEART_ON" } else { "HEART" }, self.tap(Act::Like)));
         }
-        small.push(btn("Speak", "MIC", self.tap(Act::Voice(crate::voice::Act::Mic))));
+        if !crate::phone::DEAF.load(std::sync::atomic::Ordering::Relaxed) {
+            small.push(btn("Speak", "MIC", self.tap(Act::Voice(crate::voice::Act::Mic))));
+        }
         small.push(btn(&format!("Forward {jump} s"), "NEXT", self.tap(Act::Skip(jump as f64))));
         b.push(btns(small));
         if let Some(n) = self.drive_next() {

@@ -31,9 +31,9 @@ const LIVE: bool = false;
 const GET: &str = "Get | 52 MB"; // (its size, as the page rounds it: checked below)
 const STEP: u64 = 4 << 20; // (asked for 4 MB at a time)
 
-// the AI's parts (the page's AI_SR, AI_SEG, AI_N): 524288 samples at 44.1 kHz each, the first 4096 before its start
+// the AI's parts (../sound: AI_SR, AI_SEG, AI_N): 131072 samples at 44.1 kHz each, the first begun 4096 before the song
 const SR: f64 = 44100.;
-const SEG: f64 = 524288.;
+const SEG: f64 = 131072.;
 const N: f64 = 4096.;
 fn part_at(t: f64) -> i64 {
     ((t * SR + N) / SEG).floor() as i64
@@ -93,7 +93,6 @@ pub struct State {
     song: Option<String>, // (the song the AI's making, by its id)
     parts: HashSet<i64>,
     total: i64,
-    got: f64,
     ai: bool, // (the engine told to play the AI's version — the page's rust.ai — and with how much of the voice)
     ai_voice: f64,
     net: String,
@@ -191,7 +190,7 @@ impl App {
                 self.eng.send(m);
                 self.sing.nets = Nets::Handed;
                 match self.sing.song.clone() {
-                    Some(s) => self.eng.send(json!({ "op": "ai-song", "id": 0, "song": s, "from": self.sing_from() })),
+                    Some(s) => self.eng.send(json!({ "op": "ai-song", "id": 0, "song": s, "from": self.sing_from().unwrap_or(0) })),
                     None => self.eng.send(json!({ "op": "ai-stop" })), // (Sing off meanwhile: its program not left running)
                 }
             }
@@ -207,14 +206,7 @@ impl App {
                 self.sing.net = v["net"].as_str().unwrap_or("").to_string();
                 self.note(format!("sing ai-net {} | {}", self.sing.net, v["msg"].as_str().unwrap_or("-")));
             }
-            "ai-total" | "ai-got" if this => {
-                if let Some(n) = v["total"].as_i64() {
-                    self.sing.total = n;
-                }
-                if let Some(f) = v["f"].as_f64() {
-                    self.sing.got = f;
-                }
-            }
+            "ai-total" if this => self.sing.total = v["total"].as_i64().unwrap_or(0),
             "ai-gpu" => self.note(format!("sing ai-gpu {}", v)),
             "ai-part" if this => {
                 self.sing.parts.insert(v["p"].as_i64().unwrap_or(-1));
@@ -289,7 +281,7 @@ impl App {
         if self.sing.song.as_ref() != Some(&cur) {
             self.sing_off();
             if self.playing {
-                (self.sing.song, self.sing.total, self.sing.got) = (Some(cur.clone()), 0, 0.);
+                (self.sing.song, self.sing.total) = (Some(cur.clone()), 0);
                 self.sing.parts.clear();
                 if self.sing.nets == Nets::Handed {
                     self.eng.send(json!({ "op": "ai-song", "id": 0, "song": cur, "from": part_at(self.clock().0).max(0) }));
@@ -302,14 +294,10 @@ impl App {
             Nets::Coming => return,
             Nets::Handed => {}
         }
-        // (the part playing not ready: the voice remover till it is, and that part next; the next one asked for 6 s ahead)
-        let t = self.clock().0 + 0.06;
-        let p = part_at(t);
-        let have = self.sing.parts.contains(&p);
-        if !have {
-            self.eng.send(json!({ "op": "ai-song", "id": 0, "song": cur, "from": p.max(0) }));
-        } else if part_start(p + 1) - t < 6. && !self.sing.parts.contains(&(p + 1)) && p + 1 < self.sing.total {
-            self.eng.send(json!({ "op": "ai-song", "id": 0, "song": cur, "from": p + 1 }));
+        // (the part playing not ready: the voice remover till it is, and that part next)
+        let have = self.sing.parts.contains(&part_at(self.clock().0 + 0.06));
+        if let Some(p) = self.sing_from().filter(|&p| self.sing.total == 0 || p < self.sing.total) {
+            self.eng.send(json!({ "op": "ai-song", "id": 0, "song": cur, "from": p }));
         }
         let v = self.sing_voice() / 100.;
         if have != self.sing.ai || v != self.sing.ai_voice {
@@ -328,10 +316,10 @@ impl App {
         }
     }
 
-    // the first part not ready, from where the song is
-    fn sing_from(&self) -> i64 {
-        let p = part_at(self.clock().0 + 0.06).max(0);
-        (p..p + 1000).find(|q| !self.sing.parts.contains(q)).unwrap_or(p)
+    // the first part not ready, from the one playing on, of those that begin within 6 s
+    fn sing_from(&self) -> Option<i64> {
+        let t = self.clock().0 + 0.06;
+        (part_at(t).max(0)..).take_while(|&p| part_start(p) - t < 6.).find(|p| !self.sing.parts.contains(p))
     }
 
     // the nets to the engine: its own copies (it deletes what it's handed once it's done with them) — Spleeter's two, and
@@ -621,7 +609,7 @@ fn ai_words(s: &State) -> String {
     }
     let n = s.parts.len() as i64;
     if s.total == 0 {
-        format!("AI: getting the song{}", if s.got > 0. { format!(" {}%", (100. * s.got).round()) } else { "…".into() })
+        "AI: getting the song…".into()
     } else if n < s.total {
         format!("AI: {}%", (100. * n as f64 / s.total as f64).round())
     } else {
@@ -767,7 +755,7 @@ mod tests {
         assert_eq!(part_at(0.), 0);
         assert_eq!(part_at(part_start(3) + 1e-6), 3);
         assert_eq!(part_at(part_start(3) - 1e-6), 2);
-        assert!((part_start(1) - 11.796).abs() < 0.001); // (a part plays for 11.9 s, the first 4096 samples before its start)
+        assert!((part_start(1) - 2.879).abs() < 0.001); // (a part plays for 3 s, the first begun 4096 samples before the song)
     }
 
     #[test]
@@ -795,8 +783,6 @@ mod tests {
         assert_eq!(ai_words(&s), "");
         s.song = Some("demo:0".into());
         assert_eq!(ai_words(&s), "AI: getting the song…");
-        s.got = 0.4;
-        assert_eq!(ai_words(&s), "AI: getting the song 40%");
         (s.total, s.parts) = (3, [0].into());
         assert_eq!(ai_words(&s), "AI: 33%");
         s.parts.extend([1, 2]);

@@ -54,6 +54,9 @@ struct Mail {
     in_pass: bool,
     woken: bool,              // (… or between two, after a rest: something came — a song's event, an answer — and wakes it)
     painted: bool,            // (… asked at once while this one was drawn: a picture of its own still to make, gfx.rs — drawn)
+    at: Option<Instant>,      // (when the last frame was begun, and the refresh it took: draw)
+    taken: u64,
+    covered: bool,            // (wholly under another app's window, as it found: draw)
 }
 fn mb() -> &'static (Mutex<Mail>, Condvar) {
     static MB: OnceLock<(Mutex<Mail>, Condvar)> = OnceLock::new();
@@ -848,7 +851,36 @@ fn resized(s: [u32; 2], wait: bool) {
     }
 }
 
-/// The screen's refreshes, counted: a frame is drawn at most once each.
+/// When the drawing thread next has something to do (None: not till it's told) — what the refreshes are counted for. Now,
+/// too, while a frame's being made and till a refresh has come after it: the first after a rest is then begun at once.
+fn wanted(m: &Mail) -> Option<Instant> {
+    if m.quit || m.in_pass || m.step > m.shown || m.ticks <= m.taken {
+        return Some(Instant::now());
+    }
+    // (out of sight, its passes are this far apart: draw's away)
+    let hold = m.at.map(|t| t + Duration::from_millis(if m.info.minimized == Some(true) { 100 } else if m.covered { 33 } else { 0 }));
+    let due = if m.new { Some(Instant::now()) } else { m.due };
+    due.map(|d| hold.map_or(d, |h| d.max(h)))
+}
+
+/// Nothing to count the refreshes for: asleep till two of them before a frame's wanted, or till something comes. (Whether
+/// it slept.)
+fn doze() -> bool {
+    let (mut m, mut slept) = (mail(), false);
+    loop {
+        let wait = match wanted(&m) {
+            Some(t) => match t.checked_duration_since(Instant::now() + Duration::from_millis(33)) {
+                Some(w) if !w.is_zero() => w,
+                _ => return slept,
+            },
+            None => Duration::from_secs(3600),
+        };
+        slept = true;
+        m = mb().1.wait_timeout(m, wait).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
+/// The screen's refreshes, counted while frames are wanted: a frame is drawn at most once each.
 fn ticks() {
     fn tick(m: &mut Mail) {
         let now = Instant::now();
@@ -858,10 +890,12 @@ fn ticks() {
         m.ticks += 1;
         m.tick_at = Some(now);
     }
-    // (as Windows' compositor makes them; one that comes back at once is no refresh — nothing was waiting)
+    // (as Windows' compositor makes them; one that comes back at once is no refresh — nothing was waiting. The first after
+    // a rest can be near: begun anywhere between two)
     std::thread::spawn(|| loop {
+        let least = Duration::from_micros(if doze() { 200 } else { 3000 });
         let t = Instant::now();
-        let real = unsafe { DwmFlush() }.is_ok() && t.elapsed() >= Duration::from_millis(3);
+        let real = unsafe { DwmFlush() }.is_ok() && t.elapsed() >= least;
         if !real {
             std::thread::sleep(Duration::from_millis(16).saturating_sub(t.elapsed()));
         }
@@ -878,18 +912,25 @@ fn ticks() {
             ring();
         }
     });
-    // (and 60 a second when they don't come: the screen asleep, where they come 4 to 8 a second, or none)
-    std::thread::spawn(|| loop {
-        std::thread::sleep(Duration::from_micros(16_667));
-        let mut m = mail();
-        if m.quit {
-            break;
-        }
-        let ago = |t: Option<Instant>, ms| t.is_none_or(|t| t.elapsed() > Duration::from_millis(ms));
-        if ago(m.flush_at, 25) && ago(m.tick_at, 12) {
-            tick(&mut m);
-            drop(m);
-            ring();
+    // (and 60 a second when they don't come: the screen asleep, where they come 4 to 8 a second, or none — looked for since
+    // the last rest's end)
+    std::thread::spawn(|| {
+        let mut since = Instant::now();
+        loop {
+            if doze() {
+                since = Instant::now();
+            }
+            std::thread::sleep(Duration::from_micros(16_667));
+            let mut m = mail();
+            if m.quit {
+                break;
+            }
+            let ago = |t: Option<Instant>, ms| t.is_none_or(|t| t.elapsed() > Duration::from_millis(ms));
+            if ago(m.flush_at, 25) && ago(m.tick_at, 12) && ago(Some(since), 25) {
+                tick(&mut m);
+                drop(m);
+                ring();
+            }
         }
     });
 }
@@ -945,6 +986,7 @@ fn draw(window: Arc<Window>, ctx: egui::Context, mut painter: egui_wgpu::winit::
             }
             at = Instant::now();
             tick = m.ticks;
+            (m.at, m.taken) = (Some(at), tick);
             let told = std::mem::take(&mut m.new);
             m.due = None;
             let (rested, woken) = (!std::mem::take(&mut m.at_once), std::mem::take(&mut m.woken));
@@ -1055,6 +1097,7 @@ fn draw(window: Arc<Window>, ctx: egui::Context, mut painter: egui_wgpu::winit::
             m.running = true;
             m.quit |= quit;
             m.in_pass = false;
+            m.covered = covered;
         }
         ring();
         // (software graphics: nothing held the frames back — shown with no wait, they were made far faster than the
@@ -1128,6 +1171,31 @@ mod tests {
         std::thread::spawn(move || cloak(HWND(raw as *mut _), false)).join().unwrap();
         assert!(!cloaked(h));
         let _ = unsafe { DestroyWindow(h) };
+    }
+
+    // the refreshes are counted only for a frame that's wanted: now while something came, a frame's made, a size waits or
+    // none has come since the last frame; at rest at the time asked for, or not at all; minimised or covered, no sooner
+    // than its next pass
+    #[test]
+    fn refreshes_are_counted_only_for_a_frame() {
+        let began = Instant::now();
+        let ms = |t: Option<Instant>| t.map(|t| t.saturating_duration_since(began).as_millis());
+        let soon = |m: &Mail| ms(wanted(m)).is_some_and(|d| d < 900);
+        let rest = |f: fn(&mut Mail)| {
+            let mut m = Mail { ticks: 8, taken: 7, at: Some(began), ..Default::default() };
+            f(&mut m);
+            m
+        };
+        assert_eq!(ms(wanted(&rest(|_| {}))), None);
+        let now: [fn(&mut Mail); 5] = [|m| m.new = true, |m| m.in_pass = true, |m| m.step = 1, |m| m.taken = 8, |m| m.quit = true];
+        assert!(now.iter().all(|f| soon(&rest(*f))));
+        let mut m = rest(|_| {});
+        m.due = Some(began + Duration::from_secs(1));
+        assert_eq!(ms(wanted(&m)), Some(1000));
+        (m.new, m.covered, m.at) = (true, true, Some(began + Duration::from_secs(9)));
+        assert_eq!(ms(wanted(&m)), Some(9033));
+        m.info.minimized = Some(true);
+        assert_eq!(ms(wanted(&m)), Some(9100));
     }
 
     // the window uncloaked once, at the first pass that drew — passes that drew nothing before it (covered, minimised)

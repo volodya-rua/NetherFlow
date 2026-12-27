@@ -43,11 +43,12 @@ grep "^   page" "$T/a/log" | tail -1 | grep -q "page Some(Playlist(" && ! grep -
 mkdir -p "$T/c"
 rm -f "$T/net.log"
 T="$T/c" go "search,type:crystal,look,look,look,look,look,look" 4.5 'found "crystal" | quick false'
-kept=$(ls "$T/c/p/covers" | wc -l) asked=$(grep "mzstatic" "$T/net.log" | sort -u | wc -l)
+pics='mzstatic\.com\|googleusercontent\.com' # (Apple's covers, YouTube Music's)
+kept=$(ls "$T/c/p/covers" | wc -l) asked=$(grep "$pics" "$T/net.log" | sort -u | wc -l)
 [ "$kept" -gt 0 ] && [ "$kept" = "$asked" ] || { echo "FAILED, run $n: $kept covers kept of the $asked asked for"; exit 1; }
 rm -f "$T/net.log"
 T="$T/c" go "search,type:crystal,look,look,look,look,look,look" 4.5 'found "crystal" | quick false'
-! grep -q "mzstatic" "$T/net.log" || { echo "FAILED, run $n: covers kept were asked for again"; grep "mzstatic" "$T/net.log"; exit 1; }
+! grep -q "$pics" "$T/net.log" || { echo "FAILED, run $n: covers kept were asked for again"; grep "$pics" "$T/net.log"; exit 1; }
 T="$T/c" go "set:Show=Cover,search,type:crystal,look,look,look,result:0,look,look,look" 5 'shows intro'
 grep -q "mzstatic.*/600x600bb.jpg" "$T/net.log" || { echo "FAILED, run $n: the Cover view's cover wasn't asked for at 600"; exit 1; }
 # which speakers: looked up as the equalizer's panel opens and every 3 s while it's open (one plugged in or out is

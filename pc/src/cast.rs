@@ -33,8 +33,8 @@ pub enum Act {
 
 /// What its threads say back: sent as `self.tx.send(crate::Msg::Cast(..))` (then `ctx.request_repaint()`), taken in cast_msg.
 pub enum Msg {
-    /// What a look found.
-    Found(Vec<Dev>),
+    /// What a look has found so far, and whether it's over.
+    Found(Vec<Dev>, bool),
     /// A device picked, reached (its session) or not: which pick it was.
     Opened(u64, Dev, Result<mpsc::Sender<Cmd>, String>),
     /// What a session's device said.
@@ -60,8 +60,8 @@ enum Src {
 /// What's played where, and what's found (index.html's cast): App.cast.
 #[derive(Default)]
 pub struct State {
-    list: Vec<Dev>,
-    looking: bool,
+    list: Vec<Dev>, // (in the order they're shown: merged)
+    pub(crate) looking: bool,
     looked_at: f64,
     note: String,
     dev: Option<Dev>,             // (the one played on)
@@ -114,7 +114,7 @@ fn media(src: Src, t: &Track, at: f64, known: &[crate::search::Yt], door: u16) -
         Src::Here => return Err("here only".into()),
         Src::Url(u) => (u, String::new()),
         Src::Vid(v) => stream(&v)?,
-        Src::Find => match uploads::resolve(t, known, "best", &crate::can_play(), door)? {
+        Src::Find => match uploads::resolve(t, known, "best", &crate::can_play(), door, &|| false)? {
             r if r.vid.is_empty() => (t.preview.clone(), String::new()),
             r => stream(&r.vid)?,
         },
@@ -134,6 +134,18 @@ fn mime_of(u: &str) -> String {
     (if ends(&[".m4a", ".mp4", ".aac"]) { "audio/mp4" } else if ends(&[".ogg", ".oga"]) { "audio/ogg" } else if ends(&[".flac"]) { "audio/flac" } else { "audio/mpeg" }).into()
 }
 
+// the panel's rows as a look goes on (list: what it has found so far): one shown keeps its place, the new ones come
+// under it, and one that didn't answer goes as the look ends (done) — never the one played on, found this time or not
+fn merged(old: Vec<Dev>, list: Vec<Dev>, on: Option<&Dev>, done: bool) -> Vec<Dev> {
+    let mut rows: Vec<Dev> = old.into_iter().filter_map(|o| list.iter().find(|d| d.id == o.id).cloned().or_else(|| (on.is_some_and(|x| x.id == o.id) || !done && !list.iter().any(|d| d.host == o.host)).then_some(o))).collect();
+    let new: Vec<Dev> = list.into_iter().filter(|d| !rows.iter().any(|x| x.id == d.id)).collect();
+    rows.extend(new);
+    if let Some(d) = on.filter(|d| !rows.iter().any(|x| x.id == d.id)) {
+        rows.insert(0, d.clone());
+    }
+    rows
+}
+
 impl App {
     /// Once, as the app starts: where devices are looked for — the house's networks; off screen nowhere (the tests: a
     /// stand-in's, --cast-at).
@@ -151,6 +163,7 @@ impl App {
             Act::Button => {
                 self.panel = if self.panel == Some(Panel::Cast) { None } else { Some(Panel::Cast) };
                 self.scroll = 0.;
+                self.cast.list.sort_by_key(|d| d.name.to_lowercase());
                 if self.panel == Some(Panel::Cast) && self.t - self.cast.looked_at > 15. {
                     self.cast_look();
                 }
@@ -167,13 +180,10 @@ impl App {
 
     pub fn cast_msg(&mut self, m: Msg) {
         match m {
-            Msg::Found(mut list) => {
-                // (the one played on stays at the top, found this time or not)
-                if let Some(d) = self.cast.dev.clone().filter(|d| !list.iter().any(|x| x.id == d.id)) {
-                    list.insert(0, d);
-                }
+            Msg::Found(list, done) => {
+                let list = merged(std::mem::take(&mut self.cast.list), list, self.cast.dev.as_ref(), done);
                 self.note(format!("cast found {}", list.iter().map(|d| format!("{} ({})", d.name, d.kind.name())).collect::<Vec<_>>().join(", ")));
-                (self.cast.list, self.cast.looking) = (list, false);
+                (self.cast.list, self.cast.looking) = (list, !done);
             }
             Msg::Opened(sid, d, r) => self.cast_opened(sid, d, r),
             Msg::Dev(sid, said) if sid == self.cast.sid && self.cast.s.is_some() => match said {
@@ -193,7 +203,8 @@ impl App {
             Msg::Media(..) => {}
             Msg::Note(s) => self.cast.note = s,
             Msg::Woke(list, d) => {
-                self.cast.list = list;
+                // (that look ended as it answered: the others' rows stay)
+                self.cast.list = merged(std::mem::take(&mut self.cast.list), list, Some(&d), false);
                 self.cast_to(d);
             }
         }
@@ -488,9 +499,16 @@ impl App {
         self.cast.note.clear();
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
-            let list = dev::devices(2500);
-            let _ = tx.send(crate::Msg::Cast(Msg::Found(list)));
-            ctx.request_repaint();
+            let say = |list: Vec<Dev>, done: bool| {
+                let _ = tx.send(crate::Msg::Cast(Msg::Found(list, done)));
+                ctx.request_repaint();
+            };
+            // (each in its list as it answers)
+            let list = dev::devices(2500, |l| {
+                say(l.to_vec(), false);
+                false
+            });
+            say(list, true);
         });
     }
 
@@ -581,17 +599,19 @@ impl App {
             match dev::wake(&d) {
                 "opened" => {}
                 "off" => return say(Msg::Note(format!("Couldn't reach {}: it may be asleep, or on another Wi-Fi.", d.name))),
-                _ => return say(Msg::Note(format!("Open NetherFlow on {} and it shows here. Not on it? In the Downloader app, go to github.com/volodya-rua/NetherFlow/releases/latest", d.name))),
+                _ => return say(Msg::Note(format!("Open NetherFlow on {} and it shows here. Not on it? In the Downloader app, go to github.com/volodya-rua/NetherFlow/releases/tag/v1.6.5", d.name))),
             }
-            // (opened: a few seconds for it to start, then in the list)
-            for _ in 0..8 {
-                std::thread::sleep(std::time::Duration::from_millis(2500));
-                let list = dev::devices(2000);
-                if let Some(it) = list.iter().find(|x| x.host == d.host && x.kind != Kind::FireTv).cloned() {
+            // (opened: a few seconds for it to start, then in the list — looked for for 36 s, till it answers)
+            let t0 = std::time::Instant::now();
+            let it = |l: &[Dev]| l.iter().find(|x| x.host == d.host && x.kind != Kind::FireTv).cloned();
+            while t0.elapsed().as_secs() < 36 {
+                std::thread::sleep(std::time::Duration::from_millis(1000));
+                let list = dev::devices(2000, |l| it(l).is_some());
+                if let Some(it) = it(&list) {
                     return say(Msg::Woke(list, it));
                 }
             }
-            say(Msg::Note(format!("NetherFlow on {} isn't answering: turn on its Settings › \"Let phones and computers on this Wi-Fi play here\"", d.name)));
+            say(Msg::Note(format!("NetherFlow on {} isn't answering: it takes version 1.6.5 there, with its Settings › \"Let phones and computers on this Wi-Fi play here\" on", d.name)));
         });
     }
 
@@ -779,6 +799,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_stay_where_they_are() {
+        let d = |id: &str, host: &str| Dev { id: id.into(), host: host.into(), name: id.into(), ..Default::default() };
+        let ids = |l: &[Dev]| l.iter().map(|d| d.id.clone()).collect::<Vec<_>>();
+        let (a, b, z) = (d("a", "1"), d("b", "2"), d("z", "3"));
+        // (z shown from the last look: a answers, under it; the look over without z: gone, unless it's played on)
+        let now = merged(vec![z.clone()], vec![a.clone()], None, false);
+        assert_eq!(ids(&now), ["z", "a"]);
+        assert_eq!(ids(&merged(now.clone(), vec![a.clone(), b.clone()], None, true)), ["a", "b"]);
+        assert_eq!(ids(&merged(now, vec![a.clone(), b.clone()], Some(&z), true)), ["z", "a", "b"]);
+        // (the same TV found a better way: that in its stead at once; the one played on, not in the list: at its top)
+        assert_eq!(ids(&merged(vec![a.clone(), b.clone()], vec![d("a2", "1"), b.clone()], None, false)), ["b", "a2"]);
+        assert_eq!(ids(&merged(vec![], vec![b.clone()], Some(&a), false)), ["a", "b"]);
+    }
 
     #[test]
     fn what_an_address_is() {

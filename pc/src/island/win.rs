@@ -1380,16 +1380,19 @@ impl Ui {
         if swapped {
             self.swap = None;
         }
-        if self.edge_on() {
-            self.full = true; // ponytail: the Edge look sends its whole window each frame (600 × 260 at most); its own dirty box if that's ever slow
-        }
         // only where the island is, and where it was (its glow and shadow round it): cleared, drawn, sent to the screen
-        let l = self.lay();
-        let m = 26.;
-        let now_r = rect(l.x0 - m, 0., l.w + 2. * m, l.y0 + l.h + m);
+        let now_r = if self.edge_on() {
+            // (the Edge look: its tab, its flares along the edge and the glow round them, 16 at its widest; its drop, on its
+            // way or taken in, all the window: blob_step)
+            let (t, m) = (self.tab(), 1.5 * FLARE + 18.);
+            rect(t.x - m, t.y - m, t.w + 2. * m, t.h + 2. * m)
+        } else {
+            let (l, m) = (self.lay(), 26.);
+            rect(l.x0 - m, 0., l.w + 2. * m, l.y0 + l.h + m)
+        };
         let s = self.scale;
-        let px = RECT { left: (now_r.left * s).floor() as i32, top: 0, right: (now_r.right * s).ceil() as i32, bottom: (now_r.bottom * s).ceil() as i32 };
         let (pw, ph) = self.px();
+        let px = RECT { left: ((now_r.left * s).floor() as i32).max(0), top: ((now_r.top * s).floor() as i32).max(0), right: ((now_r.right * s).ceil() as i32).min(pw), bottom: ((now_r.bottom * s).ceil() as i32).min(ph) };
         let dirty = if self.full { RECT { left: 0, top: 0, right: pw, bottom: ph } } else { union(&px, &self.dirty) };
         self.dirty = px;
         self.full = false;
@@ -3376,11 +3379,11 @@ fn with<R>(f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
 // island stuttered)
 static RATE: AtomicIsize = AtomicIsize::new(0);
 static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // (asked for, not yet drawn)
-static PACER: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
+static PACER: std::sync::OnceLock<[std::thread::Thread; 2]> = std::sync::OnceLock::new();
 const WM_FRAME: u32 = WM_APP + 3;
 fn frame(_h: HWND, ms: u32) {
     if RATE.swap(ms as isize, Relaxed) == 0 && ms > 0 {
-        if let Some(t) = PACER.get() {
+        for t in PACER.get().into_iter().flatten() {
             t.unpark();
         }
     }
@@ -3405,15 +3408,21 @@ fn pace(h: HWND) {
             ask(h);
         }
     });
-    let _ = PACER.set(t.thread().clone());
     // (and 60 a second when the refreshes don't come — the screen asleep, a game over the whole screen: DwmFlush then
     // comes a few times a second, or never, and the beat and the time stood still — as the app's own frames do, frame.rs)
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_micros(16_667));
+    let t2 = std::thread::spawn(move || loop {
+        // (at rest too; back from it, the first look half a refresh on: as soon as ever)
+        let mut us = 16_667;
+        while RATE.load(Relaxed) == 0 {
+            std::thread::park();
+            us = 8_333;
+        }
+        std::thread::sleep(Duration::from_micros(us));
         if RATE.load(Relaxed) > 0 && now_ms().saturating_sub(ASKED_AT.load(Relaxed)) > 25 {
             ask(h);
         }
     });
+    let _ = PACER.set([t.thread().clone(), t2.thread().clone()]);
 }
 static ASKED_AT: AtomicU64 = AtomicU64::new(0); // (when a frame was last asked for: now_ms)
 fn now_ms() -> u64 {

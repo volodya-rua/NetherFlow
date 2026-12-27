@@ -342,6 +342,9 @@ impl App {
 
     /// A Listen link opened: their song plays (links.rs), and this asks.
     pub fn knock_offer(&mut self, name: &str, code: &str) {
+        if !self.about_agreed() {
+            return; // (the terms not agreed to yet: nothing is sent, nobody's name with it)
+        }
         let Some(name) = self::name(&json!(name)).filter(|_| door(code).is_some()) else { return };
         if matches!(self.people.knock.ask, Ask::Waiting { .. }) {
             return; // (one at a time: the one asked already waits its answer)
@@ -518,7 +521,7 @@ impl App {
     /// request answered once the session is up. No door till the website's /o/ page is up (links::open_live): no request
     /// could come to it before.
     pub fn knock_tick(&mut self) {
-        let (t, want) = (self.t, self.people.discord && self.people.knock.on && crate::links::open_live());
+        let (t, want) = (self.t, self.people.discord && self.people.knock.on && crate::links::open_live() && self.about_agreed());
         let k = &mut self.people.knock;
         if want && k.door_conn.is_none() && !k.opening && t >= k.retry {
             if k.code.is_empty() {

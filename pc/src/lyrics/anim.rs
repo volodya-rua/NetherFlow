@@ -21,7 +21,7 @@ use super::timing::{self, Deck, Line};
 use super::Lyr;
 use crate::ui::{fade, mix, txt, Fam, Txt};
 use eframe::egui::epaint::{Mesh, Vertex};
-use eframe::egui::{pos2, vec2, Color32, Galley, Painter, Pos2, Rect, Shape};
+use eframe::egui::{pos2, vec2, Color32, Galley, Painter, Pos2, Rect, Shape, Vec2};
 use std::f32::consts::TAU;
 
 /// The looks, in the page's order (its LANIMS: Settings › Lyrics animation's choices). NFF was Soul until 20 Dec: a pick
@@ -398,14 +398,6 @@ impl Ink {
                 let o = row.pos.to_vec2();
                 let [lt, rt, lb, rb] = [0, 1, 2, 3].map(|j| (vs[k + j].pos + o, vs[k + j].uv));
                 let (x0, x1) = (lb.0.x, rb.0.x);
-                let mut us = vec![0f32];
-                for &c in cuts {
-                    if c > x0 && c < x1 {
-                        us.push((c - x0) / (x1 - x0));
-                    }
-                }
-                us.push(1.);
-                us.sort_by(f32::total_cmp);
                 let colr = |x: f32| {
                     let c = col(x);
                     match gl.is_color {
@@ -414,8 +406,10 @@ impl Ink {
                         false => c,
                     }
                 };
-                for w in us.windows(2) {
-                    let (ua, ub) = (w[0], w[1]);
+                // (from cut to cut: as shares of its width, the next one past the last)
+                let mut ua = 0f32;
+                while ua < 1. {
+                    let ub = cuts.iter().filter(|&&c| c > x0 && c < x1).map(|c| (c - x0) / (x1 - x0)).filter(|&u| u > ua).fold(1f32, f32::min);
                     let l = |a: (Pos2, Pos2), b: (Pos2, Pos2), u: f32| (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u);
                     let pts = [l(lt, rt, ua), l(lt, rt, ub), l(lb, rb, ua), l(lb, rb, ub)];
                     let (ca, cb) = (colr(x0 + (x1 - x0) * ua), colr(x0 + (x1 - x0) * ub));
@@ -425,6 +419,7 @@ impl Ink {
                     }
                     self.m.add_triangle(o, o + 1, o + 2);
                     self.m.add_triangle(o + 2, o + 1, o + 3);
+                    ua = ub;
                 }
             }
         }
@@ -461,7 +456,10 @@ impl Ink {
         if c.a() < 3 || crate::smooth::software() {
             return;
         }
-        const N: usize = 28;
+        const N: u32 = 28;
+        static ROUND: std::sync::LazyLock<[Vec2; N as usize]> = std::sync::LazyLock::new(|| std::array::from_fn(|j| Vec2::angled(j as f32 / N as f32 * TAU)));
+        // (a gaussian's fall, roughly: bright in the middle, a long faint tail)
+        let (mid, st) = (fade(c, 0.34), [(0.4, fade(c, 0.26)), (0.7, fade(c, 0.1)), (1., fade(c, 0.))]);
         for row in &g.rows {
             let vs = &row.visuals.mesh.vertices;
             for gl in &row.glyphs {
@@ -471,14 +469,22 @@ impl Ink {
                 }
                 let (lt, rb) = (vs[k].pos + row.pos.to_vec2(), vs[k + 3].pos + row.pos.to_vec2());
                 let (m, h) = (lt + (rb - lt) * 0.5, (rb - lt) * 0.5 + vec2(r, r));
-                let round = |u: f32, a: f32| -> Vec<(Pos2, Color32)> {
-                    (0..N).map(|j| j as f32 / N as f32 * TAU).map(|t| (at(m + vec2(t.cos() * h.x, t.sin() * h.y) * u), fade(c, a))).collect()
-                };
-                // (a gaussian's fall, roughly: bright in the middle, a long faint tail)
-                let st = [(0.4, 0.26), (0.7, 0.1), (1., 0.)];
-                self.fan((at(m), fade(c, 0.34)), &round(st[0].0, st[0].1));
-                for w in st.windows(2) {
-                    self.ring(&round(w[0].0, w[0].1), &round(w[1].0, w[1].1));
+                // (a fan to the first round, a band to each of the next two: its corners shared)
+                let o = self.v(at(m), mid) + 1;
+                for (u, c) in st {
+                    for d in ROUND.iter() {
+                        self.v(at(m + *d * h * u), c);
+                    }
+                }
+                for k in 0..N {
+                    self.m.add_triangle(o - 1, o + k, o + (k + 1) % N);
+                }
+                for o in [o, o + N] {
+                    for k in 0..N {
+                        let j = (k + 1) % N;
+                        self.m.add_triangle(o + k, o + N + k, o + N + j);
+                        self.m.add_triangle(o + k, o + N + j, o + j);
+                    }
                 }
             }
         }
@@ -1038,6 +1044,43 @@ mod tests {
         }
         assert!(keep(&mut st, "Classic") && st.get("netherflow.lanim") == "Classic" && pick(&st) == "Classic");
         assert_eq!((group("Scroll"), group("Lens"), group("Wave"), group("Fireworks"), group("Swarm"), group("Cube")), ("Easy to read", "Easy to read", "2D", "2D", "3D", "3D"));
+    }
+
+    // a word's glow and its letters, cut where a sweep's edge is: the very triangles, in the very order, as when each of
+    // its rounds was made anew (fan, ring) and a letter's cuts were put in a list and sorted — so the same picture
+    #[test]
+    fn a_word_and_its_glow_are_the_same_triangles() {
+        let ctx = eframe::egui::Context::default();
+        let mut g = None;
+        let _ = ctx.run_ui(Default::default(), |ui| g = Some(ui.painter().layout_no_wrap("Glow it".into(), eframe::egui::FontId::proportional(40.), Color32::WHITE)));
+        let g = g.unwrap();
+        let tris = |k: &Ink| k.m.indices.iter().map(|&i| (k.m.vertices[i as usize].pos, k.m.vertices[i as usize].uv, k.m.vertices[i as usize].color)).collect::<Vec<_>>();
+        let at = |q: Pos2| pos2(1.1 * q.x + 0.2 * q.y, q.y + 3.);
+        let boxes: Vec<(Pos2, Pos2)> = g.rows.iter().flat_map(|r| r.glyphs.iter().filter(|x| !x.uv_rect.is_nothing()).map(|x| [0, 3].map(|j| r.visuals.mesh.vertices[x.first_vertex as usize + j].pos + r.pos.to_vec2())).map(|[a, b]| (a, b))).collect();
+        assert_eq!(boxes.len(), 6);
+        let (c, r) = (Color32::from_rgb(200, 90, 60), 9.);
+        let mut was = Ink::default();
+        for &(lt, rb) in &boxes {
+            let (m, h) = (lt + (rb - lt) * 0.5, (rb - lt) * 0.5 + vec2(r, r));
+            let round = |u: f32, a: f32| (0..28).map(|j| j as f32 / 28. * TAU).map(|t| (at(m + vec2(t.cos() * h.x, t.sin() * h.y) * u), fade(c, a))).collect::<Vec<_>>();
+            was.fan((at(m), fade(c, 0.34)), &round(0.4, 0.26));
+            was.ring(&round(0.4, 0.26), &round(0.7, 0.1));
+            was.ring(&round(0.7, 0.1), &round(1., 0.));
+        }
+        let n = was.m.indices.len();
+        let mut now = Ink::default();
+        now.bloom(&g, &at, c, r);
+        assert!(tris(&now)[..n] == tris(&was)[..]);
+        assert_eq!(now.m.indices.len(), n + 20 * 6 * boxes.len()); // (and twenty copies of the word)
+        // (cut in the middle of the first letter, out of order and one of them twice; the rest whole)
+        let (x0, x1) = (boxes[0].0.x, boxes[0].1.x);
+        let (a, b) = (x0 + 0.3 * (x1 - x0), x0 + 0.6 * (x1 - x0));
+        let mut cut = Ink::default();
+        cut.text(&g, &|q| q, &|x| if x <= a { c } else { Color32::WHITE }, &[b, a, a, x0 - 5.]);
+        assert_eq!(cut.m.indices.len(), 6 * (boxes.len() + 2));
+        let xs: Vec<f32> = [0, 1, 4, 5, 8, 9].map(|k| cut.m.vertices[k].pos.x).to_vec();
+        assert!(xs.iter().zip([x0, a, a, b, b, x1]).all(|(p, q)| (p - q).abs() < 1e-3), "{xs:?}");
+        assert_eq!([0, 1, 4, 5].map(|k| cut.m.vertices[k].color == c), [true, true, true, false]);
     }
 
     /// A glyph cut by a shard (Shatter): what's left lies inside it, its texture places following its corners.

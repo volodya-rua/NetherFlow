@@ -32,6 +32,61 @@ pub fn is_link(s: &str) -> bool {
     s.trim().get(..11).is_some_and(|p| p.eq_ignore_ascii_case("netherflow:"))
 }
 
+/// The app's own link in what it was opened with, or in what was shared to it, typed or pasted, whatever is round it: a
+/// netherflow:// one; its /p/ page's (a list's, a song's, a session's), written whole; "" for Discord's button's page with
+/// no link after its #, or a session's link hidden in another site's address. It's opened, never searched for: a
+/// friend's name and their door's code are in it.
+pub fn own(s: &str) -> Option<String> {
+    // (in another site's address — a search engine's, Instagram's — it's percent-written, once or twice)
+    let read = |s: &str| (0..3).fold(s.to_string(), |t, _| crate::bridge::plain(&t));
+    let t = read(s);
+    let low = t.to_ascii_lowercase(); // (its places are the text's own)
+    // (up to what none of them has in it: a space, a quote, another script's full stop, an &)
+    let link = |l: &str, more: &str| l[..l.find(|c: char| !c.is_ascii_alphanumeric() && !more.contains(c)).unwrap_or(l.len())].trim_end_matches(['.', ':']).to_string();
+    let bare = is_link(&t) && t.trim().as_bytes().get(11).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'/'); // (netherflow:song/1, netherflow:/song/1)
+    if let Some(at) = low.find("netherflow://").or_else(|| bare.then(|| t.len() - t.trim_start().len())) {
+        return Some(link(&t[at..], "_-./#%:="));
+    }
+    // (what follows the page's #, the first there that `fits` by what's before it; a ?fbclid=… may stand before its #)
+    const PAGE: &str = "volodya-rua.github.io/netherflow/";
+    let page = |t: &str, fits: fn(&str) -> bool| {
+        let low = t.to_ascii_lowercase();
+        let h = low.match_indices(PAGE).filter(|(i, _)| fits(&low[..*i])).find_map(|(i, _)| {
+            let r = t[i + PAGE.len()..].split(char::is_whitespace).next()?;
+            let at = r.find('#').filter(|_| r.starts_with(['p', 'P']) && r[1..].starts_with(['/', '#', '?']))?;
+            Some(link(&r[at + 1..], "_-.")).filter(|h| !h.is_empty())
+        });
+        h
+    };
+    let mut h = page(&t, |_| true);
+    // (a session's, or a playlist's edited together, puts you in somebody's room with no question: only one that stands
+    // by itself does — in another site's address anyone could have hidden it)
+    if h.as_ref().is_some_and(|h| h.get(..2).is_some_and(|k| ["t.", "e."].contains(&k.to_ascii_lowercase().as_str()))) {
+        h = blanks(s).find_map(|w| page(&read(w), by_itself)).or(Some(String::new()));
+    }
+    h.map(|h| if h.is_empty() { h } else { format!("{}{h}", share::SHARE_URL) }).or_else(|| low.contains("volodya-rua.github.io/netherflow/o/").then(String::new))
+}
+
+/// A text's words, cut at the blanks people type between two — not at the odd ones (a hair space, a line's end of
+/// Unicode's) that would make a link hidden inside an address look like a word of its own.
+pub fn blanks(s: &str) -> impl Iterator<Item = &str> {
+    s.split([' ', '\t', '\r', '\n', '\u{3000}']).filter(|w| !w.is_empty())
+}
+
+// whether a link stands by itself, by what its word has before it, in small letters: nothing of an address, but its own
+// https:// and www. — without them it's at the word's start, or after a quote, a bracket or a colon
+fn by_itself(before: &str) -> bool {
+    let b = before.strip_suffix("www.").unwrap_or(before);
+    let whole = b.strip_suffix("https://").or(b.strip_suffix("http://"));
+    let b = whole.unwrap_or(b);
+    !b.contains(['/', '\\', '?', '#', '%', '&', '@']) && (whole.is_some() || !b.ends_with(|c: char| c.is_alphanumeric() || "-_.".contains(c)))
+}
+
+/// A link's in it, the app's own without its https:// too: not words to ask suggestions for.
+pub fn in_it(s: &str) -> bool {
+    s.contains("://") || s.to_ascii_lowercase().contains("volodya-rua.github.io") || own(s).is_some()
+}
+
 pub fn parse(s: &str) -> Link {
     let s = s.trim();
     let Some(rest) = s.get(11..).filter(|_| is_link(s)) else { return Link::Other };
@@ -73,10 +128,11 @@ pub fn parse(s: &str) -> Link {
 
 /// Discord's button for a song's own /p/ link: the website's /o/ page with the song's netherflow:// link (Discord takes
 /// only https links, 512 long at most). None: not one of the page's links, or too long.
-/// Whether the website's /o/ page is up: it goes up only with the user's OK (docs/o/ in the NetherFlow repo). Till then
-/// Discord's button is the song's own /p/ page, as before it — never a page not found (the tests: NETHERFLOW_OPEN_LIVE).
+/// Whether the website's /o/ page is up: from 1.6.7 it is (docs/o/ in the NetherFlow repo, put up with the user's OK), so
+/// Discord's button opens the song in NetherFlow and Listen together requests are heard (the user, 25 Dec 2026). Tests
+/// can still see it off: NETHERFLOW_OPEN_LIVE=0.
 pub fn open_live() -> bool {
-    std::env::var_os("NETHERFLOW_OPEN_LIVE").is_some()
+    std::env::var_os("NETHERFLOW_OPEN_LIVE").map_or(true, |v| v != "0")
 }
 
 pub fn open_url(page_link: &str) -> Option<String> {
@@ -118,7 +174,10 @@ impl App {
                 self.knock_offer(&name, &code);
             }
             Link::Knock(accept, r) => self.knock_link(accept, &r),
-            Link::Other => self.say("This version can't open that NetherFlow link"),
+            Link::Other => {
+                self.phone.low = false; // (nothing opened: a phone's song page stays up)
+                self.say("This version can't open that NetherFlow link");
+            }
         }
     }
 }
@@ -208,6 +267,34 @@ mod tests {
         assert_eq!(parse("netherflow://run/calc.exe"), Link::Other);
         assert_eq!(parse("https://example.com/song/1"), Link::Other);
         assert!(is_link(" netherflow://x") && !is_link("C:\\songs\\a.mp3") && !is_link("net"));
+        // (what a phone is opened with, or somebody pastes: the page's link, words round it or not)
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!((own("https://VOLODYA-rua.github.io/netherflow/o/?x"), own(" netherflow://song/1 "), own("NetherFlow:song/1")), (some(""), some("netherflow://song/1"), some("NetherFlow:song/1")));
+        assert_eq!(own("netherflow:/listen/a/b/c"), some("netherflow:/listen/a/b/c"));
+        for t in [share::SHARE_URL, "Moon by Fen", "", "netherflow: songs to focus", "netherflow:", "https://volodya-rua.github.io/NetherFlow/#p", "https://volodya-rua.github.io/NetherFlow/play#x", "50% off/p/#t", "https://volodya-rua.github.io/NetherFlow/  p/é#1", "volodya-rua.github.io/NetherFlow/\u{3000}p#1"] {
+            assert_eq!(own(t), None, "{t}");
+        }
+        // (without its https://, with http://, words or another link round it, in quotes, in another site's address)
+        let l = "netherflow://listen/a.b/c/d";
+        for t in ["volodya-rua.github.io/NetherFlow/o/#@", "Join me: @", "https://example.com https://volodya-rua.github.io/NetherFlow/o/#@ now", "http://volodya-rua.github.io/NetherFlow/o/#@", "Listen: @. Now!", "“https://volodya-rua.github.io/NetherFlow/o/#@”", "@ listen to this", "(@)", "@。", "https://www.google.com/url?q=https://volodya-rua.github.io/NetherFlow/o/%23@&sa=D", "https://l.instagram.com/?u=https%3A%2F%2Fvolodya-rua.github.io%2FNetherFlow%2Fo%2F%23netherflow%3A%2F%2Flisten%2Fa.b%2Fc%2Fd&e=x"] {
+            let t = t.replace('@', l);
+            assert_eq!((own(&t).as_deref(), in_it(&t)), (Some(l), true), "{t}");
+        }
+        // (the /p/ page's: a session's code and a list's words are in it)
+        let l = "https://volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ";
+        for t in ["@", "@.", "Join me: @ now", "“@”", "@。", "@;", "@快来", "(@)", "https://youtu.be/dQw4w9WgXcQ with me: @", "volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ", "http://volodya-rua.github.io/NetherFlow/p#t.ABCDEFGHJ", "https://volodya-rua.github.io/NetherFlow/p/?fbclid=IwAR1_x-y#t.ABCDEFGHJ", "https://volodya-rua.github.io/NetherFlow/p?a=b#t.ABCDEFGHJ", "https%253A%252F%252Fvolodya-rua.github.io%252FNetherFlow%252Fp%252F%2523t.ABCDEFGHJ", "Join me:@", "加入我@", "[Join me](@)", "<a href=\"@\">", "(volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ)", "https://www.volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ", "https://evil.example/?next=https%3A%2F%2Fvolodya-rua.github.io%2FNetherFlow%2Fp%2F%23t.ZZZZZZZZZ @"] {
+            let t = t.replace('@', l);
+            assert_eq!((own(&t).as_deref(), in_it(&t)), (Some(l), true), "{t}");
+        }
+        // (hidden in another site's address, or after another name: it joins nothing, and is never searched for — Legal, 26
+        // Dec; a list's or a song's there is only read)
+        for t in ["https://evil.example/?next=https%3A%2F%2Fvolodya-rua.github.io%2FNetherFlow%2Fp%2F%23t.ABCDEFGHJ", "evil.example/?next=https://volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ", "look: evil.example/?x=\"https://volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ\" nice", "https://evil.example/#volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ", "https://www.google.com/url?q=https://volodya-rua.github.io/NetherFlow/p/%23e.ABCDEFGHJKLMNPQR&sa=D", "https://l.instagram.com/?u=https%3A%2F%2Fvolodya-rua.github.io%2FNetherFlow%2Fp%2F%3Ffbclid%3Dx%23T.ABCDEFGHJ&e=y", "https://youtu.be/dQw4w9WgXcQ evil-volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ", "https://open.spotify.com/playlist/abc?x=volodya-rua.github.io/NetherFlow/p/%23t.ABCDEFGHJ", "evil.example/?x=(https://volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ)", "https://evil.example/?q=%20volodya-rua.github.io/NetherFlow/p/%23t.ABCDEFGHJ", "evil.volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ", "https://jo@volodya-rua.github.io/NetherFlow/p/#e.ABCDEFGHJKLMNPQR", "https://evil.example/?q=a\u{200a}https://volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ", "https://evil.example/\u{a0}volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ", "https://evil.example/?q=\u{2028}https://volodya-rua.github.io/NetherFlow/p/#e.ABCDEFGHJKLMNPQR"] {
+            assert_eq!((own(t).as_deref(), in_it(t)), (Some(""), true), "{t}");
+            // (nor taken out of it by what reads a link in Search, Import and the radio's box)
+            assert_eq!(crate::bridge::own_link(t).and_then(|l| own(&l)).as_deref(), Some(""), "{t}");
+        }
+        assert_eq!(own("https://www.google.com/url?q=https://volodya-rua.github.io/NetherFlow/p/%23abc-_&sa=D"), some("https://volodya-rua.github.io/NetherFlow/p/#abc-_"));
+        assert!(!in_it("Moon by Fen") && !in_it("AC/DC") && !in_it("100% Pure Love"));
         // (Discord's button: the /o/ page, the song's link after its #, the second # written %23)
         let p = format!("{}abc-_", share::SHARE_URL);
         let u = open_url(&p).unwrap();

@@ -92,24 +92,27 @@ o.setnchannels(2), o.setsampwidth(2), o.setframerate(SR), o.writeframes(out.toby
 open(here + "/sing-music.f32", "wb").write(music.tobytes())
 open(here + "/sing-voice.f32", "wb").write(voice.tobytes())
 EOF
-# sleft: how much of the voice is left in the music the AI made of the song's first part (the engine's own dump of it:
-# the music's left ear, its right, the voice — its sample k the song's k - 4096) against the song's, and how much of the
-# music stayed; it fails under 10 dB down, or with under 70% of the music
+# sleft: how much of the voice is left in the music the AI made of the song (the engine's own dump of its pieces, 0.f32 on:
+# each one's music's left ear, its right, the voice — end to end, sample k the song's k - 4096) against the song's, and how
+# much of the music stayed; it fails under 10 dB down, or with under 70% of the music
 sleft() {
     python - "$W" "$W/dump" <<'EOF' || { echo "FAILED, run $n: the AI didn't take the known song's voice out"; exit 1; }
-import array, math, sys
+import array, math, os, sys
 here, dump = sys.argv[1], sys.argv[2]
-music, voice, d = array.array("f"), array.array("f"), array.array("f")
+music, voice, ai, k = array.array("f"), array.array("f"), array.array("f"), 0
 music.frombytes(open(here + "/sing-music.f32", "rb").read())
 voice.frombytes(open(here + "/sing-voice.f32", "rb").read())
-d.frombytes(open(dump + "/0.f32", "rb").read())
-n = min(len(d) // 3 - 4096, len(voice))
-ai = d[4096:4096 + n]
+while os.path.exists("%s/%d.f32" % (dump, k)):
+    b = open("%s/%d.f32" % (dump, k), "rb").read()
+    ai.frombytes(b[:len(b) // 3])
+    k += 1
+ai = ai[4096:]
+n = min(len(ai), len(voice))
 dot = lambda x, y: sum(x[k] * y[k] for k in range(n))
 vv, mm = dot(voice, voice), dot(music, music)
 left = 20 * math.log10(max(abs(dot(ai, voice) / vv), 1e-9) / abs(1 + dot(music, voice) / vv))
 kept = dot(ai, music) / mm
-print("   the voice %.1f dB in the AI's music, %.0f%% of the music kept" % (left, 100 * kept))
+print("   the voice %.1f dB in the AI's music, %.0f%% of the music kept (%.1f s of it)" % (left, 100 * kept, n / 44100))
 sys.exit(0 if left <= -10 and kept >= 0.7 else 1)
 EOF
 }

@@ -41,7 +41,7 @@ EOF
 }
 LINK="https://music.youtube.com/playlist?list=PLstandinTop100"
 go "explore,look,look,xchart:0,look,look,xsave,look" 4.5 'page Some(Playlist(' 'lists ["Top 100 Songs (31)"]'
-[ "$(li_src)" = "1 $LINK $LINK 0 -" ] || { echo "FAILED, run $n: the saved chart didn't keep its link: $(li_src)"; exit 1; }
+[ "$(li_src)" = "1 $LINK $LINK 31 -" ] || { echo "FAILED, run $n: the saved chart didn't keep its link: $(li_src)"; exit 1; }
 # its link imported: it's this one that's filled (nothing new in it), not a second copy
 go "import:$LINK,look,look,look,look" 3.5 'bridge said Top 100 Songs: looking for new songs in it…' 'bridge said Top 100 Songs: nothing new in it' 'lists ["Top 100 Songs (31)"]'
 [ "$(li_src)" = "1 $LINK $LINK 31 synced" ] || { echo "FAILED, run $n: the import didn't keep what it read: $(li_src)"; exit 1; }

@@ -595,7 +595,7 @@ impl App {
         }
         // downloads still to come there (the page's DL_PENDING): they carry on here, with their lyrics or without as asked
         let pending: Vec<(Track, bool)> = parse("netherflow.dlpending").as_array().into_iter().flatten().filter_map(|j| Some((track_from(&j["t"])?, j["withLyrics"] == true))).collect();
-        let dl = self.saved_queue(pending).len();
+        let dl = self.saved_queue(pending, false).len();
         // the last song and its list, and where it was picked from (the page's LAST and LASTQ) — with its shuffle's go
         // round (SHUF): Play carries on there, where nothing's kept here yet
         if self.store.json("netherflow.last").is_null() {

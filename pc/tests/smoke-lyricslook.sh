@@ -100,3 +100,12 @@ echo "$sheet" | grep -qF '"do":"set:Lyrics colour to come"' && { echo "FAILED, r
 lk_phone "set:Customize=Open,look,page:Lyrics,set:Lyrics colours=Yours=#ff2a2a,look,look" 5
 grep -a '^phone sheet .*"key":"customize"' "$T/log" | tail -n 1 | grep -qF '"do":"set:Lyrics colour to come"' || { echo "FAILED, run $n: the phone's picks under Lyrics colours not shown with Yours on"; exit 1; }
 echo "ok: the phone's Customize › Lyrics"
+
+# the lock screen's and the widget's line of the lyrics (Lyrics on the lock screen, On as it comes): out of sight — the
+# phone's screen off, which cover:on stands in for — it goes on with the song, and nothing else is said there
+lk_phone "find:crystal,look,look,look,result:0,look,look,look,look,look,seek:0.17,look,cover:on,rest:9,cover:off,look" 17
+sed -n '/^do cover:on/,/^do cover:off/p' "$T/log" | grep -a '^phone ' > "$T/away"
+lines=$(grep -a '^phone lyric ' "$T/away" | sort -u | grep -avcF '["",')
+[ "$lines" -ge 2 ] || { echo "FAILED, run $n: the lock screen's line stood still with the screen off ($lines lines sung)"; cat "$T/away"; exit 1; }
+grep -avq '^phone lyric ' "$T/away" && { echo "FAILED, run $n: more than the line said with the screen off"; cut -c1-200 "$T/away"; exit 1; }
+echo "ok: the lock screen's lyrics with the screen off ($lines lines)"

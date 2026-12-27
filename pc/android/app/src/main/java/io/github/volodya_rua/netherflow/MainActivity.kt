@@ -38,6 +38,7 @@ import kotlin.math.roundToInt
 class MainActivity : ComponentActivity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
+        Core.seeTv(this)
         across(getPreferences(0).getBoolean("side", false))
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
@@ -47,8 +48,8 @@ class MainActivity : ComponentActivity() {
         if (saved == null) link(intent) // (made again by Android: what first opened it isn't asked again)
     }
 
-    /** The screen turned across, whichever way up the phone is held; or as it's held. */
-    fun across(on: Boolean) { requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    /** The screen turned across, whichever way up the phone is held; or as it's held. A TV's is always across. */
+    fun across(on: Boolean) { requestedOrientation = if (on || Core.tv) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
 
     // (shown or out of sight: out of sight the app's own work runs with nothing drawn)
     override fun onStart() { super.onStart(); Core.nativeSend("shown", "1"); Phone.tell() }
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
 
     // (the phone's own volume at its most: its keys go on with the app's, 10 % a press, to 300 % — and come down through it first)
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (Tv.key(e)) return true
         val up = e.keyCode == KeyEvent.KEYCODE_VOLUME_UP
         if (up || e.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             val m = getSystemService(AudioManager::class.java)

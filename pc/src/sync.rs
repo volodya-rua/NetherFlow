@@ -23,6 +23,7 @@ use crate::{gfx, icons, net, App};
 use eframe::egui::epaint::RectShape;
 use eframe::egui::{self, pos2, vec2, Align2, Galley, Pos2, Rect, Sense, Stroke, StrokeKind};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -63,10 +64,13 @@ pub enum Act {
 
 /// What its threads say back: sent as crate::Msg::Libsync(..), taken in sync_msg.
 pub enum Msg {
-    /// A run's copy from the relay (None: there's none yet), and the copy the last run left, read from its file (when
-    /// none was held), to be made one with the library here: which turning-on it's for first; the merged copy and the
-    /// time it was made back (None: turned off, or another code, since).
-    Merge(u32, Option<Arc<Value>>, Option<Arc<Value>>, mpsc::Sender<Option<(Arc<Value>, i64)>>),
+    /// The library here asked for, to be made one with the relay's copy beside the screen's thread: which turning-on it's
+    /// for, and the copy the last run left, read from its file (when none was held). None back: turned off, or another
+    /// code, since.
+    Take(u32, Option<Arc<Value>>, mpsc::Sender<Option<Here>>),
+    /// … and made: which turning-on it's for, the merged copy, and — with something new from the other devices in it —
+    /// the library it was made with (its print). Some(false) back: changed here since, so it's made again; None as above.
+    Made(u32, Arc<Value>, Option<u64>, mpsc::Sender<Option<bool>>),
     /// A run done: which turning-on it was for, and how it went.
     Done(u32, Run),
     /// The swap: its server open, or not (another app has its ports).
@@ -76,6 +80,17 @@ pub enum Msg {
     /// (the tests' phone) What the computer sent back, by its name — or why not: 0 none found, 403 another code, else
     /// it didn't go through.
     Got(Result<(String, Value), u16>),
+}
+
+/// The library here as a run takes it: itself and its print, the copy the last run left, this device's stats, the
+/// playlists edited together and this device's id.
+pub struct Here {
+    lib: crate::library::Library,
+    print: u64,
+    base: Option<Arc<Value>>,
+    stats: Value,
+    cols: HashMap<String, String>,
+    me: String,
 }
 
 /// A run's end: the relay's copy as it is now and its version, when this device's was sent, how it went.
@@ -202,8 +217,8 @@ struct Job {
     read_base: bool,
 }
 
-// A run (lsRun), on a thread of its own: the relay's copy (unless it's the one held: 304), made one with the library on
-// the screen's thread, and the result sent if it's new — another device's sent meanwhile (409): merged with that one
+// A run (lsRun), on a thread of its own: the relay's copy (unless it's the one held: 304), made one with the library here
+// (a copy of it: thousands of songs held the window up a tenth of a second), and the result sent if it's new — another device's sent meanwhile (409): merged with that one
 // and sent again, four tries at most.
 fn run(j: Job, tx: &mpsc::Sender<crate::Msg>, ctx: &egui::Context) -> Run {
     let k = keys(&j.code);
@@ -230,12 +245,25 @@ fn run(j: Job, tx: &mpsc::Sender<crate::Msg>, ctx: &egui::Context) -> Run {
             },
             Ok((s, ..)) => return out(remote, ver, End::Failed(format!("relay {s}"))),
         }
-        let (back, wait) = mpsc::channel();
-        if tx.send(crate::Msg::Libsync(Msg::Merge(j.gen, remote.clone(), kept.take(), back))).is_err() {
-            return out(remote, ver, End::Dropped);
-        }
-        ctx.request_repaint();
-        let Ok(Some((m, now))) = wait.recv() else { return out(remote, ver, End::Dropped) };
+        let made = loop {
+            let (back, wait) = mpsc::channel();
+            let _ = tx.send(crate::Msg::Libsync(Msg::Take(j.gen, kept.take(), back)));
+            ctx.request_repaint();
+            let Ok(Some(h)) = wait.recv() else { break None };
+            let (now, null) = (crate::epoch_ms() as i64, Value::Null);
+            let b = h.base.as_deref().unwrap_or(&null);
+            let l = merge::stamp(b, &merge::view(&h.lib, b, &h.stats, &h.cols), now, &h.me);
+            let m = Arc::new(merge::merge(remote.as_deref().unwrap_or(&null), &l, now));
+            let new = merge::seen(&m, &h.me) != merge::seen(&l, &h.me);
+            let (back, wait) = mpsc::channel();
+            let _ = tx.send(crate::Msg::Libsync(Msg::Made(j.gen, m.clone(), new.then_some(h.print), back)));
+            ctx.request_repaint();
+            match wait.recv() {
+                Ok(Some(false)) => std::thread::sleep(Duration::from_secs(1)), // (an import coming in, say)
+                r => break r.ok().flatten().map(|_| (m, now)),
+            }
+        };
+        let Some((m, now)) = made else { return out(remote, ver, End::Dropped) };
         joining = false;
         if let Some(f) = &j.file {
             let _ = std::fs::write(f, format!("{{\"code\":{},\"S\":{m}}}", json!(j.code)));
@@ -545,32 +573,48 @@ impl App {
         self.libsync.print = self.sync_print();
     }
 
-    // a run's copy made one with the library here (on the screen's thread, so nothing changes under it)
-    fn sync_merge(&mut self, gen: u32, remote: Option<Arc<Value>>, kept: Option<Arc<Value>>, back: mpsc::Sender<Option<(Arc<Value>, i64)>>) {
+    // all of the library a copy has, in a number: the same, nothing of it changed since
+    fn sync_whole(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.lib.print(), self.sync_print()).hash(&mut h);
+        self.lib.recent.iter().for_each(|t| t.id.hash(&mut h));
+        Value::from(self.lib.lists.clone()).to_string().hash(&mut h);
+        h.finish()
+    }
+
+    // the library, for a run to make one with the relay's copy
+    fn sync_take(&mut self, gen: u32, kept: Option<Arc<Value>>) -> Option<Here> {
         if gen != self.libsync.gen || self.libsync.ls.is_none() {
-            let _ = back.send(None);
-            return;
+            return None;
         }
         if self.libsync.base.is_none() {
             self.libsync.base = kept;
         }
-        let (me, now, null) = (self.sync_device(), crate::epoch_ms() as i64, Value::Null);
-        let base = self.libsync.base.clone();
-        let b = base.as_deref().unwrap_or(&null);
         let mine = &self.store.json("netherflow.stats")["mine"];
-        let mine = if mine.is_object() { mine.clone() } else { merge::fresh_stats() };
-        let l = merge::stamp(b, &merge::view(&self.lib, b, &mine, &self.collab_codes()), now, &me);
-        let m = merge::merge(remote.as_deref().unwrap_or(&null), &l, now);
-        if merge::seen(&m, &me) != merge::seen(&l, &me) {
-            self.sync_apply(&m, &me); // (something new from the other devices)
+        let stats = if mine.is_object() { mine.clone() } else { merge::fresh_stats() };
+        Some(Here { lib: self.lib.clone(), print: self.sync_whole(), base: self.libsync.base.clone(), stats, cols: self.collab_codes(), me: self.sync_device() })
+    }
+
+    // … made one. Nothing new from the other devices: what's changed here meanwhile is the next run's to tell. Something
+    // new: the library made it, unless it's changed meanwhile (that would be undone)
+    fn sync_made(&mut self, gen: u32, m: Arc<Value>, of: Option<u64>) -> Option<bool> {
+        if gen != self.libsync.gen || self.libsync.ls.is_none() {
+            return None;
         }
-        let m = Arc::new(m);
-        self.libsync.base = Some(m.clone());
+        if let Some(print) = of {
+            if print != self.sync_whole() {
+                return Some(false);
+            }
+            let me = self.sync_device();
+            self.sync_apply(&m, &me);
+        }
+        self.libsync.base = Some(m);
         if let Some(ls) = &mut self.libsync.ls {
             ls.joining = false;
         }
         self.sync_keep();
-        let _ = back.send(Some((m, now)));
+        Some(true)
     }
 
     fn sync_done(&mut self, gen: u32, r: Run) {
@@ -814,7 +858,8 @@ impl App {
 
     pub fn sync_msg(&mut self, m: Msg) {
         match m {
-            Msg::Merge(gen, remote, kept, back) => self.sync_merge(gen, remote, kept, back),
+            Msg::Take(gen, kept, back) => _ = back.send(self.sync_take(gen, kept)),
+            Msg::Made(gen, m, of, back) => _ = back.send(self.sync_made(gen, m, of)),
             Msg::Done(gen, r) => self.sync_done(gen, r),
             Msg::Opened(gen, o) => self.swap_opened(gen, o),
             Msg::In(x, back) => self.swap_in(x, back),
@@ -838,6 +883,9 @@ impl App {
     /// after the connection comes back (the page's "online": lsSoon(1000)); the swap closed after five minutes, a moment
     /// after a phone synced, or after five wrong codes.
     pub fn sync_tick(&mut self, _ctx: &egui::Context) {
+        if !self.about_agreed() {
+            return; // (new terms not agreed to yet: nothing's sent; what's due goes once they are)
+        }
         if self.libsync.ls.is_some() && !self.libsync.away && self.t - self.libsync.every >= 300. {
             self.libsync.every = self.t;
             self.sync_soon(0.);

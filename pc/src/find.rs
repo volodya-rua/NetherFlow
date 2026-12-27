@@ -11,6 +11,7 @@ use crate::search::{self, Album, Artist, Results, Top};
 use crate::ui::{self, fade, lbl, txt, Fam, Th};
 use crate::{icons, Act, App, Menu, Msg};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, Stroke, StrokeKind};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, Weak};
 
@@ -36,13 +37,76 @@ pub struct Finder {
     pub focus: bool,
     /// The search the song playing was picked from (the player says so, and opens it again).
     pub picked: String,
-    /// How many times results came (each time, the page lays them out afresh and they come in again).
+    /// How many times results came: for new words they come in afresh; more of the same search's, only what wasn't there
+    /// comes in, and what moves glides to its new place (laid).
     pub shown: u64,
+    laid: Laid,
+    /// The store's songs that were (or could have been) shown by their YouTube Music upload before the store's answer was
+    /// in, and that upload's id: the same row, and its picture till the store's is in.
+    pub(crate) stand_in: HashMap<String, String>,
     /// The library as the last search read it: there while the keeper holds it.
     lib: Weak<search::Lib>,
     keeper: Option<mpsc::Sender<Arc<search::Lib>>>,
     /// The empty page's lists (liked, recent searches, played lately), copied only when they change.
     hist: Arc<(Vec<Track>, Vec<String>, Vec<Track>)>,
+}
+
+// one part of what's laid out: where it glides from and to (from the list's top) and since when, when it came, and the
+// pass it was last laid out in
+struct Part {
+    from: f32,
+    to: f32,
+    since: f64,
+    came: f64,
+    pass: u64,
+}
+impl Part {
+    fn at(&self, now: f64) -> f32 {
+        self.from + (self.to - self.from) * crate::island::bez((0.22, 1., 0.36, 1.), (((now - self.since) / 0.5) as f32).clamp(0., 1.))
+    }
+}
+// what's laid out: for which words, since when, and each of its parts
+#[derive(Default)]
+struct Laid {
+    sig: u64,
+    shown: u64,
+    came: f64,
+    pass: u64,
+    parts: HashMap<String, Part>,
+}
+impl Laid {
+    /// The results as they are this frame: afresh when the words, the kind shown or the page's opening are others.
+    fn frame(&mut self, sig: u64, shown: u64, now: f64, opened: f64, pass: u64) {
+        if self.sig != sig || opened > self.came {
+            (self.sig, self.came) = (sig, if self.sig == 0 || opened > self.came { opened } else { now });
+            self.parts.clear();
+        } else if self.shown != shown {
+            self.came = now;
+        }
+        (self.shown, self.pass) = (shown, pass);
+    }
+    /// A part whose place is `to` now: where it's drawn, and when it came. (It glides there when more results moved it;
+    /// moved by anything else — the window's size —, it's there at once.)
+    fn place(&mut self, ctx: &egui::Context, key: String, to: f32, now: f64) -> (f32, f64) {
+        let (came, pass) = (self.came, self.pass);
+        let p = self.parts.entry(key).or_insert(Part { from: to, to, since: 0., came, pass: 0 });
+        if std::mem::replace(&mut p.pass, pass) == pass {
+            return (to, p.came); // (one there twice: only the first glides)
+        }
+        if p.to != to {
+            (p.from, p.since) = if now <= came && crate::cursor::motion() { (p.at(now), now) } else { (to, 0.) };
+            p.to = to;
+        }
+        if now - p.since < 0.5 {
+            ctx.request_repaint();
+        }
+        (p.at(now), p.came)
+    }
+    /// The name a song's part has in `list`: its own, or that of the upload it was shown by till now.
+    fn named(&self, list: &str, id: &str, other: Option<&String>) -> String {
+        let own = format!("{list} {id}");
+        other.map(|o| format!("{list} {o}")).filter(|o| !self.parts.contains_key(&own) && self.parts.get(o).is_some_and(|p| p.pass != self.pass)).unwrap_or(own)
+    }
 }
 
 // holds the last search's copy of the library for the next one, and lets it go after a minute with no search (its
@@ -61,7 +125,7 @@ fn keeper() -> mpsc::Sender<Arc<search::Lib>> {
 
 impl Default for Finder {
     fn default() -> Self {
-        Self { q: String::new(), typed_at: 0., sent: String::new(), began: 0., live: Default::default(), hold: Default::default(), entered: false, stat: String::new(), res: None, filter: "All", focus: false, picked: String::new(), shown: 0, lib: Weak::new(), keeper: None, hist: Default::default() }
+        Self { q: String::new(), typed_at: 0., sent: String::new(), began: 0., live: Default::default(), hold: Default::default(), entered: false, laid: Default::default(), stand_in: Default::default(), stat: String::new(), res: None, filter: "All", focus: false, picked: String::new(), shown: 0, lib: Weak::new(), keeper: None, hist: Default::default() }
     }
 }
 
@@ -112,7 +176,8 @@ impl App {
         let f = &mut self.finder;
         // (typed this moment — the box's own search a pause after a letter, a phone's as it's typed —, not Enter, not
         // words pressed elsewhere)
-        let typing = !std::mem::take(&mut f.entered) && term == f.q && self.t - f.typed_at < 0.5;
+        let since = self.t - f.typed_at;
+        let typing = !std::mem::take(&mut f.entered) && term == f.q && since < 0.5;
         f.hold = Arc::new(AtomicBool::new(typing));
         (f.sent, f.began) = (term.to_string(), self.t);
         let gen = f.live.fetch_add(1, Relaxed) + 1;
@@ -134,8 +199,12 @@ impl App {
         // (yours: liked, in a playlist, or downloaded — a saved song is "there" too, the user's word, 15 Dec)
         let lib = self.search_lib();
         let (tx, live, hold, ctx) = (self.tx.clone(), self.finder.live.clone(), self.finder.hold.clone(), ctx.clone());
+        // (the songs suggested for a name not whole yet: shown now, and what's asked waits for a longer pause; else
+        // Apple's is asked 0.28 s after the last letter, as it was: it answers some twenty questions a minute)
+        let hints = self.artist.sugg_kept.get(&term.to_lowercase()).map_or(Vec::new(), |s| s.songs.clone());
+        let wait = std::time::Duration::from_secs_f64((if search::known(&term) { 0. } else if hints.is_empty() { 0.28 } else { 0.6 } - since).clamp(0., 0.6));
         std::thread::spawn(move || {
-            search::run(&term, &lib, &hold, &|| live.load(Relaxed) != gen, &|r| {
+            search::run(&term, &lib, &hints, (&hold, wait), &|| live.load(Relaxed) != gen, &|r| {
                 let _ = tx.send(Msg::Found(gen, r));
                 ctx.request_repaint();
             });
@@ -167,8 +236,17 @@ impl App {
             let q = &self.pl.queue;
             self.uploads.retain(|id, _| q.iter().any(|t| t.id == *id));
         }
+        // (a song shown by its YouTube Music upload and now by the store's: the same one — its row and picture stay, and
+        // what's done with either is done with both: library.rs, twins)
+        if self.finder.res.as_ref().is_none_or(|o| o.term != r.term) {
+            self.finder.stand_in.clear();
+        }
         for (id, v) in &r.uploads {
             self.uploads.insert(id.clone(), vec![v.clone()]);
+            self.finder.stand_in.insert(id.clone(), format!("yt:{}", v.id));
+            if let Some(t) = r.list.iter().chain(&r.songs_all).find(|t| t.id == *id) {
+                self.lib.twin(t, &search::ytm_track(v));
+            }
         }
         let top = match &r.top {
             Some(Top::Song(s, _)) => format!("song {}", s.title),
@@ -180,8 +258,18 @@ impl App {
         let first = |l: &[Track]| l.iter().take(5).map(|t| format!("{} / {}", t.title, t.artist)).collect::<Vec<_>>().join(" ; ");
         self.note(format!("   list {} | {}", first(&r.list), r.extra.iter().map(|x| format!("{}: {}", x.head, first(&x.list))).collect::<Vec<_>>().join(" | ")));
         self.finder.stat = r.stat.clone();
+        // (the song most likely played next: its sound looked for now, so it starts at the press — ahead.rs)
+        let first = match &r.top {
+            _ if r.quick && !r.sure => None,
+            Some(Top::Song(s, _)) => Some(s.clone()),
+            Some(Top::Artist(..)) => r.list.first().cloned(),
+            _ => None,
+        };
         self.finder.res = Some(r);
         self.finder.shown += 1;
+        if let Some(t) = first {
+            self.warm(&t);
+        }
     }
 
     pub fn find_page(&mut self, ui: &mut egui::Ui, c: &Cx, acts: &mut Vec<Act>, room: &mut u32) {
@@ -243,6 +331,9 @@ impl App {
         if resp.changed() {
             self.finder.typed_at = self.t;
             self.sugg_typed();
+            if self.may_ahead() {
+                search::ready(); // (the lines to what's about to be asked, made while it's typed)
+            }
         }
         // (Enter searches what it was pressed on, at once; typing, a moment after the last letter)
         let enter = resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
@@ -252,6 +343,8 @@ impl App {
             self.finder.hold.store(false, Relaxed); // (the search typing began, and what it still holds back, asked now)
         }
         let q = self.finder.q.clone();
+        // (words whose answers are both here still: at once)
+        let due = self.finder.typed_at + if self.finder.q != self.finder.sent && search::known(&q) { 0. } else if self.sugg_wait() { 0.45 } else { 0.28 };
         if crate::q::maybe(&q) && self.q_box(&q, enter) {
             self.sugg_off();
             if enter {
@@ -259,11 +352,13 @@ impl App {
                 self.find_now(&ctx, "");
                 acts.push(Act::Back);
             }
-        } else if self.finder.q != self.finder.sent && (enter || self.t - self.finder.typed_at >= 0.28) || enter && self.finder.stat.starts_with("Couldn't reach") {
+        } else if self.finder.q != self.finder.sent && (enter || self.t >= due || self.sugg_whole()) || enter && self.finder.stat.starts_with("Couldn't reach") {
             // (and Enter again after a search that reached nothing: the connection may be back)
             let q = self.finder.q.clone();
             self.finder.entered = enter;
             self.find_now(&ctx, &q);
+        } else if self.finder.q != self.finder.sent {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64((due - self.t).clamp(0.002, 0.5))); // (at rest too, on time)
         }
         let line = top + lh + 0.08 * fs;
         // (the page's .q: its line lit while it's typed in, the colour easing over .3 s each way — border-color .3s)
@@ -333,7 +428,8 @@ impl App {
                 };
                 let led = first.is_some() && r.exact.is_none();
                 let kinds: Vec<&'static str> = KINDS.into_iter().zip([1, r.list.len() + r.extra.len(), r.artists.len(), r.albums.len()]).filter(|k| k.1 > 0).map(|k| k.0).collect();
-                if !r.quick && kinds.len() > 2 {
+                // (from the first songs on: the artists' and albums' come beside them; none came: no row, as ever)
+                if kinds.len() > if r.quick { 1 } else { 2 } {
                     blocks.push(Block::Kinds(kinds));
                 }
                 let songs_head = |head: &str, n: usize| match &r.exact {
@@ -361,7 +457,7 @@ impl App {
                     "Albums" => blocks.push(Block::Albums(&r.albums, true)),
                     _ => {
                         if r.top.is_some() || !main.is_empty() {
-                            blocks.push(Block::Hero(r.top.as_ref(), &main[..main.len().min(4)], if r.exact.is_some() { "Popular" } else { "Songs" }));
+                            blocks.push(Block::Hero(r.top.as_ref(), &main[..main.len().min(4)], if matches!(r.top, Some(Top::Artist(..))) { "Popular" } else { "Songs" }));
                         }
                         if !r.mine.is_empty() {
                             blocks.push(Block::Head("In your library".into(), None));
@@ -409,13 +505,38 @@ impl App {
             }
         }
 
-        // (laid out afresh — results come, another kind shown, the history — they come in again: song_row, top_hit)
-        crate::pages::rows_at(&ctx, "find", crate::pages::sig((self.finder.shown, filter, history)), self.t, self.page_at);
+        // (laid out afresh — new words' results, another kind shown, the history — they come in again: song_row, top_hit;
+        // more of the same search's: only what's new, the rest glides to where it is now)
+        self.finder.laid.frame(crate::pages::sig((res.as_ref().map(|r| &r.term), filter, history)), self.finder.shown, self.t, self.page_at, ctx.cumulative_pass_nr());
         let mut y = list.top() + 1. - self.page_scroll;
         let y0 = y;
         let (left, x1) = (list.left(), list.left() + inner);
         let play = |t: &Track| Act::PlaySong(t.clone(), vec![t.clone()]); // (one from the search: that song alone)
         for (bi, b) in blocks.iter().enumerate() {
+            let name = match b {
+                Block::Kinds(_) => "kinds".to_string(),
+                Block::Hero(..) => "hero".into(),
+                Block::Head(words, _) => format!("head {words}"),
+                Block::Rows(_, _, key) => format!("rows {key}"),
+                Block::Artists(..) => "artists".into(),
+                Block::Albums(..) => "albums".into(),
+                Block::More(..) => "more".into(),
+                Block::Terms(_) => "terms".into(),
+                Block::Liked(_) => "liked".into(),
+                Block::Link(..) => "link".into(),
+                Block::Live(..) => "live".into(),
+                Block::Radio(..) => "radio".into(),
+            };
+            let (at, came) = self.finder.laid.place(&ctx, name, y - y0, self.t);
+            let dy = at - (y - y0);
+            y += dy;
+            crate::pages::rows_since(&ctx, came);
+            // (artists and albums, in after the songs: they fade in where the songs under them have made room)
+            let mut faded = pl.clone();
+            if matches!(b, Block::Artists(..) | Block::Albums(..)) {
+                faded.multiply_opacity(crate::pages::come_in(&ctx, self.t, 0.1, 0.4));
+            }
+            let pl = &faded;
             match b {
                 Block::Kinds(kinds) => {
                     // (12 under the line above, as far as they're in from the side: the page's 2 sat them against it)
@@ -461,12 +582,14 @@ impl App {
                     for (i, t) in songs.iter().enumerate() {
                         let r = Rect::from_min_size(pos2(left, y), vec2(inner, 77.));
                         y += 77.;
+                        let (r, came) = self.row_at(&ctx, key, t, r, y0, dy);
                         let key = format!("f{key}{bi}-{i}");
                         self.stop(&key, r, true);
                         if !r.intersects(near) {
                             continue;
                         }
-                        let (hit, more, _) = self.song_row(ui, c, &pl, list, r, &key, from + i + 1, t, self.plus_room(), false, false, room);
+                        crate::pages::rows_since(&ctx, came);
+                        let (hit, more, _) = self.song_row(ui, c, pl, list, r, &key, from + i + 1, t, self.plus_room(), false, false, room);
                         if hit {
                             acts.push(play(t));
                         }
@@ -484,20 +607,30 @@ impl App {
                     let mut tall = 0f32;
                     if let Some(top) = top {
                         let fill = if narrow { 0. } else { 42.8 + 77. * four.len() as f32 }; // (beside the songs: as tall as they are, no hole under it)
-                        tall = self.top_hit(ui, c, &pl, list, pos2(left, y), lw, top, w < 1200., fill, acts, room);
+                        // (it stays while it's the same song, artist or album that's named; another comes in in its place)
+                        let named = match top {
+                            Top::Song(s, _) => self.finder.laid.named("top", &s.id, self.finder.stand_in.get(&s.id)),
+                            Top::Artist(a, _) => format!("top {}", search::flat(&a.name)),
+                            Top::Album(a) => format!("top album {}", a.id),
+                        };
+                        let (_, came) = self.finder.laid.place(&ctx, named, 0., self.t);
+                        crate::pages::rows_since(&ctx, came);
+                        tall = self.top_hit(ui, c, pl, list, pos2(left, y), lw, top, w < 1200., fill, acts, room);
                     }
                     if !four.is_empty() {
                         let gap = if tall > 0. { 4. } else { 0. }; // (one under the other: the hero grid's 4 between)
                         let (sx, sw, sy) = if narrow { (left, inner, y + tall + gap) } else { (left + lw + 18., inner - lw - 18., y) };
-                        lbl(head, th.a).paint(&pl, pos2(sx + 12., sy + 26.4), Align2::LEFT_CENTER);
+                        lbl(head, th.a).paint(pl, pos2(sx + 12., sy + 26.4), Align2::LEFT_CENTER);
                         for (i, t) in four.iter().enumerate() {
                             let r = Rect::from_min_size(pos2(sx, sy + 42.8 + 77. * i as f32), vec2(sw, 77.));
+                            let (r, came) = self.row_at(&ctx, "four", t, r, y0, dy);
                             let key = format!("four{i}");
                             self.stop(&key, r, true);
                             if !r.intersects(near) {
                                 continue;
                             }
-                            let (hit, more, _) = self.song_row(ui, c, &pl, list, r, &key, i + 1, t, self.plus_room(), false, false, room);
+                            crate::pages::rows_since(&ctx, came);
+                            let (hit, more, _) = self.song_row(ui, c, pl, list, r, &key, i + 1, t, self.plus_room(), false, false, room);
                             if hit {
                                 acts.push(play(t));
                             }
@@ -542,8 +675,10 @@ impl App {
                             }
                             pl.galley(pos2(r.center().x, pic.bottom() + e + 8.), name.clone(), th.ink);
                             txt(if a.genre.is_empty() { "Artist" } else { &a.genre }, 9.5, Fam::Mono, th.ink(0.5)).ls(0.1).up().max(112.).paint(&pl, pos2(r.center().x, pic.bottom() + e + 8. + name.size().y + e + 8. + 7.6), Align2::CENTER_CENTER);
+                            let go = || page_of(a, res.as_ref().map_or(&[][..], |r| r.songs_all.as_slice()));
+                            self.near_page(&hr, go);
                             if hr.clicked() {
-                                acts.push(page_of(a, res.as_ref().map_or(&[][..], |r| r.songs_all.as_slice())));
+                                acts.push(go());
                             }
                         }
                         y += row_h + 10.;
@@ -579,8 +714,10 @@ impl App {
                             cover_at(&pl, &th, pic, 4., art);
                             pl.galley(pos2(pic.left(), ui::css_top(&names[k], pic.bottom() + 6., None)), names[k].clone(), th.ink); // (the letters where the page's are)
                             pl.galley(pos2(pic.left(), ui::css_top(&subs[k], pic.bottom() + 6. + ui::css_h(&names[k]) + 6., None)), subs[k].clone(), th.ink(0.5));
+                            let go = || Act::Artist(crate::artist::Act::Album(a.clone()));
+                            self.near_page(&hr, go);
                             if hr.clicked() {
-                                acts.push(Act::Artist(crate::artist::Act::Album(a.clone())));
+                                acts.push(go());
                             }
                         }
                         y += row_h + 10.;
@@ -622,6 +759,7 @@ impl App {
                             continue;
                         }
                         let hr = ui::hit(ui, &format!("liked{bi}-{i}"), r.intersect(list), &t.title);
+                        self.near(&hr, t);
                         let over = ctx.animate_bool_with_time_and_easing(egui::Id::unique(("liked-h", bi, i)), hr.hovered() || hr.has_focus(), crate::cursor::secs(0.2), crate::pages::ease);
                         pl.rect_filled(r, 14., fade(th.hair(), over));
                         let pic = Rect::from_min_size(pos2(r.center().x - 43., r.top() + 10.), vec2(86., 86.));
@@ -655,6 +793,7 @@ impl App {
                     y += 37. + 14.;
                 }
             }
+            y -= dy;
         }
         drop(blocks);
         self.finder.res = res;
@@ -664,15 +803,25 @@ impl App {
         self.find_keys(&ctx, resp.id, list); // (Up and Down: artist.rs)
     }
 
+    // where a song's row is drawn this frame, laid out at `r` (its list's own glide, `dy`, in it), and when it came: a song
+    // that's in the list already — by either of its ids — stays, and glides when its place is another
+    fn row_at(&mut self, ctx: &egui::Context, list: &str, t: &Track, r: Rect, y0: f32, dy: f32) -> (Rect, f64) {
+        let named = self.finder.laid.named(list, &t.id, self.finder.stand_in.get(&t.id));
+        let to = r.top() - dy - y0;
+        let (at, came) = self.finder.laid.place(ctx, named, to, self.t);
+        (r.translate(vec2(0., at - to - dy)), came)
+    }
+
     // the top result's card: its picture, its name as a poster's, what it is, and a round button to play it; how tall
     // it came out, its margins with it (`fill`: as tall as that at least, its words and button at its foot)
     #[allow(clippy::too_many_arguments)]
     fn top_hit(&mut self, ui: &mut egui::Ui, c: &Cx, pl: &egui::Painter, clip: Rect, at: egui::Pos2, lw: f32, top: &Top, small: bool, fill: f32, acts: &mut Vec<Act>, room: &mut u32) -> f32 {
         let (ctx, th, w) = (c.ctx.clone(), c.th, c.w);
-        let (name, sub, round, art, act) = match top {
-            Top::Song(s, from) => (s.title.clone(), format!("Song | {}", s.artist), false, s.clone(), Act::PlaySong(s.clone(), from.clone())),
-            Top::Artist(a, art) => (a.name.clone(), format!("Artist | {}", if a.genre.is_empty() { "top result" } else { &a.genre }), true, Track { id: format!("artist:{}", a.id), art: art.clone(), ..Default::default() }, Act::Artist(crate::artist::Act::Artist(a.clone(), art.clone()))),
-            Top::Album(a) => (a.name.clone(), format!("Album | {}", a.artist), false, Track { id: format!("album:{}", a.id), art: a.art.clone(), ..Default::default() }, Act::Artist(crate::artist::Act::Album(a.clone()))),
+        // (its picture, and the one it had till now: a song's by its upload, an artist's by the songs found first)
+        let (name, sub, round, art, was, act) = match top {
+            Top::Song(s, from) => (s.title.clone(), format!("Song | {}", s.artist), false, s.clone(), self.finder.stand_in.get(&s.id).cloned(), Act::PlaySong(s.clone(), from.clone())),
+            Top::Artist(a, art) => (a.name.clone(), format!("Artist | {}", if a.genre.is_empty() { "top result" } else { &a.genre }), true, Track { id: format!("artist:{}", if a.id == 0 { a.name.clone() } else { a.id.to_string() }), art: art.clone(), ..Default::default() }, Some(format!("artist:{}", a.name)), Act::Artist(crate::artist::Act::Artist(a.clone(), art.clone()))),
+            Top::Album(a) => (a.name.clone(), format!("Album | {}", a.artist), false, Track { id: format!("album:{}", a.id), art: a.art.clone(), ..Default::default() }, None, Act::Artist(crate::artist::Act::Album(a.clone()))),
         };
         let (mt, mb, img) = if small { (6., 4., 96.) } else { (44., 12., 120.) };
         let (x, cw) = (at.x + 12., lw - if small { 24. } else { 12. });
@@ -691,6 +840,10 @@ impl App {
         self.stop("top-hit", r, true);
         if r.intersects(clip) {
             let hr = ui::hit(ui, "top-hit", r.intersect(clip), &format!("{name}: {sub}"));
+            match top {
+                Top::Song(s, _) => self.near(&hr, s),
+                _ => self.near_page(&hr, || act.clone()),
+            }
             let lit = hr.hovered() || hr.has_focus();
             let over = ctx.animate_bool_with_time_and_easing(egui::Id::unique("top-hit-h"), lit, crate::cursor::secs(0.2), crate::pages::ease);
             let grow = ctx.animate_bool_with_time_and_easing(egui::Id::unique("top-hit-go"), lit, crate::cursor::secs(0.2), crate::pages::spring);
@@ -700,7 +853,7 @@ impl App {
             let radius = if round { img / 2. } else { 8. };
             shadow(pl, pic, radius, 16., 40., 0.5);
             let got = cover(&mut self.covers, &ctx, &art, room);
-            cover_at(pl, &th, pic, radius, got);
+            crate::screen::cover_over(pl, &th, pic, radius, was.and_then(|id| crate::screen::had(&self.covers, &id)), got);
             let ty = r.bottom() - 20. - row2 + (row2 - text_h) * 0.5;
             ui::poster(pl, pos2(pic.left(), ty), &lines, fs, th.ink, 1.);
             txt(&sub, 10., Fam::Mono, th.ink(0.6)).ls(0.12).up().max(text_w).paint(pl, pos2(pic.left(), ty + lines.len().max(1) as f32 * fs + 9. + 7.), Align2::LEFT_CENTER);
@@ -721,3 +874,29 @@ impl App {
 // (the colour type is named in the helpers' signatures only)
 #[allow(dead_code)]
 type _C = Color32;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // a row that more results moved glides to its new place; moved by anything else (the window's size) it's there at
+    // once; and a song shown by its upload till now goes on from that row's place, once
+    #[test]
+    fn rows_glide_to_their_new_places() {
+        let (ctx, mut l) = (egui::Context::default(), Laid::default());
+        let mut at = |shown, now, pass, to| {
+            l.frame(1, shown, now, 0., pass);
+            l.place(&ctx, "s a".into(), to, now).0
+        };
+        assert_eq!((at(1, 0., 1, 100.), at(2, 1., 2, 177.).round()), (100., 100.));
+        let mid = at(2, 1.1, 3, 177.);
+        assert!(mid > 101. && mid < 176., "{mid}");
+        assert!((at(2, 2., 4, 177.) - 177.).abs() < 0.01);
+        assert_eq!(at(2, 3., 5, 300.), 300.);
+        l.frame(1, 3, 4., 0., 6);
+        let upload = "a".to_string();
+        assert_eq!(l.named("s", "b", Some(&upload)), "s a");
+        l.place(&ctx, "s a".into(), 300., 4.);
+        assert_eq!(l.named("s", "b", Some(&upload)), "s b");
+    }
+}

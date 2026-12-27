@@ -145,7 +145,7 @@ impl App {
             .map(|(t, first)| job(t, 0, first))
             .collect();
         if crate::phone::on() {
-            jobs.extend(phone_faces(&folders));
+            jobs.extend(phone_faces(&folders, (85. * self.ctx.pixels_per_point()).round() as u32));
         }
         // (those made already — home's, at the start — kept ready all the same, never made twice)
         let mut ready = screen::READY.lock().unwrap_or_else(|e| e.into_inner());
@@ -189,15 +189,15 @@ impl App {
     }
 }
 
-// (the phone's cards' pictures, a size up from their rows': a quarter of a 170 dp card is Kotlin's 320 on most phones —
+// (the phone's cards' pictures, a size up from their rows' on many phones: a quarter of a 170 dp card is `px` across —
 // phone.rs's cover_urls, as Kotlin asks for it — kept too)
-fn phone_faces(folders: &[(&[Track], Vec<Track>)]) -> Vec<Job> {
+fn phone_faces(folders: &[(&[Track], Vec<Track>)], px: u32) -> Vec<Job> {
     let mut out = Vec::new();
     for (kept, _) in folders {
         let mut seen = HashSet::new();
         // (as phone/pages.rs's faces picks them)
         for t in kept.iter().filter(|t| (!t.art.is_empty() || !t.src.is_empty()) && seen.insert(if t.art.is_empty() { t.id.as_str() } else { t.art.as_str() })).take(4).filter(|t| t.src.is_empty()) {
-            out.push(job(t, 320, true));
+            out.push(job(t, px, true));
         }
     }
     out
@@ -284,12 +284,13 @@ fn warm(mut jobs: Vec<Job>, ctx: egui::Context) {
     drop(keep);
     let (firsts, rest): (Vec<Job>, Vec<Job>) = jobs.into_iter().partition(|j| j.first);
     let mut turns = HashMap::new();
+    let mut later: Vec<Job> = Vec::new(); // (on mobile data: the first screens' not kept yet)
     for (k, queue) in [firsts, rest].into_iter().enumerate() {
         if k == 1 {
             FIRSTS.store(true, Relaxed);
             ctx.request_repaint();
         }
-        let (mut queue, mut again): (VecDeque<Job>, Vec<Job>) = (queue.into(), Vec::new());
+        let (mut queue, mut again): (VecDeque<Job>, Vec<Job>) = (std::mem::take(&mut later).into_iter().chain(queue).collect(), Vec::new());
         loop {
             let Some(job) = queue.pop_front() else {
                 if again.is_empty() {
@@ -302,6 +303,17 @@ fn warm(mut jobs: Vec<Job>, ctx: egui::Context) {
             let got = match local(&job) {
                 Some(found) => Some(found),
                 None if job.urls.is_empty() || !crate::net::on() => None,
+                // (a phone on mobile data: none asked for ahead — what's on the screen asks for its own —, the rest of
+                // them once it's on Wi-Fi: looked at again every half a minute)
+                None if crate::phone::metered() => {
+                    if k == 0 {
+                        later.push(job);
+                    } else {
+                        again.push(job);
+                        again.extend(queue.drain(..));
+                    }
+                    continue;
+                }
                 None => match ask(&job, &mut turns) {
                     // (just fetched: kept where its address says, if covers are kept at all)
                     Asked::Got(b) => Some((b, job.urls.split(' ').next().and_then(screen::kept_at).map(screen::Src::Kept))),

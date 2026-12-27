@@ -3,7 +3,7 @@
 # The Linux app's own checks, in the test VM's guest (as tester, over SSH; put there by tests/linux/vm.sh push): the app
 # the .deb installed (/usr/bin/netherflow; else the build's, B= another), in the desktop's session, its internet the
 # stand-in on the guest's own 127.0.0.1, muted unless a check is of its sound. Pictures and logs into ~/nf/out.
-#   guest.sh shots [name acts at] | play <secs> | mpris | discord | awake | notify | fonts | ask | cover | mv | mvsave |
+#   guest.sh shots [name acts at] | play <secs> | mpris | discord | awake | away | notify | fonts | ask | cover | mv | mvsave |
 #            pick | rows | deb | upgrade | tgz | launch | carry | takeover
 # (the parts' own runs — lyrics, playfix with Next on the last song… — by linux-smoke.sh <release> installed <part>)
 export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
@@ -66,6 +66,16 @@ awake) # on the guest's own screen (no one's but QEMU's), muted: the screen held
     echo "inhibited (idle) while playing: $(gdbus call --session --dest org.gnome.SessionManager --object-path /org/gnome/SessionManager --method org.gnome.SessionManager.IsInhibited 8)"
     wait $AP; echo "awake: exit $?"; sleep 2
     echo "inhibited after it closed: $(gdbus call --session --dest org.gnome.SessionManager --object-path /org/gnome/SessionManager --method org.gnome.SessionManager.IsInhibited 8)"
+    ;;
+away) # (by vm.sh away, whose keys hide the window and bring it back) the screen held only while the window's on it: Wayland
+    # never says a window is minimised, its frames are only held back
+    held() { gdbus call --session --dest org.gnome.SessionManager --object-path /org/gnome/SessionManager --method org.gnome.SessionManager.IsInhibited 8; }
+    timeout 240 $B --mute --demo --size 1280x800 --profile "$T/p-w" --log out/away.log $NET --do "look" --quit 60 2> out/away.err & AP=$!
+    sleep 16; ON=$(held); touch out/away-ready
+    until [ -f out/away-hidden ]; do sleep 0.5; done; HID=$(held)
+    until [ -f out/away-back ]; do sleep 0.5; done; BACK=$(held)
+    wait $AP; echo "away: exit $? | held: on screen $ON hidden $HID back $BACK"
+    [ "$ON$HID$BACK" = "(true,)(false,)(true,)" ] || { echo "FAILED: the screen isn't let go while the window is hidden, and held again after"; exit 1; }
     ;;
 notify) # on the guest's own screen, not a demo (a demo's notifications go to its log alone): one notification
     timeout 20 dbus-monitor --session "interface='org.freedesktop.Notifications',member='Notify'" > out/notify-bus.txt 2>&1 & MP=$!

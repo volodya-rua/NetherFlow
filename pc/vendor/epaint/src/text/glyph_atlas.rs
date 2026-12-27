@@ -397,10 +397,21 @@ impl GlyphAtlas {
             return None;
         }
         let (glyph_pos, image) = atlas.allocate((width, height));
+        // (NetherFlow: what each coverage becomes worked out once and looked up — the same —, not a power taken for every
+        // pixel of every letter: an eighth of the first frame)
+        use FontColorTransferFunction as Transfer;
+        static TABLE: std::sync::Mutex<Option<(Transfer, [ecolor::Color32; 256])>> = std::sync::Mutex::new(None);
+        let mut table = TABLE.lock().unwrap_or_else(|e| e.into_inner());
+        let as_is = matches!(transfer, Transfer::Off | Transfer::Gamma(1.0));
+        if !as_is && table.as_ref().is_none_or(|t| t.0 != transfer) {
+            let of = |a: usize| transfer.to_atlas_color(ecolor::Color32::from_white_alpha(a as u8));
+            *table = Some((transfer, std::array::from_fn(of)));
+        }
+        let table = table.as_ref().filter(|_| !as_is).map(|t| &t.1);
         for y in 0..height {
             for x in 0..width {
-                image[(glyph_pos.0 + x, y)] =
-                    transfer.to_atlas_color(bitmap.image[(x, y)]);
+                let c = bitmap.image[(x, y)];
+                image[(glyph_pos.0 + x, y)] = table.map_or(c, |t| t[c.a() as usize]);
             }
         }
         Some(UvRect {

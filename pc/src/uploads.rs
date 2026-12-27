@@ -49,6 +49,10 @@ pub fn versions_of(title: &str) -> Vec<String> {
 
 // a language named in a title, album or genre: "Srivalli (Telugu)", "Bollywood", "K-Pop", "Música Mexicana"
 pub fn tag_lang(s: &str) -> &'static str {
+    tag_langs(s).first().copied().unwrap_or("")
+}
+// (every one it names)
+fn tag_langs(s: &str) -> Vec<&'static str> {
     let l = s.to_lowercase();
     let w = |p: &str| search::has_word(&l, p);
     let has = |p: &str| l.contains(p);
@@ -70,7 +74,7 @@ pub fn tag_lang(s: &str) -> &'static str {
         ("ar", w("arabic")),
         ("en", w("english")),
     ];
-    tags.iter().find(|t| t.1).map_or("", |t| t.0)
+    tags.iter().filter(|t| t.1).map(|t| t.0).collect()
 }
 
 // a script of its own: the language written in it, when enough of the letters are (Japanese: one in twenty — its
@@ -156,14 +160,16 @@ fn film_of(title: &str) -> String {
 pub fn video_match(v: &Yt, artist: &str, title: &str, lang: &str) -> Match {
     let both = words(&format!("{} {}", v.title, v.channel));
     let have: HashSet<&str> = both.iter().map(String::as_str).collect();
-    let want = words(&clean(title));
+    let want = words(&name_of(title));
     let mine: HashSet<String> = words(title).into_iter().collect();
     let said = words(&v.title);
     let missing = want.iter().filter(|w| !have.contains(w.as_str())).count();
     let hay = both.join("");
     let mut artists = artists_of(artist, true);
     artists.push(film_of(title));
-    let said_lang = tag_lang(&v.title);
+    // (a language it names: the song's, or one the song's own name doesn't have — "Arabic Kuthu", a Tamil song)
+    let own = tag_langs(title);
+    let said_lang = tag_langs(&v.title).into_iter().find(|l| same_lang(l, lang) || !own.contains(l)).unwrap_or("");
     Match {
         named: !want.is_empty() && missing <= usize::from(want.len() >= 5),
         by_artist: artists.iter().map(|a| words(a).join("")).filter(|a| a.chars().count() >= 2).any(|a| hay.contains(&a)),
@@ -195,7 +201,24 @@ pub fn upload_fits(v: &Yt, artist: &str, title: &str, dur: f64, m: &Match) -> bo
     }
     let ch = v.channel.to_lowercase();
     let someone_else = (ch.ends_with(" - topic") || ch.ends_with("vevo")) && !whose(artist).iter().any(|a| plain(&v.channel).contains(a.as_str()));
-    !someone_else && (m.named || m.by_artist && !same_script(&v.title, title)) && dur > 0. && (v.dur - dur).abs() <= 2.
+    !someone_else && (m.named || m.by_artist && (!same_script(&v.title, title) || alike(&v.title, title))) && dur > 0. && (v.dur - dur).abs() <= 2.
+}
+
+// a name spelt another way ("Kesaria" for "Kesariya", "Pt. 2" for "Part 2"): two thirds of their pairs of letters the same
+fn alike(a: &str, b: &str) -> bool {
+    let pairs = |s: &str| plain(&name_of(s)).chars().collect::<Vec<_>>().windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>();
+    let (a, mut b) = (pairs(a), pairs(b));
+    let all = a.len() + b.len();
+    let same = a.iter().filter(|p| b.iter().position(|q| q == *p).map(|i| b.swap_remove(i)).is_some()).count();
+    all > 0 && 3 * same >= all
+}
+
+// a song's name without its extras: clean()'s, and without the guests some services write in it bare ("Song feat. Someone")
+fn name_of(title: &str) -> String {
+    let t = clean(title);
+    let low = t.to_ascii_lowercase(); // (the same bytes: its places are the name's own)
+    let cut = [" feat. ", " feat ", " ft. ", " ft ", " featuring "].iter().filter_map(|s| low.find(s)).min().unwrap_or(t.len());
+    t[..cut].trim().to_string()
 }
 
 /// The YouTube uploads of a song, best first — only ones that really are it. YouTube Music's songs first: the label's
@@ -206,7 +229,7 @@ pub fn upload_fits(v: &Yt, artist: &str, title: &str, dur: f64, m: &Match) -> bo
 pub fn find_videos(artist: &str, title: &str, dur: f64, album: &str, lang: &str) -> Result<Vec<Yt>, String> {
     let first = first_artist(artist).trim().to_string();
     // (the version asked for, in the searches too: "Blinding Lights (Remix)" searched as "Blinding Lights" found the original)
-    let name = format!("{} {}", clean(title), versions_of(title).join(" ")).trim().to_string();
+    let name = format!("{} {}", name_of(title), versions_of(title).join(" ")).trim().to_string();
     let own_names = whose(artist);
     let theirs = |v: &Yt| own_names.iter().any(|a| plain(&v.channel).contains(a.as_str()));
     // (lengths come to the second, and an album upload a moment longer is usually just a beat of silence at its end:
@@ -240,7 +263,11 @@ pub fn find_videos(artist: &str, title: &str, dur: f64, album: &str, lang: &str)
             Err(_) => {}
         }
         if !found.iter().any(&own) {
-            add(&mut found, search::yt_search(&format!("{first} {name}")).unwrap_or_default());
+            match search::yt_search(&format!("{first} {name}")) {
+                Ok(more) => add(&mut found, more),
+                Err(e) if found.is_empty() && flow::kind(&e) == "limited" => return Err(e),
+                Err(_) => {}
+            }
         }
     }
     // Its name matched, or not: the ones that aren't come after all that are — unless their title is in another script than
@@ -261,6 +288,8 @@ struct Kept {
     map: HashMap<String, (u64, Vec<Yt>)>,
     n: u64,
     changed: bool,
+    /// The songs looked for before anyone pressed them (ahead.rs: warm): what's found is this run's only, till they are.
+    rested: HashSet<String>,
 }
 
 impl Kept {
@@ -269,13 +298,13 @@ impl Kept {
     }
     fn insert(&mut self, id: String, v: Vec<Yt>) {
         self.n += 1;
+        self.changed |= !self.rested.contains(&id);
         self.map.insert(id, (self.n, v));
         // ponytail: the oldest found by a look through all 3,000, once a song is found; an ordered map if it's ever more
         if self.map.len() > 3000 {
             let old = self.map.iter().min_by_key(|x| x.1 .0).map(|x| x.0.clone()).unwrap_or_default();
             self.map.remove(&old);
         }
-        self.changed = true;
     }
     fn remove(&mut self, id: &str) {
         self.changed |= self.map.remove(id).is_some();
@@ -307,7 +336,7 @@ pub fn kept_changed() -> Option<serde_json::Value> {
     if !std::mem::take(&mut k.changed) {
         return None;
     }
-    let mut all: Vec<_> = k.map.iter().collect();
+    let mut all: Vec<_> = k.map.iter().filter(|x| !k.rested.contains(x.0)).collect();
     all.sort_by_key(|x| x.1 .0);
     Some(all.into_iter().map(|(id, (_, v))| serde_json::json!([id, v.iter().take(3).map(|y| serde_json::json!({ "id": y.id, "dur": y.dur, "title": y.title, "channel": y.channel })).collect::<Vec<_>>()])).collect())
 }
@@ -319,6 +348,24 @@ pub fn kept_clear() {
     k.changed = true;
 }
 
+/// A song about to be looked for though nobody pressed it — rested on, a search's first —: what's found isn't kept on
+/// this device (Legal's, 27 Dec) … till it's pressed: played, liked, put in a list or saved.
+pub fn rested(id: &str) {
+    let mut k = kept().lock().unwrap();
+    if k.get(id).is_none() {
+        k.rested.insert(id.to_string());
+    }
+}
+pub fn pressed(id: &str) {
+    let mut k = kept().lock().unwrap();
+    k.changed |= k.rested.remove(id);
+}
+
+/// A song's upload found another way (bridge.rs: an imported song's YouTube Music entry), kept as those looked for.
+pub fn keep(id: &str, v: Yt) {
+    kept().lock().unwrap().insert(id.to_string(), vec![v]);
+}
+
 /// A song's uploads, best first. Found on YouTube: that very video. Come across by the search that found the song (its
 /// label's upload, at its length): that one. Else looked for — and kept: a replay starts at once.
 pub fn videos_for(t: &Track, known: &[Yt]) -> Result<Vec<Yt>, String> {
@@ -327,6 +374,9 @@ pub fn videos_for(t: &Track, known: &[Yt]) -> Result<Vec<Yt>, String> {
     }
     if !t.yt.is_empty() {
         return Ok(vec![Yt { id: t.yt.clone(), dur: t.dur, ..Default::default() }]);
+    }
+    if !crate::net::unwaited() {
+        pressed(&t.id);
     }
     let had = kept().lock().unwrap().get(&t.id).cloned();
     if let Some(v) = had {
@@ -386,6 +436,10 @@ pub struct Ready {
     pub preview: Option<String>,
 }
 
+/// Why a song has nothing to play while YouTube refuses this connection: it isn't the song, so it's kept and tried again
+/// (main.rs: song_failed) — none skipped.
+pub const REFUSED: &str = "YouTube is limiting your connection";
+
 /// Why a song plays as its 30-second preview while YouTube limits this connection: its full song is looked for
 /// meanwhile, and played from its start when it comes (ahead.rs: index.html's fullLater).
 pub const LATER: &str = "YouTube is limiting your connection: full song to come";
@@ -400,13 +454,14 @@ pub fn ready(door: u16, vid: &str, quality: &str, s: flow::Stream) -> Ready {
 
 /// A song's stream: its uploads tried in turn (three at most; the best one refused: once more a moment later before
 /// another — a refusal that lasted a second skipped it); none that plays: its 30-second preview, and why. `can`: the
-/// kinds of sound this computer plays. Err: nothing playable for this one.
-pub fn resolve(t: &Track, known: &[Yt], quality: &str, can: &[&str], door: u16) -> Result<Ready, String> {
+/// kinds of sound this computer plays. `wanted`: it's still the song to play here, so its first bytes are asked for the
+/// moment it's found (not one passed over since, nor one for a TV). Err: nothing playable for this one.
+pub fn resolve(t: &Track, known: &[Yt], quality: &str, can: &[&str], door: u16, wanted: &dyn Fn() -> bool) -> Result<Ready, String> {
     // (everything a picked song asks of YouTube goes ahead of searches: net.rs's guard)
-    crate::net::front(|| resolve_now(t, known, quality, can, door))
+    crate::net::front(|| resolve_now(t, known, quality, can, door, wanted))
 }
 
-fn resolve_now(t: &Track, known: &[Yt], quality: &str, can: &[&str], door: u16) -> Result<Ready, String> {
+fn resolve_now(t: &Track, known: &[Yt], quality: &str, can: &[&str], door: u16, wanted: &dyn Fn() -> bool) -> Result<Ready, String> {
     // (a song of Audius's own catalogue: its file, no search for it elsewhere — audius.rs)
     if let Some(r) = crate::audius::ready(door, t) {
         return Ok(r);
@@ -415,48 +470,63 @@ fn resolve_now(t: &Track, known: &[Yt], quality: &str, can: &[&str], door: u16) 
     let au = crate::ahead::audius_now(t);
     let mut why = "not found on YouTube".to_string();
     let vids = videos_for(t, known).unwrap_or_else(|e| {
-        why = if flow::kind(&e) == "limited" { "YouTube is limiting your connection".into() } else { e };
+        why = if flow::kind(&e) == "limited" { REFUSED.into() } else { e };
         Vec::new()
     });
-    // (Audius being asked: waited for only a moment past YouTube's uploads being found, the best one's stream looked
-    // for meanwhile; for all of its 2.5 s when there are none)
+    // (it'll be its preview, unless Audius has it: its first bytes asked for while that's asked, not after)
+    if (vids.is_empty() || crate::net::limited_playing()) && !t.preview.is_empty() && wanted() {
+        crate::stream::warm("", &t.preview, 0., false);
+    }
+    // (Audius being asked: its answer taken if it's in by the time the best upload's stream is found — its search takes
+    // over a second, 27 Dec: a song's first play is from YouTube, at once, and from there next time —; waited for, all of
+    // its 2.5 s, when there are no uploads)
     let mut warm = None;
     let au = au.unwrap_or_else(|rx| {
-        if let Some(v) = vids.first().filter(|_| !crate::net::limited()) {
-            let (id, q, can) = (v.id.clone(), quality.to_string(), can.iter().map(|c| c.to_string()).collect::<Vec<_>>());
-            warm = Some(std::thread::spawn(move || crate::net::front(|| flow::audio(&id, &q, &can.iter().map(String::as_str).collect::<Vec<_>>()))));
+        if vids.is_empty() || crate::net::limited_playing() {
+            return rx.recv_timeout(std::time::Duration::from_millis(if vids.is_empty() { 3000 } else { 250 })).ok().flatten();
         }
-        rx.recv_timeout(std::time::Duration::from_millis(if vids.is_empty() { 3000 } else { 250 })).ok().flatten()
+        warm = Some(flow::audio(&vids[0].id, quality, can));
+        rx.try_recv().ok().flatten()
     });
     if let Some(a) = au {
         return Ok(crate::ahead::audius_ready(door, &a));
     }
+    let mut gone = false;
     for (n, v) in vids.iter().take(3).enumerate() {
         // (the best one's: what was looked for meanwhile)
-        let mut got = match warm.take() {
-            Some(w) => w.join().unwrap_or_else(|_| Err("unplayable: no answer".into())),
-            None => flow::audio(&v.id, quality, can),
-        };
-        // (an age check stays one: never asked again, never passed)
-        if n == 0 && got.as_ref().is_err_and(|e| !matches!(flow::kind(e), "limited" | "network" | "blocked")) {
+        let mut got = warm.take().unwrap_or_else(|| flow::audio(&v.id, quality, can));
+        // (an age check stays one: never asked again, never passed; nor one said to be gone before its press and at it)
+        if n == 0 && got.as_ref().is_err_and(|e| !matches!(flow::kind(e), "limited" | "network" | "blocked")) && !flow::settled(&v.id) {
             std::thread::sleep(std::time::Duration::from_millis(1500));
             got = flow::audio(&v.id, quality, can);
         }
         match got {
-            Ok(s) => return Ok(ready(door, &v.id, quality, s)),
+            Ok(s) => {
+                if wanted() {
+                    crate::stream::warm(&v.id, &s.url, 0., quality == "best"); // (its first bytes asked for now, not once the engine's asking)
+                }
+                return Ok(ready(door, &v.id, quality, s));
+            }
             // (YouTube limiting this connection: stop — another would be refused the same way)
             Err(e) if flow::kind(&e) == "limited" => {
-                why = "YouTube is limiting your connection".into();
+                why = REFUSED.into();
                 break;
             }
-            Err(_) => why = "couldn't load it".into(),
+            Err(e) => {
+                why = "couldn't load it".into();
+                gone = flow::kind(&e) != "network";
+            }
         }
     }
     // (YouTube limiting this connection: its uploads kept — they're fine, it's the connection — and the preview now, the
     // full song when it comes)
-    let limited = why == "YouTube is limiting your connection";
+    let limited = why == REFUSED;
     if !vids.is_empty() && !limited {
         kept().lock().unwrap().remove(&t.id); // (none of them played: looked for afresh next time)
+        // (a song that's one very upload — a YouTube list's —, gone or closed to this country: another upload of it)
+        if gone && !t.yt.is_empty() && !t.title.is_empty() {
+            return resolve_now(&Track { yt: String::new(), ..t.clone() }, &[], quality, can, door, wanted);
+        }
     }
     if t.preview.is_empty() {
         return Err(why);
@@ -496,6 +566,16 @@ mod tests {
         // another language's version of a film song
         assert!(!fits(&up("Srivalli (Tamil) | Pushpa | Sid Sriram", "Aditya Music", 224.), "Sid Sriram", "Srivalli (Telugu)", 224., "te"));
         assert!(fits(&up("Srivalli (Telugu) | Pushpa | Sid Sriram", "Aditya Music", 224.), "Sid Sriram", "Srivalli (Telugu)", 224., "te"));
+        // (a language's name in the song's own: a Tamil song called "Arabic Kuthu" — but not its Telugu or English version)
+        let (anirudh, arabic) = ("Anirudh Ravichander & Jonita Gandhi", "Arabic Kuthu (From \"Beast\")");
+        assert!(fits(&up("Arabic Kuthu - Halamithi Habibo (From \"Beast\")", "Anirudh Ravichander - Topic", 280.), anirudh, arabic, 280., "ta"));
+        assert!(!fits(&up("Arabic Kuthu (Telugu) (From \"Beast\")", "Anirudh Ravichander - Topic", 280.), anirudh, arabic, 280., "ta"));
+        assert!(!fits(&up("Arabic Kuthu (English Version) (From \"Beast\")", "Anirudh Ravichander - Topic", 280.), anirudh, arabic, 280., "ta"));
+        // its name spelt another way, its guests written in it bare: its artist's, at its very length
+        assert!(fits(&up("Kesaria", "Arijit Singh - Topic", 268.), "Arijit Singh", "Kesariya", 268., ""));
+        assert!(!fits(&up("Kesaria", "Arijit Singh - Topic", 240.), "Arijit Singh", "Kesariya", 268., ""));
+        assert!(!fits(&up("Channa Mereya", "Arijit Singh - Topic", 268.), "Arijit Singh", "Kesariya", 268., ""));
+        assert!(fits(&up("Stereo Love", "Edward Maya - Topic", 184.), "Edward Maya", "Stereo Love feat. Vika Jigulina", 190., ""));
         // titled in another script: its artist at its very length
         assert!(fits(&up("アイドル", "YOASOBI - Topic", 213.), "YOASOBI", "Idol", 213., ""));
         assert!(!fits(&up("アイドル 歌ってみた YOASOBI", "A Singer", 213.), "YOASOBI", "Idol", 213., ""));
@@ -515,5 +595,20 @@ mod tests {
         k.insert("3001".into(), vec![up("Song", "Artist - Topic", 200.)]);
         assert_eq!(k.map.len(), 3000);
         assert!(k.get("0").is_none() && k.get("2").is_none() && k.get("1").is_some() && k.get("3").is_some());
+    }
+
+    // a song only rested on: what was found for it isn't written to the device, till it's pressed
+    #[test]
+    fn what_a_rest_found_isnt_kept() {
+        let ids = || kept_changed().unwrap_or_default().as_array().into_iter().flatten().map(|x| x[0].as_str().unwrap().to_string()).filter(|x| x.starts_with("rest:")).collect::<Vec<_>>();
+        rested("rest:1");
+        keep("rest:1", up("Song", "Artist - Topic", 200.));
+        keep("rest:2", up("Song", "Artist - Topic", 200.));
+        assert_eq!(ids(), ["rest:2"]);
+        pressed("rest:1");
+        assert_eq!(ids(), ["rest:1", "rest:2"]);
+        rested("rest:1"); // (kept already: it stays)
+        keep("rest:2", up("Song", "Artist - Topic", 200.));
+        assert_eq!(ids(), ["rest:1", "rest:2"]);
     }
 }

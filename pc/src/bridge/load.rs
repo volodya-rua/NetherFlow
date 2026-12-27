@@ -142,7 +142,7 @@ impl App {
         if id != LIKED && self.bridge.runs.values().any(|r| r.p.as_deref() == Some(id)) {
             return Some(Load::Read(songs.len()));
         }
-        if rec.and_then(|r| r["rest"].as_u64()).is_some_and(|n| (1..=8).contains(&n)) {
+        if rec.is_some_and(|r| r["cut"] == true) {
             return Some(Load::Rest(songs.len()));
         }
         let miss = miss_of(rec.map(|r| &r["prep"]).filter(|p| p.is_object())?);

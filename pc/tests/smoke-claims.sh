@@ -85,11 +85,11 @@ go "search,type:crystal,look,look,look,result:0,look,look,look,look,key:Escape,c
 grep -qF '"netherflow.off.vid00001001"' "$T/p/store.json" && { echo "FAILED, run $n: a nudge back at 0 is still kept"; exit 1; }
 
 # ---------- Audius: its song's lyrics, and its nudge ----------
-# the artist's own upload played from Audius: YouTube Music's own lyrics of the label's upload of it (the stand-in's,
+# the artist's own upload played from Audius (from there the second time it's played): YouTube Music's own lyrics of the label's upload of it (the stand-in's,
 # for Crystal Orchard: tests/standin_claims.py); ] kept as the page keeps it for Audius, "au" and its id
 cl_in audius
 rm -f "$CLAIMS_T/net.log"
-go "search,type:crystal orchard,look,look,look,result:0,$(cl_looks 10),key:Escape,key:CloseBracket,look,look" 9 \
+go "search,type:crystal orchard,look,look,look,result:0,look,look,look,result:0,$(cl_looks 10),key:Escape,key:CloseBracket,look,look" 10.5 \
     'status ◆ full song | Audius 320 kbps' 'lyrics Crystal Orchard | synced lyrics | lines 4 | words ' \
     'lyrics status ◆ full song | Audius 320 kbps | synced lyrics by LyricFind' 'sync +0.10 | kept netherflow.off.auAuOwn01'
 # (its words: false until this PC has timed them, true after — word timing, 1fc2b86 — either is right; its source still checked)
@@ -106,9 +106,10 @@ NET=$NET_CL
 
 # ---------- Three songs in a row that won't load: on to the next twice, then tried again ----------
 # four found songs in a playlist; the internet down (every request answered "not here"): the first two said and
-# skipped, the third waits to be tried again — the fourth never asked for
+# skipped, the third waits to be tried again — the fourth never asked for. (Instant start off: their first quarter of a
+# minute, kept as each was pressed, would play first)
 cl_in skip
-go "search,type:crystal,look,look,look,newlist:Found,result:0,addto:0,result:1,addto:0,result:2,addto:0,result:3,addto:0,look" 7 'lists ["Found (4)"]'
+go "set:Instant start=Off,search,type:crystal,look,look,look,newlist:Found,result:0,addto:0,result:1,addto:0,result:2,addto:0,result:3,addto:0,look" 7 'lists ["Found (4)"]'
 NET="$NET_CL/down"
 go "list:0,playall,$(cl_looks 18)" 9 "status ◌ it wouldn't load: trying again in 10 s"
 # (each song's start and its failure, in order: the first two each followed by the next's start, the third by none)

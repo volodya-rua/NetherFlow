@@ -269,12 +269,14 @@ fn drawing_card(want: Option<&str>, software: bool) -> u64 {
     }
     let pick = || -> Option<u64> {
         let dxgi = unsafe { Dxgi::CreateDXGIFactory1::<Dxgi::IDXGIFactory1>() }.ok()?;
-        let core: DXCore::IDXCoreAdapterFactory = unsafe { DXCore::DXCoreCreateAdapterFactory() }.ok()?;
+        let all = (0..).map_while(|i| unsafe { dxgi.EnumAdapters1(i) }.ok()).map(|a| unsafe { a.GetDesc1() }).collect::<Result<Vec<_>, _>>().ok()?;
+        let is_real = |d: &Dxgi::DXGI_ADAPTER_DESC1| d.Flags & Dxgi::DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0;
+        // (asked only where there are two to tell apart: DXCore looks at every card, which can take it 40 ms)
+        let two = !software && all.iter().filter(|d| is_real(d) && d.VendorId != 0x1414).count() > 1;
+        let core: Option<DXCore::IDXCoreAdapterFactory> = if two { Some(unsafe { DXCore::DXCoreCreateAdapterFactory() }.ok()?) } else { None };
         let mut best = None;
-        for i in 0.. {
-            let Ok(a) = (unsafe { dxgi.EnumAdapters1(i) }) else { break };
-            let d = unsafe { a.GetDesc1() }.ok()?;
-            let real = d.Flags & Dxgi::DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0;
+        for d in all {
+            let real = is_real(&d);
             // (the ones wgpu leaves out: Windows' basic display driver standing in for a card without its own)
             if real && d.VendorId == 0x1414 {
                 continue;
@@ -286,7 +288,7 @@ fn drawing_card(want: Option<&str>, software: bool) -> u64 {
                 continue;
             }
             let mut built_in = false;
-            if real {
+            if let (true, Some(core)) = (real, &core) {
                 let c: DXCore::IDXCoreAdapter = unsafe { core.GetAdapterByLuid(&d.AdapterLuid) }.ok()?;
                 unsafe { c.GetProperty(DXCore::IsIntegrated, size_of::<bool>(), &mut built_in as *mut bool as *mut _) }.ok()?;
             }
@@ -446,6 +448,7 @@ fn graphics(o: &Opts) -> eframe::egui_wgpu::WgpuConfiguration {
 }
 
 const NO_OUT: &str = "◌ no sound output found";
+const OPENING: &str = "Opening your songs…";
 const BLOCKED: &str = if cfg!(target_os = "android") { "◌ something on this phone is blocking NetherFlow's own connection" } else { "◌ something on this PC is blocking NetherFlow's own connection" };
 
 #[cfg_attr(target_os = "android", allow(dead_code))]
@@ -491,6 +494,7 @@ fn main() -> eframe::Result {
             return Ok(());
         }
     }
+    Kept::ahead(profile_dir(&o));
     // (Windows told netherflow:// links are this exe's — a normal start only: links.rs)
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
     if links::may_register(o.offscreen || o.demo || o.shot.is_some(), o.profile.is_some(), std::env::var_os("NETHERFLOW_NO_LINKS").is_some(), &exe) {
@@ -705,6 +709,8 @@ pub enum Act {
 /// What a thread of the app's has to say to its screen: what a search found (which search, and what).
 pub enum Msg {
     Found(u64, search::Results),
+    Files(u64, Vec<Track>), // (which opening it was, a folder's songs, their tags read)
+    Last((u64, u64), Value), // (the last song and its long list, as they're kept: keep)
     /// A found song's stream: which load asked, from where in the song, and what to play (or why nothing).
     Stream(u64, f64, Result<uploads::Ready, String>),
     // (each part's own threads, heard in its own file)
@@ -825,6 +831,8 @@ pub struct App {
     volm: volume::Volm, // (the small volume slider's menu: volume.rs)
     kb: kbd::Kb, // (the keys: kbd.rs)
     sorts: serde_json::Map<String, Value>, // (the order chosen for each list: kept, as the page keeps it)
+    opening: u64, // (song files opened: how many times — a pick counts too: open)
+    last_kept: Option<((u64, u64), u64)>, // (the last song and its list as last kept: their prints and the store's change count after — keep, keep_at)
     lib_kept: Option<(u64, u64)>, // (the library as last kept: its print and the store's change count after — keep_lib)
     lib_kept_in: Option<(u64, std::thread::JoinHandle<Option<u64>>)>, // (… as read at the start: found on a thread of its own)
     edit: bool, // (a playlist's page: Edit order is on)
@@ -1087,6 +1095,34 @@ fn beside() -> Option<PathBuf> {
     Some(PathBuf::from(s.trim())).filter(|p| !p.as_os_str().is_empty())
 }
 
+// What the app starts from that needs no window and no graphics card: what's kept, the library, the last song's list, the
+// app's own faces and its logo. Read from the start on a thread of its own (KEPT), beside the window's making and the
+// card's driver being loaded — a quarter of a second at the least —, where it all came after them; with no such thread
+// to be had, as the app is made
+struct Kept {
+    store: store::Store,
+    lib_json: std::sync::Arc<Value>,
+    lib: library::Library,
+    list: Vec<Track>,
+}
+static KEPT: std::sync::Mutex<Option<std::thread::JoinHandle<Kept>>> = std::sync::Mutex::new(None);
+
+impl Kept {
+    fn ahead(dir: Option<PathBuf>) {
+        *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = std::thread::Builder::new().name("kept".into()).spawn(move || Self::read(dir)).ok();
+    }
+    fn read(dir: Option<PathBuf>) -> Self {
+        std::thread::scope(|s| {
+            s.spawn(|| (fonts::ahead(dir.as_deref()), cfg!(target_os = "android") || icons::logo().is_some())); // (a phone's screens draw no logo)
+            let store = store::Store::open(dir.clone());
+            let lib_json = store.shared("netherflow.library"); // (made from its words once, here and for the print: App::new)
+            let lib = library::Library::read(&lib_json, store.json("netherflow.history"));
+            let list = newest::list(store.json("netherflow.last"), &lib).into_iter().filter(|t| t.src.is_empty() || Path::new(&t.src).exists()).collect(); // (past 5,000: as stretches of its list — newest.rs)
+            Self { store, lib_json, lib, list }
+        })
+    }
+}
+
 impl App {
     fn new(cc: &eframe::CreationContext, o: Opts) -> Self {
         let mut marks = std::mem::take(&mut *STEPS.lock().unwrap_or_else(|e| e.into_inner()));
@@ -1096,7 +1132,8 @@ impl App {
         if cfg!(target_os = "android") || std::env::var_os("NETHERFLOW_KOTLIN").is_some() {
             phone::start();
         }
-        let mut store = store::Store::open(profile_dir(&o));
+        let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner()).take().and_then(|t| t.join().ok());
+        let Kept { mut store, lib_json, lib, list } = kept.unwrap_or_else(|| Kept::read(profile_dir(&o)));
         // (Your PC's fonts' rows, read only as one shows — Windows' own frame adds it there: frame.rs)
         #[cfg(not(windows))]
         cc.egui_ctx.add_font_provider(std::sync::Arc::new(crate::sysfonts::Faces));
@@ -1134,6 +1171,7 @@ impl App {
         fonts::pick(&store.get("netherflow.font")); // (Settings › Lyrics font: the pair kept — its faces opened when first drawn)
         let _ = screen::COVER_DIR.set(store.dir().map(|d| d.join("covers"))); // (covers kept between runs: screen.rs)
         uploads::kept_load(store.json("netherflow.vids")); // (the uploads found for songs, kept between runs: uploads.rs)
+        net::pace_load(store.json("netherflow.ytpace")); // (what YouTube was asked lately: started again, not twenty lookups more — net.rs)
         let mood = moods::find(store.get("netherflow.mood")).unwrap_or(0);
         let m = &moods::MOODS[mood];
         let vol = store.get("netherflow.vol").parse::<f32>().map_or(1., |v| v.clamp(0., 3.));
@@ -1141,12 +1179,10 @@ impl App {
         let mut pl = Player::new(epoch_ms() as u64);
         pl.repeat = Repeat::from(store.get("netherflow.repeat"));
         pl.shuffle = store.get("netherflow.shuffle") == "On";
-        let kept_lib = store.shared("netherflow.library"); // (made from its words once, here and for the print below)
-        let lib = library::Library::read(&kept_lib, store.json("netherflow.history"));
         // (whether the library as read is what's kept — its print then — found on a thread of its own: keep_lib then
         // needn't make it all at the first song played)
         let lib_kept_in = {
-            let (v, h) = (kept_lib, store.shared("netherflow.history"));
+            let (v, h) = (lib_json, store.shared("netherflow.history"));
             let rev = store.rev("netherflow.library");
             std::thread::Builder::new().name("lib-print".into()).spawn(move || {
                 let l = library::Library::read(&v, &h);
@@ -1195,6 +1231,8 @@ impl App {
             unsaid: String::new(),
             trouble: 0,
             sorts,
+            last_kept: None,
+            opening: 0,
             lib_kept: None,
             lib_kept_in,
             edit: false,
@@ -1241,7 +1279,8 @@ impl App {
             scrub_at: Instant::now(),
             spin: [0.; 3],
             still: false, // (set below, from soft and the saved quality)
-            soft: cc.wgpu_render_state.as_ref().is_some_and(|rs| rs.adapter.get_info().device_type == eframe::egui_wgpu::wgpu::DeviceType::Cpu),
+            // (NF_TEST_NOT_STILL: the tests' word, on a machine with no card — tests/linux —, to do as on one)
+            soft: std::env::var_os("NF_TEST_NOT_STILL").is_none() && cc.wgpu_render_state.as_ref().is_some_and(|rs| rs.adapter.get_info().device_type == eframe::egui_wgpu::wgpu::DeviceType::Cpu),
             fault: false,
             drawn: [[0.; 4]; 4],
             fx_n: 0,
@@ -1325,6 +1364,9 @@ impl App {
             tiles::gpu(rs); // (the folders' fronts: the scene, drawn for them — tiles.rs)
             rs.renderer.write().callback_resources.insert(extreme::Gpu::new(rs.target_format)); // (Extreme lyrics' passes: made when they first show)
         }
+        if !app.o.threaded && !app.soft {
+            desktop::Rest::start(&cc.egui_ctx); // (eframe's own frame rests when nothing moves, as Windows' does: desktop.rs)
+        }
         if let Some(rs) = cc.wgpu_render_state.as_ref() {
             intro::begin(rs, app.o.offscreen || app.o.demo, app.still); // (the intro, at every start — intro.rs)
         }
@@ -1334,8 +1376,7 @@ impl App {
         app.parts_start();
         app.again_start();
         // the last song and its list: shown as they were left, Play carries on
-        let last = app.store.json("netherflow.last").clone();
-        let list: Vec<Track> = app.newest_q(&last).into_iter().filter(|t| t.src.is_empty() || Path::new(&t.src).exists()).collect(); // (past 5,000: as stretches of its list — newest.rs)
+        let last = app.store.shared("netherflow.last");
         if let Some(i) = list.iter().position(|t| Some(t.id.as_str()) == last["id"].as_str()) {
             // (the list as it was kept: in order, already from the song playing; shuffled, its go round carried on)
             app.pl.play_list(&list, i);
@@ -1371,7 +1412,7 @@ impl App {
             // (a netherflow:// link: opened once the app's parts are up — links.rs)
             match f.to_str().filter(|l| links::is_link(l)) {
                 Some(l) => _ = app.tx.send(Msg::Link(l.to_string())),
-                None => songs(&f, &mut files),
+                None => files.push(f),
             }
         }
         app.open(files);
@@ -1469,20 +1510,36 @@ impl App {
         self.store.set("netherflow.vol", if self.vol == 1. { String::new() } else { self.vol.to_string() });
     }
 
-    // song files (dropped on the window, or given as the program's arguments): they become the list, the first plays
-    fn open(&mut self, files: Vec<PathBuf>) {
-        // ponytail: tags are read here, on the screen's thread (a few ms a file); a thread of its own when folders of
-        // thousands are dropped
-        let list: Vec<Track> = files
-            .iter()
-            .map(|f| {
-                let g = tags::read(f);
-                let src = f.to_string_lossy().into_owned();
-                let mut t = Track { id: format!("file:{src}"), title: g.title, artist: g.artist, album: g.album, src, dur: g.dur, ..Default::default() };
-                self.own_apply(&mut t); // (its name and artist as you made them — ownsongs.rs)
-                t
-            })
-            .collect();
+    // song files and folders of them (dropped on the window, or given as the program's arguments): their tags are read — a
+    // few files' here, a folder's beside the window —, and they become the list, the first plays (not over a song picked, or
+    // others opened, meanwhile)
+    fn open(&mut self, given: Vec<PathBuf>) {
+        self.opening_over();
+        let few = given.len() <= 8 && !given.iter().any(|f| f.is_dir());
+        let read = move || {
+            let mut files = Vec::new();
+            given.iter().for_each(|f| songs(f, &mut files));
+            tags::tracks(&files)
+        };
+        if few {
+            return self.open_list(read());
+        }
+        self.toast = Some((OPENING.into(), self.t + 1., self.t + 60.)); // (said if it takes over a second)
+        let (n, tx, ctx) = (self.opening, self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Files(n, read()));
+            ctx.request_repaint();
+        });
+    }
+
+    // (a folder still being read doesn't take over any more, nor say it's opening)
+    fn opening_over(&mut self) {
+        self.opening += 1;
+        self.toast.take_if(|x| x.0 == OPENING);
+    }
+
+    fn open_list(&mut self, mut list: Vec<Track>) {
+        list.iter_mut().for_each(|t| self.own_apply(t)); // (their names and artists as you made them — ownsongs.rs)
         if let Some(t) = self.pl.play_list(&list, 0) {
             self.from = None; // (only once they play: none given at the start, the kept "from" stays — newest.rs)
             self.start(t, 0.);
@@ -1511,6 +1568,7 @@ impl App {
         if self.tg_pick(&t) {
             return; // (a guest's own pick in Listen together: sent to the session instead — people/together.rs)
         }
+        self.radio.let_go(); // (a song waited for till now, this one or another, doesn't start by itself later)
         (self.tries, self.tried) = (0, f64::NEG_INFINITY);
         self.sync_for(""); // (the bar's Sync: the song's own once its upload is known — lyrics.rs)
         // (playing before it's loaded: a stream ready at once — its start kept, or found ahead — is given to the engine
@@ -1528,13 +1586,16 @@ impl App {
             self.lib.remember(&t);
             self.keep_lib();
         }
-        self.keep();
+        self.keep(false);
     }
 
     // a song's sound: a file's at once; a found song's looked for on a thread of its own (its upload, that upload's
     // stream), the engine given it when it's found — the song before stopped meanwhile
     fn load_song(&mut self, t: &Track, at: f64) {
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        static NOW: AtomicU64 = AtomicU64::new(0); // (the load it's at, for the threads of the songs passed over)
         self.load += 1;
+        NOW.store(self.load, Relaxed);
         self.fs = None;
         // (readied in the engine's other player — Smooth mix, an album's next track — it's playing already: radio.rs)
         if let Some(r) = self.radio_mixed(t) {
@@ -1576,7 +1637,7 @@ impl App {
         let known = self.uploads.get(&t.id).cloned().unwrap_or_default();
         let q = self.quality();
         std::thread::spawn(move || {
-            let r = if net::on() { uploads::resolve(&song, &known, q, &can_play(), door) } else { Err("offline".into()) };
+            let r = if net::on() { uploads::resolve(&song, &known, q, &can_play(), door, &|| NOW.load(Relaxed) == id) } else { Err("offline".into()) };
             let _ = tx.send(Msg::Stream(id, at, r));
             ctx.request_repaint();
         });
@@ -1593,11 +1654,7 @@ impl App {
         if which != self.load {
             return; // (another song since)
         }
-        // (the visitor id the player's asked with: kept between runs)
-        let v = flow::visitor_kept();
-        if v != self.store.get("netherflow.fsvisitor") {
-            self.store.set("netherflow.fsvisitor", v);
-        }
+        self.keep_pace(); // (with the visitor id the player's asked with)
         // (a preview because the search failed: FlowStream's own words — "network: …", "shape: …" — the log's only; on
         // screen, and in the lyrics' note, the page's for it)
         let r = r.map(|mut r| {
@@ -1615,8 +1672,10 @@ impl App {
             // song's place — waited, tried again. A preview resumed, or reloaded part-way, plays as it did)
             Ok(r) if at > 0. && r.preview.is_some() && self.pl.current.as_ref().is_some_and(|c| c.id == self.full_of) => {
                 self.trouble = self.trouble.max(1); // (radio.rs keeps the waits growing only while there's trouble)
-                self.wait_again("wouldn't load", at);
+                self.wait_again(if r.preview.as_deref() == Some(uploads::LATER) { uploads::REFUSED } else { "wouldn't load" }, at);
             }
+            // (its preview played already, and YouTube refuses it still: the full song waited for, not the preview again)
+            Ok(r) if r.preview.as_deref() == Some(uploads::LATER) && self.radio_waited() => self.song_failed(uploads::REFUSED),
             Ok(r) if self.casting() => self.cast_found(r, at), // (a TV plays the song: the stream is given to it — cast.rs)
             Ok(r) => {
                 self.full_of = self.pl.current.as_ref().filter(|_| r.preview.is_none()).map_or_else(String::new, |c| c.id.clone());
@@ -1639,9 +1698,15 @@ impl App {
     // A song that won't play: the next one — the music carries on. A third in a row: it isn't the songs (the
     // internet's down, YouTube's refusing this connection), so none more skipped: this one tried again by itself from
     // where it was, in 10 s, 20 s, 40 s, then each minute (radio.rs keeps the wait), said so; Play or Next any time.
+    // YouTube refusing this connection and saying so: not one skipped — every song after it would be refused the same
+    // way, and the whole list ran through in seconds (1.6.6). This one's kept till it plays.
     fn song_failed(&mut self, why: &str) {
         let title = self.pl.current.as_ref().map_or(String::new(), |c| c.title.clone());
         self.note(format!("failed {title} | {why}")); // (why as it came, FlowStream's own words: the log only — on screen, the page's)
+        let at = self.clock().0;
+        if self.stay(at) {
+            return;
+        }
         // (no internet: what's saved here plays on — a file that won't play isn't that)
         if why == "offline" || why != "wouldn't play" && net::offline() {
             return self.offline_wait(why == "offline");
@@ -1649,10 +1714,14 @@ impl App {
         // (something on this computer blocks the app's own connection to its door: every stream would fail, none skipped)
         if why != "wouldn't play" && !stream::reachable(self.door) {
             self.trouble = self.trouble.max(1);
-            let at = self.clock().0;
             self.wait_again(why, at);
             self.status = BLOCKED.into();
             return;
+        }
+        if why == uploads::REFUSED {
+            self.note_limited();
+            self.trouble = self.trouble.max(1);
+            return self.wait_again(why, at);
         }
         self.trouble += 1;
         if self.trouble < 3 && self.pl.has_next() {
@@ -1661,8 +1730,20 @@ impl App {
             self.say(if why == "wouldn't load" || why == "wouldn't play" { format!("{title} {why}: on to the next") } else { format!("Couldn't load {title}: on to the next") });
             return self.next(false);
         }
-        let at = self.clock().0;
         self.wait_again(why, at);
+    }
+
+    // Paused while its sound was looked for, and it won't play (or paused while it's waited for: radio.rs's Stay): no other
+    // starts in its place, nor this one by itself later. It stays at `at`, as the song left from last time does, and Play
+    // tries it once more. False: it isn't paused
+    fn stay(&mut self, at: f64) -> bool {
+        if !self.playing {
+            (self.fs, self.resume) = (None, Some(at));
+            self.status.clear();
+            #[cfg(target_os = "android")]
+            android::waits(false, at, self.clock().1);
+        }
+        !self.playing
     }
 
     // no sound output found: said in the status line while a song would play here, what it said before back once there is
@@ -1682,12 +1763,25 @@ impl App {
 
     // none skipped: this song tried again by itself from `at` (radio.rs), said so
     fn wait_again(&mut self, why: &str, at: f64) {
+        if self.stay(at) {
+            return;
+        }
         self.playing = false;
         self.fs = None;
         if let Some(secs) = self.radio_again(why, at) {
-            self.status = format!("◌ it {}: trying again in {secs} s", if why == "wouldn't play" { why } else { "wouldn't load" });
+            let what = match why {
+                uploads::REFUSED if crate::phone::on() => "YouTube says wait", // (a phone's page is narrow)
+                uploads::REFUSED => "YouTube is slowing this connection down",
+                "wouldn't play" => "it wouldn't play",
+                _ => "it wouldn't load",
+            };
+            self.status = format!("◌ {what}: trying again in {secs}{}s", if crate::phone::on() { '\u{a0}' } else { ' ' }); // (never its "s" on a line alone)
+            #[cfg(target_os = "android")]
+            android::waits(true, at, self.clock().1);
         } else {
             self.status = "◇ nothing playable".into(); // (and the stage: "No source", "nothing playable for this one" — screen.rs)
+            #[cfg(target_os = "android")]
+            android::waits(false, at, self.clock().1);
         }
     }
 
@@ -1735,7 +1829,7 @@ impl App {
             }
         }
         if self.lib_kept != Some((print, self.store.rev("netherflow.library"))) {
-            self.store.set("netherflow.library", self.lib.json());
+            self.store.set_words(Some(self.lib.words().into()));
             self.lib_kept = Some((print, self.store.rev("netherflow.library")));
         }
         #[cfg(target_os = "android")]
@@ -1761,15 +1855,18 @@ impl App {
     /// from the one before by its words, which costs a tenth of copying them all again).
     pub fn page_songs(&self, v: &View) -> std::rc::Rc<Vec<Track>> {
         thread_local!(static KEPT: std::cell::RefCell<Option<(View, std::rc::Rc<Vec<Track>>)>> = const { std::cell::RefCell::new(None) });
-        let now = match v {
-            View::Liked => Some(&self.lib.liked),
-            View::Playlist(id) => self.lib.playlist(id).map(|p| &p.tracks),
+        let same = |l: &[Track]| match v {
+            View::Liked => Some(*l == *self.lib.liked),
+            View::Playlist(id) => self.lib.playlist(id).map(|p| *l == *p.tracks),
+            View::Saved => Some(self.saved_is(l)),
             _ => None,
         };
-        let Some(now) = now else { return self.list_of(v).into() };
+        if same(&[]).is_none() {
+            return self.list_of(v).into();
+        }
         KEPT.with_borrow_mut(|k| match k {
-            Some((kv, l)) if kv == v && **l == *now => l.clone(),
-            _ => k.insert((v.clone(), now.clone().into())).1.clone(),
+            Some((kv, l)) if kv == v && same(l) == Some(true) => l.clone(),
+            _ => k.insert((v.clone(), self.list_of(v).into())).1.clone(),
         })
     }
 
@@ -1785,7 +1882,7 @@ impl App {
                     return (l.clone(), *ids);
                 }
             }
-            let l = std::rc::Rc::new(library::view(songs.to_vec(), find, sort, liked));
+            let l = if library::as_is(find, sort, liked) { songs.clone() } else { std::rc::Rc::new(library::view(songs.to_vec(), find, sort, liked)) };
             let ids = pages::sig(l.iter().map(|t| t.id.as_str()).collect::<Vec<_>>());
             *k = Some((songs.clone(), (find.to_string(), sort.to_string(), liked), l.clone(), ids));
             (l, ids)
@@ -1828,12 +1925,26 @@ impl App {
         }
     }
 
-    // the last song, its list and its place: kept (every few seconds while it plays, and when it changes)
-    fn keep(&mut self) {
+    /// What YouTube was asked lately, and whether it refused, kept between runs (as a lookup goes too, bridge.rs — net.rs:
+    /// turn); and the visitor id its player's asked with.
+    pub(crate) fn keep_pace(&mut self) {
+        if let Some(v) = net::pace_changed() {
+            self.store.set("netherflow.ytpace", v);
+        }
+        let v = flow::visitor_kept();
+        if v != self.store.get("netherflow.fsvisitor") {
+            self.store.set("netherflow.fsvisitor", v);
+        }
+    }
+
+    // the last song, its list and its place: kept (every few seconds while it plays, and when it changes). `now`: the app
+    // is closing, or may be ended any moment
+    fn keep(&mut self, now: bool) {
         self.kept_at = self.t;
         if let Some(v) = uploads::kept_changed() {
             self.store.set("netherflow.vids", v); // (the uploads found for songs, when they've changed: uploads.rs)
         }
+        self.keep_pace();
         let Some(c) = &self.pl.current else { return };
         if !c.ep.is_empty() {
             return; // (an episode isn't kept as the last song, as the page has it: where it's at is kept by shows.rs)
@@ -1841,8 +1952,58 @@ impl App {
         if c.id.starts_with("demo:") {
             return;
         }
-        self.store.set("netherflow.last", self.newest_last(c)); // (its list — past 5,000 as stretches of it — and where it was picked from: newest.rs)
         self.store.set("netherflow.shufround", self.pl.round()); // (shuffled: its go round, carried on after a restart — model.rs)
+        // (its list — past 5,000 as stretches of it — and where it was picked from: newest.rs. The list as it's kept already
+        // is left as it is, a new one of hundreds is made beside the window: thousands of songs, made here at each press and
+        // each Next, were a frame or two)
+        let (print, rev) = (self.newest_print(), self.store.rev("netherflow.last"));
+        let mut last = self.newest_last(c);
+        if self.last_kept.is_some_and(|((list, _), r)| (list, r) == (print.0, rev)) {
+            self.store.edit("netherflow.last", |v| last.as_object_mut().into_iter().flatten().for_each(|(k, x)| v[k.as_str()] = x.take()));
+            return self.last_kept = Some((print, self.store.rev("netherflow.last")));
+        }
+        if let Some(Value::Object(s)) = self.newest_spans() {
+            s.into_iter().for_each(|(k, x)| last[k] = x);
+        } else if now || self.pl.queue.len() < 200 {
+            last["q"] = newest::songs(&self.pl.queue);
+        } else {
+            let (q, tx, ctx) = (self.pl.queue.clone(), self.tx.clone(), self.ctx.clone());
+            std::thread::spawn(move || {
+                last["q"] = newest::songs(&q);
+                let _ = tx.send(Msg::Last(print, last));
+                ctx.request_repaint();
+            });
+            return;
+        }
+        self.keep_last(print, last);
+    }
+
+    // … made: kept, if it's still that song of that list (another since: that one's on its way)
+    fn keep_last(&mut self, print: (u64, u64), last: Value) {
+        if print == self.newest_print() {
+            let old = self.store.shared("netherflow.last");
+            self.store.set("netherflow.last", last);
+            self.last_kept = Some((print, self.store.rev("netherflow.last")));
+            std::thread::spawn(move || drop(old)); // (thousands of songs let go of: a few ms too)
+        }
+    }
+
+    // … and every 5 s as it plays: the same song and list as last kept, only where it's at — a list of thousands made
+    // again each time, as it was, held up a frame or two
+    fn keep_at(&mut self) {
+        let last = self.store.json("netherflow.last");
+        let same = self.last_kept == Some((self.newest_print(), self.store.rev("netherflow.last"))) && self.pl.current.as_ref().is_some_and(|c| last["id"] == c.id.as_str());
+        if !same {
+            return self.keep(false);
+        }
+        self.kept_at = self.t;
+        if let Some(v) = uploads::kept_changed() {
+            self.store.set("netherflow.vids", v);
+        }
+        self.keep_pace();
+        let at = self.clock().0;
+        self.store.edit("netherflow.last", |v| v["at"] = serde_json::json!(at));
+        self.last_kept = self.last_kept.map(|(p, _)| (p, self.store.rev("netherflow.last")));
     }
 
     fn next(&mut self, ended: bool) {
@@ -1862,13 +2023,13 @@ impl App {
             None => {
                 self.playing = false;
                 if ended {
-                    self.keep();
+                    self.keep(false);
                     self.radio_ended(); // (the list's end: Autoplay's next, started as soon as it's found)
                 } else {
                     // (Next pressed on the list's last song: paused as the button shows — the song once played on to
                     // its end under a Play button)
                     self.eng.press(0, false);
-                    self.keep();
+                    self.keep(false);
                 }
             }
         }
@@ -1992,10 +2153,13 @@ impl App {
     }
 
     fn act(&mut self, ctx: &egui::Context, a: Act) {
-        let was = self.load;
+        let (was, same) = (self.load, matches!(a, Act::Toggle | Act::Set(..) | Act::Eq(_) | Act::Presets(_)));
         self.act_on(ctx, a);
         if self.load != was {
             self.trouble = 0; // (your own pick, Next or Previous: the count of songs that wouldn't play starts over)
+            if !same {
+                self.opening_over(); // (a folder still being read doesn't take over from it — from Play, or another Quality, it does: open)
+            }
         }
     }
 
@@ -2020,7 +2184,15 @@ impl App {
                         self.eng.seek(0, 0.); // (it ended: from the start again — as the engine said, not by the clock: a VBR MP3's decoded end can fall short of its stated length)
                     }
                     self.eng.press(0, self.playing); // (fading in or out: the engine's)
-                    self.keep();
+                    // (paused, or let go on, while its sound is looked for)
+                    if self.status.starts_with('●') {
+                        if !self.playing {
+                            self.tg_hold(); // (a guest's own Pause: the session doesn't start it once it's found)
+                        }
+                        #[cfg(target_os = "android")]
+                        android::waits(self.playing, t, self.clock().1);
+                    }
+                    self.keep(false);
                 }
             },
             Act::Next => self.next(false),
@@ -2059,6 +2231,7 @@ impl App {
             }
             Act::LikeOf(t) => {
                 let on = self.lib.toggle_like(&t);
+                self.keep_upload(&t);
                 self.radio_liked(&t, on);
                 self.keep_lib();
                 self.say(if on { "Added to Liked songs" } else { "Removed from Liked songs" });
@@ -2100,6 +2273,9 @@ impl App {
                     self.page_at = self.t;
                 }
                 self.finder.focus = v == View::Search; // (its box takes the keys, what it holds picked out)
+                if v == View::Search && self.may_ahead() {
+                    search::ready();
+                }
                 if self.page == Some(View::Library) {
                     self.lib_scroll = self.page_scroll;
                 }
@@ -2172,7 +2348,7 @@ impl App {
             }
             // (a song picked from a list: the whole list from it, and the page closed — the player shows it)
             Act::PlayList(v, i) => {
-                let list = self.shown(&v); // (as it's shown: found, sorted)
+                let list = self.page_shown(&v, &self.page_songs(&v)).0; // (as it's shown: found, sorted)
                 if let Some(t) = self.pl.play_list(&list, i) {
                     // (the list it was picked from: first of the lists played from — on home's "Albums" when it's an album)
                     match &v {
@@ -2190,7 +2366,7 @@ impl App {
                 }
             }
             Act::ShuffleList(v) => {
-                let list = self.shown(&v); // (as it's shown: found, sorted)
+                let list = self.page_shown(&v, &self.page_songs(&v)).0; // (as it's shown: found, sorted)
                 if !list.is_empty() {
                     self.pl.set_shuffle(true);
                     self.store.set("netherflow.shuffle", "On");
@@ -2209,6 +2385,7 @@ impl App {
             }
             Act::AddTo(list, t) => {
                 self.menu = None;
+                self.keep_upload(&t);
                 if let Some((fresh, name)) = self.lib.add(&list, &[t]) {
                     self.keep_lib();
                     self.say(if fresh > 0 { format!("Added to {name}") } else { format!("Already in {name}") });
@@ -2308,7 +2485,7 @@ impl App {
                     self.store.set("netherflow.history", Value::Null);
                     self.keep_lib();
                     uploads::kept_clear();
-                    self.keep();
+                    self.keep(false);
                 } else {
                     self.sure = Some(("history".into(), self.t + 3.5));
                 }
@@ -2440,6 +2617,8 @@ impl App {
     fn media_key(&self, k: &str, t: f64) -> Option<Act> {
         let d = self.clock().1;
         match k {
+            // (nothing plays yet, a song's waited for: paused too, so it doesn't start by itself — Play is one more try)
+            "pause" | "stop" if self.radio_waiting() => Some(Act::Radio(radio::Act::Stay)),
             "play" | "pause" => Some(Act::Toggle).filter(|_| self.playing == (k == "pause")),
             "nexttrack" => Some(Act::Next),
             "previoustrack" => Some(Act::Prev),
@@ -2456,6 +2635,9 @@ impl App {
         let (name, arg) = s.split_once(':').unwrap_or((s, ""));
         let n = arg.parse::<f64>().unwrap_or(0.);
         Some(match name {
+            // (a phone's button says Pause while a song waits to be tried again — phone.rs's hold —: paused, as a headset's
+            // Pause does it: it doesn't start by itself, and Play is one more try)
+            "toggle" if crate::phone::on() && self.radio_waiting() => Act::Radio(radio::Act::Stay),
             "play" | "pause" | "toggle" => Act::Toggle,
             "phone" => Act::Phone(arg.to_string()),
             "next" => Act::Next,
@@ -2687,7 +2869,7 @@ impl App {
         [self.lyrics_log(), self.saved_log(), self.eq_log(), self.artist_log(), self.radio_log(), self.explore_log(), self.bridge_log(), self.about_log(), self.shows_log(), self.stats_log(), self.edges_log(), self.people_log(), self.cast_log(), self.island_log(), self.voice_log(), self.ahead_log(), self.fonts_log(), self.follow_log(), self.collab_log(), self.sync_log(), self.sing_log(), self.race_log(), self.story_log(), self.presets_log(), self.gallery_log(), self.pcfonts_log(), self.extreme_log(), self.themes_log(), self.trip_log(), self.newest_log(), self.takeover_log(), self.update_log(), perf::log(self.bgq().name), self.volume_log(), self.kbd_log(), settings::bars_log(self), intro::log(), self.folderpics_log(), self.own_log(), self.cover_log(), hrow::log(), self.warm_log()].concat()
     }
 
-    /// At rest (Windows' own frame draws no frame till one's asked for — frame.rs): what changes by a clock asks for its
+    /// At rest (no frame drawn till one's asked for: Windows' own — frame.rs —, eframe's — desktop.rs): what changes by a clock asks for its
     /// frame on time — a word's fade and end, a second press's wait, what's written 30 s after a change; the tests'
     /// presses, their picture, quitting and the frames' count. What else changes by a clock shows within a second
     /// (frame.rs's own look then).
@@ -2719,6 +2901,8 @@ impl App {
     fn parts_tick(&mut self, ctx: &egui::Context) {
         self.lyrics_tick(ctx); // (what plays, once its sound is found: told to the thread finding its lyrics)
         self.radio_tick(ctx); // (Autoplay: where the song is, and its next looked for once its upload is known; the retry's wait)
+        self.saved_tick(); // (a song pressed isn't kept waiting by the songs coming here)
+        self.tg_host(false); // (Listen together: a song or a pause of yours told as it happens — people/together.rs)
         self.cast_tick(ctx);
         self.island_tick(ctx);
         self.ovl_tick(ctx);
@@ -2843,6 +3027,12 @@ impl eframe::App for App {
                     self.trouble = 0;
                     self.mix_hand(); // (Smooth mix: the song going out ended as the mix hands over)
                 }
+                // (the preview of a song YouTube is holding back, over: its full one waited for, from its start — not the next)
+                engine::Ev::Ended(0) if self.fs.as_ref().is_some_and(|f| f.preview.as_deref() == Some(uploads::LATER)) => {
+                    self.note(format!("ended the preview of {}", self.pl.current.as_ref().map_or("-", |c| c.title.as_str())));
+                    self.trouble = self.trouble.max(1);
+                    self.wait_again(uploads::REFUSED, 0.);
+                }
                 engine::Ev::Ended(0) => {
                     self.trouble = 0;
                     self.note(format!("ended {}", self.pl.current.as_ref().map_or("-", |c| c.title.as_str()))); // (the tests count them)
@@ -2855,13 +3045,20 @@ impl eframe::App for App {
                 // got further than the last (by more than a second); no further, a song that won't play
                 engine::Ev::Err(msg) if self.fs.is_some() => {
                     self.note(format!("err {msg}"));
-                    let (fs, at) = (self.fs.take(), self.clock().0);
-                    flow::forget(&fs.map_or(String::new(), |f| f.vid));
+                    let (vid, url) = self.fs.take().map_or_else(Default::default, |f| (f.vid, f.url));
+                    let at = self.clock().0;
+                    flow::forget(&vid);
                     match self.pl.current.clone() {
                         Some(c) if at > self.tried + 1. => {
                             (self.tries, self.tried) = (self.tries + 1, at);
                             self.load_song(&c, at);
+                            if !self.playing {
+                                self.eng.play(0, false); // (paused: an episode, or a copy saved since, starts at once)
+                            }
                         }
+                        // (YouTube limiting this connection — its host's "too many requests", to it or to its start fetched
+                        // ahead: kept, not skipped)
+                        _ if !vid.is_empty() && (net::limited_playing() || stream::limited(&url)) => self.song_failed(uploads::REFUSED),
                         _ => self.song_failed("wouldn't load"), // (the page's word for it: playerError's songFailed)
                     }
                 }
@@ -2877,11 +3074,12 @@ impl eframe::App for App {
                 }
                 engine::Ev::Ai(v) => self.sing_ev(v), // (Sing's AI, made by the engine: sing.rs)
                 engine::Ev::Scan(v) => self.mix_scan(v), // (Smooth mix: radio.rs)
+                engine::Ev::Rest(on, stopped) => self.note(format!("sound {} | stopped {stopped}", if on { "at rest" } else { "run again" })), // (the tests')
                 _ => {}
             }
         }
         if self.playing && self.t - self.kept_at > 5. {
-            self.keep();
+            self.keep_at();
         }
         self.mood_tick(&ctx); // (the sleep timer and the wake-up: mood.rs)
         self.stats_tick(); // (Your stats: the song playing counted, every 5 s — stats.rs)
@@ -2908,6 +3106,10 @@ impl eframe::App for App {
                 Msg::Island(m) => self.island_msg(m),
                 Msg::Gallery(m) => self.gallery_msg(m),
                 Msg::Voice(m) => self.voice_msg(m),
+                // (its preview paused, the full song there now: paused at its start, never started by itself — ahead.rs's Later)
+                Msg::Ahead(ahead::Msg::Later(n, _, Ok(true))) if n == self.load && !self.playing && !self.radio_waiting() => {
+                    self.stay(0.);
+                }
                 Msg::Ahead(m) => self.ahead_msg(m),
                 Msg::Follow(m) => self.follow_msg(m),
                 Msg::Collab(m) => self.collab_msg(m),
@@ -2918,6 +3120,13 @@ impl eframe::App for App {
                 Msg::Update(m) => self.update_msg(m),
                 Msg::Again(f) => self.again(f),
                 Msg::Link(l) => self.open_nf_link(&l),
+                Msg::Files(n, l) => {
+                    if n == self.opening {
+                        self.opening_over();
+                        self.open_list(l);
+                    }
+                }
+                Msg::Last(print, last) => self.keep_last(print, last),
                 Msg::Pick(k, x) => self.knobs_pick(k, x),
                 Msg::PickBack(k, v, x) => self.knobs_pick_back(k, &v, &x),
             }
@@ -3085,6 +3294,9 @@ impl eframe::App for App {
         // away (minimised, or wholly under another app's window — a game: frame.rs): nothing is drawn — the song carries
         // on, and what the engine has to say still wakes this
         if ctx.input(|i| i.viewport().minimized == Some(true)) || island::COVERED.load(std::sync::atomic::Ordering::Relaxed) {
+            if phone::on() {
+                self.phone_say(false); // (the lock screen's line of the lyrics goes on: phone.rs)
+            }
             self.store.tick(false);
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
             return;
@@ -3103,19 +3315,20 @@ impl eframe::App for App {
             ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("size-mark"))).rect_filled(egui::Rect::from_min_size(egui::pos2(12. / k, 12. / k), egui::vec2(32. / k, 32. / k)), 0., c);
         }
         let Some(dt) = self.dt.take() else { return }; // (logic() just ran: nothing to draw, minimised or --blank)
+        desktop::drawn(); // (the window's on screen: the screen may be held on)
         // song files dropped on the window
-        let mut files = Vec::new();
         let mut dropped = Vec::new();
         for f in ctx.input(|i| i.raw.dropped_files.clone()) {
             if self.folderpics_drop(&ctx, f.path()) {
                 continue; // (a picture dropped on one of the library's folders: its own — folderpics.rs)
             }
+            if self.more_drop(f.path()) {
+                continue; // (a playlist file: imported — bridge/more.rs)
+            }
             dropped.push(f.path().to_path_buf());
         }
         // (song files dropped on a playlist — its page, or its folder in the library — are added to it; else they play)
-        for f in self.own_drop(&ctx, &dropped) {
-            songs(&f, &mut files);
-        }
+        let files = self.own_drop(&ctx, &dropped);
         if !files.is_empty() {
             self.open(files);
         }
@@ -3134,16 +3347,16 @@ impl eframe::App for App {
             self.act(&ctx, a);
         }
         if phone::on() {
-            self.phone_say(&ctx);
+            self.phone_say(true);
         }
         smooth::done(&ctx); // (this frame's layers, checked against the letters' atlas: smooth.rs)
         self.store.tick(false);
         if self.still && !self.playing && !smooth::busy() && !self.saved.coming() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200)); // (software graphics: a few frames a second at rest; a song playing, as quick as they come — at 5 a second the lyrics' words came in steps)
-        } else if !self.o.threaded || self.playing || smooth::busy() || self.saved.coming() {
-            ctx.request_repaint(); // (a frame at each refresh: a song playing, a change of the app's own under way, songs coming — their share grows with no word of it; eframe's frame — Linux's, --old-frame — as before)
+        } else if !self.o.threaded && self.soft || self.playing || smooth::busy() || self.saved.coming() {
+            ctx.request_repaint(); // (a frame at each refresh: a song playing, a change of the app's own under way, songs coming — their share grows with no word of it; software graphics in eframe's frame — Linux's, --old-frame — as before)
         } else {
-            self.wakes(&ctx); // (else Windows' own frame draws only what changes — at rest, nothing: frame.rs)
+            self.wakes(&ctx); // (else only what changes is drawn — at rest, nothing: frame.rs; eframe's frame: desktop.rs's Rest)
         }
 
         // a picture for a look (the tests): taken once, then the window closes — or, NETHERFLOW_SHOTS=n, a strip: one a
@@ -3231,13 +3444,13 @@ impl eframe::App for App {
     // Windows ending the session or going to sleep (frame.rs, save): what waits to be written, written now, as at the
     // close — and the app goes on (a session's end can still be called off)
     fn save(&mut self, _: &mut dyn eframe::Storage) {
-        self.keep();
+        self.keep(true);
         self.store.tick(true);
     }
 
     fn on_exit(&mut self) {
         self.awake(false);
-        self.keep();
+        self.keep(true);
         self.store.tick(true);
         self.story_quit(); // (a story still open: its unsaved video goes with it — story.rs)
         self.update_quit(); // (an update got and checked, never restarted for: put in place now — update.rs)

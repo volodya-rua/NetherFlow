@@ -274,7 +274,7 @@ private fun Measure(t: String, k: Float, said: String, f: (Float, Boolean) -> Un
     val pal = LocalPal.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Caps(t, Modifier.width(56.dp), 10.sp) { pal.ink(0.6f) }
-        Slide(k, Modifier.weight(1f).height(36.dp), f)
+        Slide(k, Modifier.weight(1f).height(36.dp), f = f)
         Caps(said, Modifier.width(52.dp), 11.sp, true, align = TextAlign.End) { pal.a }
     }
 }

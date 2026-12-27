@@ -33,10 +33,10 @@ sed -n '/^mix joined /,$p' "$T/log" | grep -q '^play Crystal Avenue' && ! sed -n
 # jump back in a song nor another's length (the stream's own 100 s); Smooth mix off, it's joined the moment the song
 # ends, as it was readied: no stream asked for again
 mv "$T/p" "$T/p.all"
-go "search,type:crystal,look,look,look,result:0,look,look,look,look,seek:0.85,${radio_looks%,}" 22 \
+go "search,type:crystal,look,look,look,result:0,look,look,look,look,seek:0.85,${radio_looks%,},rest:2,look" 25 \
     'autoplay true' '| itag 251 | fade 8' 'mix begins ' 'mix done' '| qi 1 of 3'
 sed -n '/^do seek/,$p' "$T/log" | awk -F' [|] ' '/^do look -> / { split($3, x, " "); t = x[2] + 0; d = x[4] + 0; if ($1 == last && (t < lt - 0.05 || d != ld) || $1 != last && last != "" && (t > 9 || d != 100)) bad = bad "\n" $0; last = $1; lt = t; ld = d } END { if (bad) { print bad; exit 1 } }' || { echo "FAILED, run $n: the timeline jumped through the mix"; exit 1; }
-go "set:Smooth mix=Off,search,type:crystal,look,look,look,result:0,look,look,look,look,seek:0.9,${radio_looks%,}" 21 \
+go "set:Smooth mix=Off,search,type:crystal,look,look,look,result:0,look,look,look,look,seek:0.9,${radio_looks%,},rest:2,look" 24 \
     '| itag 251 | fade 0' 'mix joined at once' '| qi 1 of 3'
 sed -n '/^mix joined /,$p' "$T/log" | grep -q '^stream ' && { echo "FAILED, run $n: Autoplay's pick wasn't joined on as it was readied"; grep -E "^(play|stream|mix)" "$T/log"; exit 1; }
 rm -rf "$T/p" && mv "$T/p.all" "$T/p"
@@ -47,9 +47,10 @@ go "search,type:crystal,look,look,look,result:0,look,look,look,look,part,seek:0.
 awk -F'|' '/^do partend/ { on = 1 } /^do part / { on = 0 } on && /^do look/ { split($3, x, " "); t = x[2] + 0; if (t > 53.5) bad = 1; if (t < last) back = 1; last = t } END { exit !(back && !bad) }' "$T/log" || { echo "FAILED, run $n: the part didn't play over and over"; grep -E "^do (look|part)" "$T/log"; exit 1; }
 # a song that won't play, the only one in its list (the internet down: every request answered "not here"): tried again
 # by itself from where it was once 10 s are over, said so — and failing again, in 20 s. (A profile of its own, with
-# that one song played before: the runs' own one is put back after)
+# that one song played before: the runs' own one is put back after. Instant start off: its first quarter of a minute,
+# kept from then, would play first)
 mv "$T/p" "$T/p.all"
-go "search,type:crystal,look,look,look,result:0,look" 4 'play Crystal Clear' 'title Crystal Clear — NetherFlow'
+go "set:Instant start=Off,search,type:crystal,look,look,look,result:0,look" 4.5 'play Crystal Clear' 'title Crystal Clear — NetherFlow'
 NET0=$NET NET="$NET/down"
 go "recent:0,$(printf 'look,%.0s' $(seq 1 30))look" 13.5 "status ◌ it wouldn't load: trying again in 10 s" "status ◌ it wouldn't load: trying again in 20 s"
 [ "$(grep -c 'trying again in 10 s' "$T/log")" -ge 20 ] || { echo "FAILED, run $n: the song was tried again before its 10 s were over"; grep -E "^(play|stream|failed|   status)" "$T/log"; exit 1; }

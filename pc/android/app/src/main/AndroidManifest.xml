@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- (TVs — Android TV, Google TV, Fire TV — and boxes: nothing of these is needed, though the permissions below would
+         have each asked for: a store that filters by them would hide the app from a TV without one) -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- (Settings › Update: the newer APK given to Android's installer, which asks first — Install.kt) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -28,7 +39,7 @@
     <!-- (the music playing on out of sight: PlaybackService) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <application android:allowBackup="false" android:label="NetherFlow" android:icon="@mipmap/ic_launcher" android:hasCode="true" android:extractNativeLibs="false"
+    <application android:allowBackup="false" android:label="NetherFlow" android:icon="@mipmap/ic_launcher" android:banner="@drawable/tv_banner" android:hasCode="true" android:extractNativeLibs="false"
         android:theme="@style/App">
         <!-- (a picture copied, lent to the app it's pasted in: Files.kt) -->
         <provider android:name=".Copied" android:authorities="${applicationId}.copied" android:exported="false" android:grantUriPermissions="true" />
@@ -39,6 +50,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <!-- (on a TV's home screen too: its banner, drawable-xhdpi/tv_banner) -->
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
             <!-- (NetherFlow's own links — a shared song, playlist or session — opened with the app, and words shared to it) -->
             <intent-filter>

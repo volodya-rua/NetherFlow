@@ -149,13 +149,26 @@ impl App {
     /// A session joined with its code (as typed: dashes and small letters are fine).
     pub fn tg_join(&mut self, code: &str) {
         let code: String = code.to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        let agreed = self.about_agreed();
         let tg = &mut self.people.tg;
         if code.chars().count() != 9 {
             tg.status = if code.chars().count() == 8 { "That code is from an older NetherFlow: ask them to update" } else { "A code has 9 letters and numbers" }.into();
             return;
         }
+        if !agreed {
+            // (a friend's link opened first of all: nothing's sent before the terms; the code waits in its box)
+            (tg.code_in, tg.status) = (code, "Agree to the terms first, then press Join".into());
+            return;
+        }
         tg.status = "Joining…".into();
         self.tg_connect(Role::Guest, code, 0);
+    }
+
+    /// Paused while the song was waited for (radio.rs's Stay): a guest's own Pause, it holds till their Play.
+    pub fn tg_hold(&mut self) {
+        if self.tg_guest() {
+            (self.people.tg.held, self.people.tg.applied) = (true, Some(false));
+        }
     }
 
     // the keys made (slowly, on purpose) and the first relay that answers reached, off the screen's thread: from `from`
@@ -289,10 +302,15 @@ impl App {
         }
     }
 
+    // the upload the song playing is heard from ("" not known yet)
+    fn tg_vid<'a>(&'a self, c: &'a Track) -> &'a str {
+        self.fs.as_ref().map(|f| f.vid.as_str()).filter(|v| !v.is_empty()).unwrap_or(&c.yt)
+    }
+
     // what's playing, as a guest needs it: the song (and its very upload, so the timing's the same), where it's at
     fn tg_now(&self) -> Option<Value> {
         let c = self.pl.current.as_ref()?;
-        let vid = self.fs.as_ref().map(|f| f.vid.clone()).filter(|v| !v.is_empty()).unwrap_or_else(|| c.yt.clone());
+        let vid = self.tg_vid(c);
         let mut track = crate::library::track_json(c);
         if let Some(o) = track.as_object_mut() {
             o.remove("src"); // (a song file's place on this device: never sent)
@@ -302,15 +320,15 @@ impl App {
         Some(json!({ "id": id, "track": track, "vid": vid, "pos": (self.clock().0 * 100.).round() / 100., "playing": self.playing, "at": ms() as u64 }))
     }
 
-    /// Four times a second, in a session: the host's song sent when it changes (and every 2 s anyway), members not
-    /// heard from in 30 s let go; a guest kept on the host's song, the clocks compared now and then.
+    /// Four times a second, in a session: the host's song sent every 2 s, changed or not, members not heard from in 30 s
+    /// let go; a guest kept on the host's song, the clocks compared now and then.
     pub fn tg_tick(&mut self) {
         let t = self.t;
         match self.people.tg.role {
             Role::Host => {
                 if t - self.people.tg.every[0] >= 0.5 {
                     self.people.tg.every[0] = t;
-                    self.tg_host_tick();
+                    self.tg_host(true);
                 }
                 if t - self.people.tg.every[1] >= 5. {
                     self.people.tg.every[1] = t;
@@ -323,9 +341,7 @@ impl App {
                 }
             }
             Role::Guest => {
-                self.people.tg.applying = true;
-                self.tg_guest_tick();
-                self.people.tg.applying = false;
+                self.tg_follow();
                 let tg = &mut self.people.tg;
                 if !tg.host.is_empty() && t - tg.every[2] >= 3. {
                     tg.every[2] = t;
@@ -346,16 +362,26 @@ impl App {
         }
     }
 
-    fn tg_host_tick(&mut self) {
-        let Some(s) = self.tg_now() else { return };
-        let (pos, playing, now) = (s["pos"].as_f64().unwrap_or(0.), self.playing, ms());
-        let sig = format!("{}|{}|{}", s["id"], s["vid"], playing);
-        let tg = &mut self.people.tg;
+    /// The host's song, sent the moment it's another one, paused or played (looked at each pass: main.rs) — one whose
+    /// upload isn't known yet, or a jump in it, at the next half second (`tick`) —, and every 2 s anyway.
+    pub fn tg_host(&mut self, tick: bool) {
+        let Some(c) = self.pl.current.as_ref().filter(|_| self.people.tg.role == Role::Host) else { return };
+        let (vid, tg) = (self.tg_vid(c), &self.people.tg);
+        let (pos, playing, now, sig) = (self.clock().0, self.playing, ms(), format!("{}|{vid}|{}", c.id, self.playing));
         let drift = tg.last_pos.map_or(0., |lp| (pos - (lp + if playing { (now - tg.last_at) / 1000. } else { 0. })).abs());
-        if sig != tg.last || drift > 1.5 || now - tg.last_at > 2000. {
+        if sig != tg.last && !vid.is_empty() || tick && (sig != tg.last || drift > 1.5 || now - tg.last_at > 2000.) {
+            let Some(s) = self.tg_now() else { return };
+            let tg = &mut self.people.tg;
             (tg.last, tg.last_pos, tg.last_at) = (sig, Some(pos), now);
             self.tg_send(json!({ "k": "state", "s": s }));
         }
+    }
+
+    // a guest kept on the host's song: as it's told of it, and at each tick
+    fn tg_follow(&mut self) {
+        self.people.tg.applying = true;
+        self.tg_guest_tick();
+        self.people.tg.applying = false;
     }
 
     fn tg_guest_tick(&mut self) {
@@ -467,6 +493,7 @@ impl App {
                 if let Some(track) = their_track(&s["track"]) {
                     let vid = s["vid"].as_str().filter(|v| v.len() == 11 && v.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')).unwrap_or("").to_string();
                     tg.state = Some(Now { track, vid, pos: s["pos"].as_f64().unwrap_or(0.), playing: s["playing"].as_bool().unwrap_or(false), at: s["at"].as_f64().unwrap_or_else(ms) });
+                    self.tg_follow();
                 }
             }
             // (the host's clock less ours, from the round trip: the middle of the last few)

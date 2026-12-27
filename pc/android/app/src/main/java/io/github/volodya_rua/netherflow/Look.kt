@@ -219,7 +219,7 @@ fun DrawScope.orb(l: List<Color>, c: Offset, r: Float) {
 fun Stub(t: String, modifier: Modifier = Modifier, icon: String = "", size: TextUnit = 10.5.sp, color: (() -> Color)? = null, f: () -> Unit) {
     val pal = LocalPal.current
     val ink = color ?: { pal.ink }
-    Row(modifier.height(44.dp).tap(f = f).drawBehind {
+    Row(modifier.height(44.dp).ring(6.dp, 8.dp).tap(last = icon == "BACK" || icon == "ARROW", f = f).drawBehind {
         val y = this.size.height / 2 + 13.5.dp.toPx()
         drawLine(ink(), Offset(0f, y), Offset(this.size.width * 0.3f, y), 1.dp.toPx())
     }, verticalAlignment = Alignment.CenterVertically) {

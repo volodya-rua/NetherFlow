@@ -21,7 +21,12 @@
 //        {"op":"main","id":1} (the app's own player now — Smooth mix swapped them: what Windows' media controls show)
 //        {"op":"shown","t":190.2,"d":200} (the time Windows' media controls show, as the app's timeline shows it — a Smooth
 //        mix's song going out —, on from there; no "t": the app's own player's again; "main" too)
+//        {"op":"rest","on":true} (nothing plays, nothing's about to and nothing needs the output running: it may rest
+//        after a minute of silence — Rest; till it's said, it always runs)
+//        {"op":"away","on":true} (the app out of sight, a phone's screen off: no spectrum, and looked at 20 times a second
+//        instead of 60 — full)
 //   out: ready meta(d) playing t(t,d,p,w,ahead,r: its speed) ended err spec(h: 512 bytes in hex) out(rate, ok, dev) key(k, t: a media key)
+//        rest(on, stopped: the output at rest — the device itself stopped or not —, or run again)
 //        (a player's meta, playing, t, ended and err carry n: its load — one more at each src or stop — so what's said
 //        of a song already left can be passed over)
 // On Linux (lin.rs): the same engine, its songs decoded by Symphonia and the system's Opus, played through ALSA, the
@@ -38,6 +43,8 @@ mod check; // (the sound tools on real songs, by the numbers, and clips to liste
 mod pairs; // (every pair of the sound choices together: nothing broken, past full scale, or a click)
 mod ai;
 mod http;
+#[cfg(windows)]
+pub use mf::reader; // (the lyrics' check and a story's sound read songs by it too)
 #[cfg(windows)]
 mod smtc;
 #[cfg(windows)]
@@ -63,10 +70,11 @@ use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PLAYERS: usize = 2;
 const AHEAD: f64 = 2.; // seconds decoded ahead of what's heard
+const MORE: f64 = 0.5; // … and as many more in one go, the decoder then at rest till they're heard (in the memory 2 s took already)
 // a pause pressed: the sound fades out over FADE_OUT, then stands still; play pressed: it fades in over FADE_IN (the
 // user's word, 19 Dec: "Fade in and Fade out While playing and pausing the music … like in apple music"; and "even
 // better, smoother, richer": no corner at either end, and its top softening as it goes, opening as it comes back; and on
@@ -113,8 +121,8 @@ impl Mix {
     }
 } // a seek heard: what was about to be heard fades out over this long, the sound from there fades in
 const FREQS: [f32; 10] = [32., 64., 125., 250., 500., 1000., 2000., 4000., 8000., 16000.]; // (the page's EQ.freqs)
-const AI_SR: f64 = 44100.; // (the AI's parts: AI_SEG samples at AI_SR, the first AI_N before the part's start — the page's own)
-const AI_SEG: f64 = 524_288.;
+const AI_SR: f64 = 44100.; // (the AI's pieces: AI_SEG samples each at AI_SR, the first begun AI_N before the song)
+const AI_SEG: f64 = 131_072.;
 const AI_N: f64 = 4096.;
 
 fn ld(a: &AtomicU64) -> f64 {
@@ -170,7 +178,8 @@ struct FxSet {
     level: f64, // (the volume, 0 … 1: Night mode and the kick take it out)
 }
 
-// a part of the AI's version (Sing): the music and the voice apart, at the output's rate, from `start` (s) on
+// a piece of the AI's version (Sing): the music and the voice apart, at the output's rate, from `start` (s) on — a little
+// more each side than the piece itself (ai.rs's PAD)
 struct AiPart {
     start: f64,
     acc: Vec<[i16; 2]>,
@@ -227,6 +236,53 @@ struct Shared {
     bass: AtomicU32, // Feel the bass: 0 off, 1 Light, 2 Strong (feel.rs)
     kicks: Mutex<VecDeque<feel::Hit>>, // (Feel the bass: the kicks found, on their way to the controller)
     t0: std::time::Instant,            // (the engine's clock: when each kick's heard)
+    rest: AtomicBool,  // (the app's word that the output may rest: Rest)
+    stir: AtomicBool,  // (something said that the sound's graph is to hear of: it's run for it)
+    quiet: AtomicBool, // (the last buffer silent: every fade, echo and tail over)
+    still: AtomicBool, // (at rest: the graph not run)
+    away: AtomicBool,  // (the app out of sight: full)
+}
+
+// How the telling loop goes while something plays: every 16 ms, the spectrum made each time — or, the app out of sight,
+// every 50 ms with none, as nothing's drawn from it. But never so while a pause fades (its end's said as soon as ever),
+// while Feel the bass buzzes with the song, nor in a song's last stretch: Smooth mix listens for a quiet ending there
+// (pc/src/radio.rs: its AHEAD, and a little over)
+fn full(sh: &Shared) -> bool {
+    let rate = sh.rate.load(Relaxed).max(1) as f64;
+    let near = |p: &Player| p.fading.load(Relaxed) || ld(&p.dur) > 0. && ld(&p.dur) - ld(&p.base) - p.heard.load(Relaxed) as f64 / rate < 50.;
+    !sh.away.load(Relaxed) || sh.bass.load(Relaxed) > 0 || sh.p.iter().any(|p| p.playing.load(Relaxed) && near(p))
+}
+
+// the 16 ms steps gone by since `lap`, which moves on by as many: what's left over counts to the next
+fn steps(lap: &mut Instant, now: Instant) -> u64 {
+    let n = now.saturating_duration_since(*lap).as_millis() as u64 / 16;
+    *lap += Duration::from_millis(16 * n);
+    n
+}
+
+// The output at rest: with the app's word that it may ("rest"), and nothing played, said to the graph or heard of it for
+// `after`, the graph isn't run, and an output that's back at once (brisk) is stopped, kept open — a computer left paused
+// can sleep, a phone rest —, till the next thing to hear or to do
+struct Rest {
+    since: Instant,
+    after: Duration,
+    on: bool,
+}
+
+impl Rest {
+    fn new() -> Self {
+        let s = std::env::var("NETHERFLOW_SOUND_REST").ok().and_then(|s| s.parse::<f64>().ok()); // (the tests' own seconds)
+        Rest { since: Instant::now(), after: Duration::from_secs_f64(s.unwrap_or(60.).clamp(0.1, 3600.)), on: false }
+    }
+    // Some: at rest from now on (true), or run again (false)
+    fn turn(&mut self, now: Instant, busy: bool, quiet: bool) -> Option<bool> {
+        if busy {
+            self.since = now;
+        }
+        let on = !busy && (self.on || quiet && now.saturating_duration_since(self.since) >= self.after);
+        let was = std::mem::replace(&mut self.on, on);
+        (was != on).then_some(on)
+    }
 }
 
 // (fade: the output's rate for a seek while it's heard — what was about to be heard kept, to fade out under the sound
@@ -267,15 +323,204 @@ fn rerate(p: &Player, old: u32) -> Option<f64> {
     Some(t)
 }
 
+/// The edit list of a sound's MP4 in pieces, hidden from Windows — `b`: its first bytes —: true where there was one. Media
+/// Foundation reads through a song with one and says its end before a sound of it, and YouTube's own MP4s have it: each
+/// song it has no Opus of was passed over at once ("Bohemian Rhapsody", 27 Dec). Its box named "free", as one every
+/// reader passes over; the 36 ms it would leave out heard as the silence they are.
+pub fn unedited(b: &mut [u8]) -> bool {
+    let n = b.len().min(4096);
+    let at = |w: &[u8]| b[..n].windows(4).position(|x| x == w);
+    if !cfg!(windows) || b.get(4..8) != Some(b"ftyp") || at(b"mvex").is_none() || at(b"soun").is_none() {
+        return false;
+    }
+    let Some(i) = at(b"edts") else { return false };
+    b[i..i + 4].copy_from_slice(b"free");
+    true
+}
+
 // ---- Media Foundation: a song opened (an address or a file), read piece by piece as floats, its rate turned to the
 // output's ----
 #[cfg(windows)]
 mod mf {
     use super::dsp::Resampler;
-    use windows::core::{GUID, HSTRING, PCWSTR};
+    use windows::core::{implement, Interface, Ref, GUID, HRESULT, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{E_FAIL, E_NOTIMPL, STG_E_ACCESSDENIED, STG_E_INVALIDFUNCTION, STG_E_READFAULT, S_OK};
     use windows::Win32::Media::MediaFoundation::*;
+    use windows::Win32::System::Com::{ISequentialStream_Impl, IStream, IStream_Impl, LOCKTYPE, STATFLAG, STATSTG, STGC, STGTY_STREAM, STREAM_SEEK, STREAM_SEEK_CUR, STREAM_SEEK_SET};
     use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
     use windows::Win32::System::Variant::VT_I8;
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+
+    /// Windows' reader of a song (an address or a file; Media Foundation started) — a file with an edit list it can't
+    /// read past (unedited): of a copy in memory without it.
+    pub fn reader(url: &str) -> windows::core::Result<IMFSourceReader> {
+        use std::io::Read;
+        let mut head = [0u8; 4096];
+        // (over 256 MB, some four hours of sound: never read whole into memory)
+        let odd = !url.starts_with("http://") && std::fs::File::open(url).and_then(|mut f| f.read(&mut head).and_then(|_| f.metadata())).is_ok_and(|m| m.len() < 1 << 28) && super::unedited(&mut head);
+        unsafe {
+            if let Some(mut b) = odd.then(|| std::fs::read(url).ok()).flatten() {
+                super::unedited(&mut b);
+                if let Some(s) = SHCreateMemStream(Some(&b)) {
+                    return MFCreateSourceReaderFromByteStream(&MFCreateMFByteStreamOnStream(&s)?, None::<&IMFAttributes>);
+                }
+            }
+            if let Some(r) = by_hand(url) {
+                return r;
+            }
+            MFCreateSourceReaderFromURL(PCWSTR(HSTRING::from(url).as_ptr()), None::<&IMFAttributes>)
+        }
+    }
+
+    // A song at the app's own door that the door fetches ahead itself (&w=1: stream.rs), read as Windows reads a file:
+    // its bytes over our own plain connection (http.rs, as Linux and Android read every song), its container and codec
+    // Windows' as before, the very same samples — Windows' own way to an address took 0.11 s to open one, 0.27 s the
+    // run's first, this 4 ms (27 Dec). None: Windows' own way (another kind of address, or of sound). WebM alone, nearly
+    // every song: its reader takes a quarter of a megabyte at a time whoever reads it; the others' takes 16 KB from Windows'
+    // own way and as much as that from ours, a second's wait on a slow line.
+    // (each read whole: its WebM reader takes a short one for the song's end)
+    unsafe fn by_hand(url: &str) -> Option<windows::core::Result<IMFSourceReader>> {
+        let kind = url.split(['?', '&']).find_map(|kv| kv.strip_prefix("m=")).unwrap_or("").replace("%2F", "/");
+        if !url.starts_with("http://127.0.0.1:") || !url.split('&').any(|kv| kv == "w=1") || !kind.ends_with("/webm") {
+            return None;
+        }
+        let h = match super::http::Http::open(url) {
+            Ok(h) => h,
+            Err(e) => return Some(Err(windows::core::Error::new(E_FAIL, e.to_string()))), // (let go, or its host gave nothing)
+        };
+        let b = MFCreateMFByteStreamOnStream(&IStream::from(Door(std::sync::Mutex::new(h)))).ok()?;
+        if let Ok(a) = b.cast::<IMFAttributes>() {
+            let _ = a.SetString(&MF_BYTESTREAM_CONTENT_TYPE, &HSTRING::from(kind));
+        }
+        match MFCreateSourceReaderFromByteStream(&b, None::<&IMFAttributes>) {
+            Err(e) if e.code() == MF_E_UNSUPPORTED_BYTESTREAM_TYPE => None,
+            r => Some(r),
+        }
+    }
+
+    #[implement(IStream)]
+    struct Door(std::sync::Mutex<super::http::Http>);
+
+    impl Door {
+        fn h(&self) -> std::sync::MutexGuard<'_, super::http::Http> {
+            self.0.lock().unwrap_or_else(|e| e.into_inner())
+        }
+    }
+
+    impl ISequentialStream_Impl for Door_Impl {
+        fn Read(&self, to: *mut core::ffi::c_void, n: u32, got: *mut u32) -> HRESULT {
+            use std::io::Read;
+            let to = unsafe { std::slice::from_raw_parts_mut(to as *mut u8, n as usize) };
+            let (mut h, mut k) = (self.h(), 0);
+            while k < to.len() {
+                match h.read(&mut to[k..]) {
+                    Ok(0) => break,
+                    Ok(m) => k += m,
+                    Err(_) => return STG_E_READFAULT, // (cut short, however often asked: never its end)
+                }
+            }
+            if !got.is_null() {
+                unsafe { *got = k as u32 };
+            }
+            S_OK
+        }
+        fn Write(&self, _: *const core::ffi::c_void, _: u32, _: *mut u32) -> HRESULT {
+            STG_E_ACCESSDENIED
+        }
+    }
+
+    impl IStream_Impl for Door_Impl {
+        fn Seek(&self, by: i64, from: STREAM_SEEK, at: *mut u64) -> windows::core::Result<()> {
+            use std::io::{Seek, SeekFrom};
+            let to = match from {
+                STREAM_SEEK_SET => SeekFrom::Start(by as u64),
+                STREAM_SEEK_CUR => SeekFrom::Current(by),
+                _ => SeekFrom::End(by),
+            };
+            let p = self.h().seek(to).map_err(|_| windows::core::Error::from(STG_E_INVALIDFUNCTION))?;
+            if !at.is_null() {
+                unsafe { *at = p };
+            }
+            Ok(())
+        }
+        fn Stat(&self, s: *mut STATSTG, _: &STATFLAG) -> windows::core::Result<()> {
+            use symphonia::core::io::MediaSource;
+            let n = self.h().byte_len().ok_or(windows::core::Error::from(E_FAIL))?;
+            unsafe { *s = STATSTG { r#type: STGTY_STREAM.0 as u32, cbSize: n, ..Default::default() } };
+            Ok(())
+        }
+        fn Commit(&self, _: &STGC) -> windows::core::Result<()> {
+            Ok(())
+        }
+        // (never asked of it: a song is only read)
+        fn SetSize(&self, _: u64) -> windows::core::Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+        fn CopyTo(&self, _: Ref<IStream>, _: u64, _: *mut u64, _: *mut u64) -> windows::core::Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+        fn Revert(&self) -> windows::core::Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+        fn LockRegion(&self, _: u64, _: u64, _: &LOCKTYPE) -> windows::core::Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+        fn UnlockRegion(&self, _: u64, _: u64, _: u32) -> windows::core::Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+        fn Clone(&self) -> windows::core::Result<IStream> {
+            Err(E_NOTIMPL.into())
+        }
+    }
+
+    // the app's own test songs from a door: read by our own connection and by Windows' own way, whole and from places in
+    // them, the very same samples; a door that hangs up part-way is an error, never the song's end
+    #[test]
+    fn a_song_read_by_hand_is_the_very_same() {
+        use std::io::{BufRead, BufReader, Write};
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let door = |name: &str, upto: usize| {
+            let b = std::fs::read(format!("{}/../pc/tests/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = l.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                for mut s in l.incoming().flatten() {
+                    let b = b.clone();
+                    std::thread::spawn(move || {
+                        let (mut r, mut from, mut h) = (BufReader::new(s.try_clone().unwrap()), 0, String::new());
+                        while r.read_line(&mut h).is_ok_and(|n| n > 2) {
+                            from = h.to_lowercase().strip_prefix("range: bytes=").and_then(|x| x.split('-').next()?.parse().ok()).unwrap_or(from);
+                            h.clear();
+                        }
+                        let _ = write!(s, "HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {from}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len() - 1, b.len(), b.len() - from);
+                        let _ = s.write_all(&b[from.min(upto)..upto.min(b.len())]);
+                    });
+                }
+            });
+            port
+        };
+        let read = |port: u16, kind: &str, w: &str, at: f64| -> Result<Vec<[f32; 2]>, String> {
+            let mut s = Mf::open(&format!("http://127.0.0.1:{port}/_fs/media?m=audio%2F{kind}{w}"), 48000)?;
+            if at > 0. {
+                s.seek(at);
+            }
+            let mut all = Vec::new();
+            while let Some(f) = s.read()? {
+                all.extend(f);
+            }
+            Ok(all)
+        };
+        for (name, kind) in [("tune.webm", "webm"), ("tune.m4a", "mp4"), ("tune.mp3", "mpeg")] {
+            let port = door(name, usize::MAX);
+            for at in [0., 62.75] {
+                let (ours, theirs) = (read(port, kind, "&w=1", at).unwrap(), read(port, kind, "", at).unwrap());
+                assert!(ours.len() > 48000 * 30 && ours == theirs, "{name} from {at}: {} and {} samples", ours.len(), theirs.len());
+            }
+        }
+        assert!(read(door("tune.webm", 600_000), "webm", "&w=1", 0.).is_err());
+    }
 
     const FIRST: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
     fn e(x: windows::core::Error) -> String {
@@ -301,8 +546,7 @@ mod mf {
         pub fn open(url: &str, out: u32) -> Result<Self, String> {
             unsafe {
                 MFStartup(0x0002_0070, 0).map_err(e)?; // (MF_VERSION, MFSTARTUP_FULL)
-                let h = HSTRING::from(url);
-                let r = MFCreateSourceReaderFromURL(PCWSTR(h.as_ptr()), None::<&IMFAttributes>).map_err(e)?;
+                let r = reader(url).map_err(e)?;
                 r.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false).map_err(e)?;
                 r.SetStreamSelection(FIRST, true).map_err(e)?;
                 let mt = MFCreateMediaType().map_err(e)?;
@@ -336,7 +580,7 @@ mod mf {
             unsafe {
                 let _ = self.r.SetCurrentPosition(&GUID::zeroed(), &pv);
             }
-            self.rs = Resampler::new(self.rate, self.out);
+            self.rs.reset();
             self.skip_to = t;
         }
         /// The next piece, stereo at the output's rate (maybe empty); None at the end.
@@ -512,7 +756,7 @@ mod ogg {
                 Dec::Sym(d) => d.reset(),
                 Dec::Opus(o) => o.reset(),
             }
-            self.rs = Resampler::new(self.rate, self.out);
+            self.rs.reset();
             self.skip_to = t;
         }
         pub fn read(&mut self) -> Result<Option<Vec<[f32; 2]>>, String> {
@@ -611,9 +855,14 @@ fn decoder(i: usize, sh: Arc<Shared>, rx: mpsc::Receiver<Cmd>, tx: mpsc::Sender<
     let p = &sh.p[i];
     let mut src: Option<mf::Source> = None;
     let mut n = 0u64; // (the load the song in `src` is)
+    let mut from = Some(0f64); // (nothing heard of it yet: where it was begun, or sought to)
+    let mut full = false;
     loop {
         let rate = sh.rate.load(Relaxed).max(8000);
-        let feed = src.is_some() && !p.done.load(Relaxed) && (p.buf.lock().unwrap().len() as f64) < rate as f64 * AHEAD;
+        // (a stretch at a time: read a piece or two at a time as they were heard, this thread and the reader's eight were
+        // woken 25 times a second through every song)
+        full = p.buf.lock().unwrap().len() as f64 >= rate as f64 * if full { AHEAD } else { AHEAD + MORE };
+        let feed = src.is_some() && !p.done.load(Relaxed) && !full;
         let mut cmd = if feed {
             rx.try_recv().ok()
         } else if src.is_none() {
@@ -623,7 +872,8 @@ fn decoder(i: usize, sh: Arc<Shared>, rx: mpsc::Receiver<Cmd>, tx: mpsc::Sender<
                 Err(_) => return,
             }
         } else {
-            match rx.recv_timeout(Duration::from_millis(40)) {
+            // (its song not heard: four looks a second — begun by the graph itself, 2 s ahead last it that long at any speed)
+            match rx.recv_timeout(Duration::from_millis(if p.playing.load(Relaxed) { 100 } else { 250 })) {
                 Ok(c) => Some(c),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
                 Err(_) => return,
@@ -649,7 +899,7 @@ fn decoder(i: usize, sh: Arc<Shared>, rx: mpsc::Receiver<Cmd>, tx: mpsc::Sender<
                 if p.load.load(Relaxed) != k {
                     continue; // (left while it opened — its address cut, say: nothing of it kept or said)
                 }
-                n = k;
+                (n, from) = (k, Some(at));
                 match opened {
                     Ok(mut s) => {
                         st(&p.dur, s.dur);
@@ -670,6 +920,7 @@ fn decoder(i: usize, sh: Arc<Shared>, rx: mpsc::Receiver<Cmd>, tx: mpsc::Sender<
                 if let Some(s) = src.as_mut() {
                     s.seek(t);
                 }
+                from = from.map(|_| t);
                 reset(p, t, 0);
             }
             Some(Cmd::Stop) => src = None, // (loaded, playing and the rest are the stop command's: see "stop")
@@ -689,8 +940,17 @@ fn decoder(i: usize, sh: Arc<Shared>, rx: mpsc::Receiver<Cmd>, tx: mpsc::Sender<
             if p.gen.load(Relaxed) != g {
                 continue;
             }
+            // (its end said before a sound of it, seconds of it still to come: not over but unreadable, and said so — it was
+            // passed over without a word)
+            let got = match got {
+                Ok(None) if from.is_some_and(|t| s.dur - t > 2.) => Err("no sound in it".into()),
+                r => r,
+            };
             match got {
-                Ok(Some(fr)) => p.buf.lock().unwrap().extend(fr),
+                Ok(Some(fr)) => {
+                    from = from.filter(|_| fr.is_empty());
+                    p.buf.lock().unwrap().extend(fr)
+                }
                 Ok(None) => p.done.store(true, Relaxed),
                 Err(m) => {
                     p.done.store(true, Relaxed);
@@ -718,6 +978,17 @@ fn sys_down() -> f32 {
         })()
     };
     (-db.unwrap_or(0.) / 40.).clamp(0., 1.)
+}
+
+// Numbers too small for the processor to hold as others (under 1e-38, some 760 dB down) count as nothing on the thread that
+// makes the sound: through a silence every filter, echo and tail held such for ever, and an older processor takes up to a
+// hundred times as long over each — a pause cost it more than the music. (Intel's and AMD's: ARM's lose nothing on them)
+fn no_tiny() {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        let mut v = 0u32;
+        std::arch::asm!("stmxcsr [{0}]", "or dword ptr [{0}], 0x8040", "ldmxcsr [{0}]", in(reg) &mut v, options(nostack));
+    }
 }
 
 // the page's sound graph, at the output's rate and channels: both players mixed, then the page's effects in its order —
@@ -774,6 +1045,10 @@ fn graph(sh: Arc<Shared>, rate: u32, ch: usize) -> impl FnMut(&mut [f32]) + Send
     let rel = 1. / (0.3 * fs as f32);
     let silent = std::env::var_os("NETHERFLOW_SOUND_MUTE").is_some(); // (the tests: everything done, nothing heard)
     move |out: &mut [f32]| {
+        if sh.still.load(Relaxed) {
+            return out.fill(0.); // (at rest, on an output that isn't stopped)
+        }
+        no_tiny();
         let n = out.len() / ch;
         // what's changed since: the equalizer, the headphones' correction, the effects, the AI's parts
         let v = sh.eq_ver.load(Relaxed);
@@ -1212,6 +1487,7 @@ fn graph(sh: Arc<Shared>, rate: u32, ch: usize) -> impl FnMut(&mut [f32]) + Send
                 }
             }
         }
+        sh.quiet.store(out.iter().all(|x| x.abs() < 1e-6), Relaxed);
         last_gain.copy_from_slice(&gains);
         last_boost = boost;
         frames += n as u64;
@@ -1260,8 +1536,44 @@ fn open_out(sh: Arc<Shared>, broken: Arc<AtomicBool>) -> Option<(cpal::Stream, S
     Some((s, dev_name))
 }
 
-// a part of the AI's version, read from the file the page wrote, or the AI program (16-bit: its music's left, right, then
-// its voice, each AI_SEG long at 44.1 kHz), turned to the output's rate, kept; the file deleted
+// Whether an output that was stopped is back at once, and whole: the computer's own speakers and headphones, by wire, are
+// (timed: the_output_is_back_at_once). Not Bluetooth, HDMI or an optical cable's: their other end takes a moment to wake,
+// and swallows the first of the music; nor a program's own, what's behind it not known; nor (ponytail: neither timed yet)
+// a USB cable's or Intel's sound chip. Those are never stopped: silence goes on to them, the graph alone at rest
+#[cfg(windows)]
+fn brisk(name: &str) -> bool {
+    use windows::core::GUID;
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::Media::Audio::{eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL, STGM_READ};
+    const DEVICE: GUID = GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0); // (14 its name, 24 what it's on)
+    const FORM: GUID = GUID::from_u128(0x1da5d803_d492_4edd_8c23_e0c0ffee7f0e); // (0 what it is: EndpointFormFactor)
+    unsafe {
+        (|| -> windows::core::Result<bool> {
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let all = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            for i in 0..all.GetCount()? {
+                let p = all.Item(i)?.OpenPropertyStore(STGM_READ)?;
+                let get = |fmtid, pid| p.GetValue(&PROPERTYKEY { fmtid, pid }).map(|v| v.to_string());
+                if get(DEVICE, 14)? == name {
+                    // (speakers, a line out, headphones, a headset)
+                    return Ok(get(DEVICE, 24)? == "HDAUDIO" && matches!(get(FORM, 0)?.as_str(), "1" | "2" | "3" | "5"));
+                }
+            }
+            Ok(false)
+        })()
+        .unwrap_or(false)
+    }
+}
+// (a phone's own and by wire: yes — its Bluetooth is the app's to know, which then never says the output may rest:
+// pc/src/mood.rs. Linux: never — a sound card put to sleep may pop as it wakes, and lose the first of the music)
+#[cfg(not(windows))]
+fn brisk(_: &str) -> bool {
+    cfg!(target_os = "android")
+}
+
+// a piece of the AI's version, read from the file the page wrote, or the AI program (16-bit: its music's left, right, then
+// its voice, as long as each other, at 44.1 kHz), turned to the output's rate, kept; the file deleted
 fn load_ai(sh: Arc<Shared>, part: i64, file: String, start: f64) -> bool {
     let Ok(bytes) = std::fs::read(&file) else { return false };
     let _ = std::fs::remove_file(&file);
@@ -1489,6 +1801,8 @@ fn command(v: &Value, sh: &Arc<Shared>, dec: &[mpsc::Sender<Cmd>], tx: &mpsc::Se
             let s = |k: &str| v[k].as_str().unwrap_or("").chars().take(500).collect::<String>();
             let _ = keys.send(smtc::Msg::Meta { title: s("title"), artist: s("artist"), album: s("album"), art: s("art") });
         }
+        "rest" => sh.rest.store(v["on"] == true, Relaxed),
+        "away" => sh.away.store(v["on"] == true, Relaxed),
         "quit" => return false,
         _ => {
             let _ = tx.send(json!({ "ev": "err", "msg": format!("unknown: {v}") }).to_string());
@@ -1564,6 +1878,11 @@ impl Shared {
             bass: AtomicU32::new(0),
             kicks: Mutex::new(VecDeque::new()),
             t0: std::time::Instant::now(),
+            rest: AtomicBool::new(false),
+            stir: AtomicBool::new(false),
+            quiet: AtomicBool::new(false),
+            still: AtomicBool::new(false),
+            away: AtomicBool::new(false),
         }
     }
 }
@@ -1579,7 +1898,10 @@ fn media_time(shown: Option<(f64, f64, std::time::Instant)>, playing: bool, own:
 
 // The engine: lines of JSON in (their end — the app gone — or quit: its end too), what happened out, a tick at a time
 pub fn run(lines: mpsc::Receiver<String>, out: &mut dyn Write) {
-    let sh = Arc::new(Shared::new());
+    engine(Arc::new(Shared::new()), lines, out)
+}
+
+fn engine(sh: Arc<Shared>, lines: mpsc::Receiver<String>, out: &mut dyn Write) {
     let broken = Arc::new(AtomicBool::new(false));
     let mut stream = open_out(sh.clone(), broken.clone());
     let (tx, events) = mpsc::channel::<String>();
@@ -1605,6 +1927,10 @@ pub fn run(lines: mpsc::Receiver<String>, out: &mut dyn Write) {
                 if !command(&v, &sh, &dec, &tx, &keys, &ai) {
                     break;
                 }
+                // (all but the words that aren't the graph's: it's run for the rest, settled in silence before Play)
+                if !matches!(v["op"].as_str(), Some("rest" | "meta" | "shown" | "main" | "scan" | "range" | "ai-model" | "ai-song" | "ai-stop")) {
+                    sh.stir.store(true, Relaxed);
+                }
                 let _ = wake.send(String::new());
             }
             // (closed: the controller stilled here and now, as quit's heard — the app's process may end before the tick)
@@ -1622,8 +1948,8 @@ pub fn run(lines: mpsc::Receiver<String>, out: &mut dyn Write) {
     let (mut samp, mut bytes) = (vec![0f32; dsp::FFT], vec![0u8; dsp::FFT / 2]);
     let (mut tick, mut was) = (0u64, [false; PLAYERS]);
     let mut shown = 0u8; // (Windows' media controls: what they were told)
-    // Feel the bass: the controller on a tick of its own, every 3 ms (a motor's 25 ms spin-up kept whole; 50 ms while
-    // it's off), told only when what it feels changes — each kick 40 ms before it's heard (feel.rs)
+    // Feel the bass: the controller on a tick of its own, every 3 ms (a motor's 25 ms spin-up kept whole; asleep while
+    // it's off or nothing plays), told only when what it feels changes — each kick 40 ms before it's heard (feel.rs)
     #[cfg(windows)]
     let pads = felt.then(|| {
         let (sh, quit) = (sh.clone(), quit.clone());
@@ -1633,7 +1959,13 @@ pub fn run(lines: mpsc::Receiver<String>, out: &mut dyn Write) {
                 let how = if sh.p.iter().any(|p| p.playing.load(Relaxed)) { sh.bass.load(Relaxed) } else { 0 };
                 let now = sh.t0.elapsed().as_secs_f64();
                 pads.tick(now, how, &mut sh.kicks.lock().unwrap());
-                std::thread::sleep(Duration::from_millis(if how > 0 { 3 } else { 50 }));
+                if how > 0 {
+                    std::thread::sleep(Duration::from_millis(3));
+                } else {
+                    std::thread::park(); // (the controller still: till the loop below sees a song play with it on)
+                    let now = sh.t0.elapsed().as_secs_f64();
+                    sh.kicks.lock().unwrap().retain(|k| k.heard > now); // (not one of the last song's left)
+                }
             }
             pads.stop(); // (closed: the controller still)
         })
@@ -1642,23 +1974,47 @@ pub fn run(lines: mpsc::Receiver<String>, out: &mut dyn Write) {
     let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }; // (the computer's volume asked from here)
     let mut hex = String::with_capacity(dsp::FFT);
     const HX: &[u8; 16] = b"0123456789abcdef";
+    let (mut rest, mut stopped, mut world, mut lap, mut unseen) = (Rest::new(), false, (0, false), Instant::now(), false);
     while !quit.load(Relaxed) {
-        // a look every 16 ms while something plays; with nothing playing every 100 ms, or at once when told or a player
-        // has something to say. `tick` counts 16 ms steps either way (due: its n-th step has just gone by)
+        // a look every 16 ms while something plays (out of sight every 50: full); with nothing playing every 100 ms — the
+        // output at rest, once a second —, or at once when told or a player has something to say. `tick` counts 16 ms
+        // steps either way (due: its n-th step has just gone by)
         let before = tick;
-        if sh.p.iter().any(|p| p.playing.load(Relaxed)) {
+        let playing = || sh.p.iter().any(|p| p.playing.load(Relaxed));
+        if playing() && !rest.on && full(&sh) {
             std::thread::sleep(Duration::from_millis(16));
-            tick += 1;
+            (tick, lap) = (tick + 1, Instant::now());
         } else {
-            match events.recv_timeout(Duration::from_millis(100)) {
+            match events.recv_timeout(Duration::from_millis(if rest.on { 1000 } else if playing() { 50 } else { 100 })) {
                 Ok(m) if !m.is_empty() => {
+                    if m.contains("\"ev\":\"key\"") {
+                        sh.stir.store(true, Relaxed); // (a media key: the output run again while the app does what it says)
+                    }
                     let _ = writeln!(out, "{m}");
                 }
-                Ok(_) => {}
-                Err(_) => tick += 6,
+                _ => {}
             }
+            tick += steps(&mut lap, Instant::now());
         }
         let due = |n: u64| tick / n != before / n;
+        // (what the graph hears of the computer itself changed — its volume, for Loudness at low volume; another program's
+        // sound, for Gaming —: run again, so nothing's left to ease as a song begins. A phone's output rests only with the
+        // app out of sight: with it in sight, Play is a touch away)
+        let is = (SYS_DOWN.load(Relaxed), mood::others() > 0.04);
+        let busy = sh.stir.swap(false, Relaxed) | playing() | !sh.rest.load(Relaxed) | (std::mem::replace(&mut world, is) != is) | (cfg!(target_os = "android") && !sh.away.load(Relaxed));
+        let turn = rest.turn(Instant::now(), busy, sh.quiet.load(Relaxed));
+        let wake = turn == Some(false);
+        sh.still.store(rest.on, Relaxed);
+        // (stopped; started again before anything else is done — on a busy computer the look for another default below can
+        // take 100 ms —; its device gone, that says so, here or a moment later, and it's opened again)
+        if let Some(on) = turn {
+            match &stream {
+                Some(s) if on => stopped = brisk(&s.1) && s.0.pause().is_ok(),
+                Some(s) if std::mem::take(&mut stopped) && s.0.play().is_err() => broken.store(true, Relaxed),
+                _ => {}
+            }
+            let _ = writeln!(out, "{}", json!({ "ev": "rest", "on": on, "stopped": stopped }));
+        }
         #[cfg(windows)]
         if due(30) {
             let on = sh.fx.lock().is_ok_and(|f| f.lowvol >= 0.);
@@ -1670,7 +2026,9 @@ pub fn run(lines: mpsc::Receiver<String>, out: &mut dyn Write) {
         let moved = due(60) && sh.dev.lock().unwrap().is_empty() && stream.as_ref().is_some_and(|s| cpal::default_host().default_output_device().and_then(|d| d.name().ok()).is_some_and(|n| n != s.1));
         #[cfg(not(windows))]
         let moved = false; // (ALSA's default follows the desktop's pick by itself)
-        if broken.swap(false, Relaxed) || sh.reopen.swap(false, Relaxed) || moved || (stream.is_none() && due(60)) {
+        if broken.swap(false, Relaxed) || sh.reopen.swap(false, Relaxed) || moved || (stream.is_none() && (due(60) || wake)) {
+            (rest, stopped) = (Rest::new(), false);
+            sh.still.store(false, Relaxed);
             drop(stream.take());
             let before = sh.rate.load(Relaxed);
             stream = open_out(sh.clone(), broken.clone());
@@ -1700,7 +2058,7 @@ pub fn run(lines: mpsc::Receiver<String>, out: &mut dyn Write) {
             if p.started.swap(false, Relaxed) {
                 let _ = writeln!(out, "{}", json!({ "ev": "playing", "id": i, "n": n }));
             }
-            if playing != was[i] || (playing && tick % 4 == 0) {
+            if playing != was[i] || (playing && due(4)) {
                 let t = ld(&p.base) + p.heard.load(Relaxed) as f64 / rate;
                 let ahead = p.buf.lock().unwrap().len() as f64 / rate;
                 let _ = writeln!(out, "{}", json!({ "ev": "t", "id": i, "t": (t * 1000.).round() / 1000., "d": ld(&p.dur), "p": playing, "w": p.waiting.load(Relaxed), "ahead": (ahead * 10.).round() / 10., "lat": (ldf(&sh.lat) * 1000.).round() / 1000., "r": ld(&p.speed) * ld(&sh.vari), "n": n }));
@@ -1710,6 +2068,10 @@ pub fn run(lines: mpsc::Receiver<String>, out: &mut dyn Write) {
                 let _ = writeln!(out, "{}", json!({ "ev": "ended", "id": i, "n": e }));
             }
             was[i] = playing;
+        }
+        #[cfg(windows)]
+        if let Some(t) = pads.as_ref().filter(|_| any && sh.bass.load(Relaxed) > 0) {
+            t.thread().unpark();
         }
         // Windows' media controls told: playing or paused at once, the time once a second — the app's own player's (a
         // song fading in under the one named there isn't its time or length)
@@ -1739,10 +2101,14 @@ pub fn run(lines: mpsc::Receiver<String>, out: &mut dyn Write) {
             let _ = keys.send(smtc::Msg::State { status: st, t, d });
             shown = st;
         }
-        if any {
+        let seen = any && full(&sh);
+        if seen {
             sh.mono.lock().unwrap().last(&mut samp);
             let (lo, hi) = *sh.range.lock().unwrap();
-            spec.run(&samp, lo, hi, &mut bytes);
+            // (back in sight: settled at once, as if it had been made all along)
+            for _ in 0..if unseen { 12 } else { 1 } {
+                spec.run(&samp, lo, hi, &mut bytes);
+            }
             hex.clear();
             for b in &bytes {
                 hex.push(HX[(b >> 4) as usize] as char);
@@ -1752,10 +2118,12 @@ pub fn run(lines: mpsc::Receiver<String>, out: &mut dyn Write) {
         } else if due(30) {
             spec.clear();
         }
+        unseen = any && !seen;
         let _ = out.flush();
     }
     #[cfg(windows)]
     if let Some(t) = pads {
+        t.thread().unpark();
         let _ = t.join();
     }
 }
@@ -1778,6 +2146,56 @@ mod tests {
     use super::*;
 
     const TUNE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../pc/tests/tune.mp3"); // (the stand-in's 100 s tune, an MP3)
+
+    // the stand-in's MP4 in pieces, given the edit list YouTube's own have (its header: 36 bytes after the track's own)
+    fn as_youtubes() -> Vec<u8> {
+        let mut d = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../pc/tests/tune.m4a")).unwrap();
+        let find = |d: &[u8], w: &[u8]| d.windows(4).position(|x| x == w).unwrap() - 4;
+        let size = |d: &[u8], i: usize| u32::from_be_bytes(d[i..i + 4].try_into().unwrap());
+        d.truncate(find(&d, b"mfra")); // (its index at the end: its places would be 36 bytes off)
+        for b in [b"moov", b"trak"] {
+            let i = find(&d, b);
+            let n = size(&d, i) + 36;
+            d[i..i + 4].copy_from_slice(&n.to_be_bytes());
+        }
+        let at = find(&d, b"tkhd");
+        let at = at + size(&d, at) as usize;
+        let mut e = Vec::new();
+        for v in [36u32, u32::from_be_bytes(*b"edts"), 28, u32::from_be_bytes(*b"elst"), 0, 1, 100 * 44100, 1600, 1 << 16] {
+            e.extend(v.to_be_bytes());
+        }
+        d.splice(at..at, e);
+        d
+    }
+
+    // a song YouTube has only as MP4 has an edit list Windows can't read past — its end said at once, no sound of it —:
+    // hidden, the song's there from its start to its end, a file's too, and after a jump
+    #[cfg(windows)]
+    #[test]
+    fn a_song_only_there_as_mp4_is_heard() {
+        let (dir, d) = (std::env::temp_dir().join(format!("nf-edts-{}", std::process::id())), as_youtubes());
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("song.m4a");
+        std::fs::write(&file, &d).unwrap();
+        let mut s = mf::Source::open(file.to_str().unwrap(), 48000).unwrap();
+        let heard = |s: &mut mf::Source| {
+            let mut n = 0;
+            while let Some(f) = s.read().unwrap() {
+                n += f.len();
+            }
+            n as f64 / 48000.
+        };
+        let all = heard(&mut s);
+        s.seek(60.);
+        let rest = heard(&mut s);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(all > 90. && (rest - (all - 60.)).abs() < 1., "{all} s of it, {rest} s from 60 s on");
+        let mut b = d.clone();
+        assert!(unedited(&mut b) && !unedited(&mut b) && b.len() == d.len() && b.iter().zip(&d).filter(|(x, y)| x != y).count() == 4, "four letters, once");
+        let mut plain = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../pc/tests/tune-file.m4a")).unwrap();
+        assert!(!unedited(&mut plain) && !unedited(&mut d[..300].to_vec()) && !unedited(&mut []), "a file whole, a header not whole yet: as they are");
+    }
 
     // the engine's command thread, as run() has it, without the output or the media keys
     struct Rig {
@@ -1818,6 +2236,187 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+    }
+
+    // the output at rest: with nothing played, said or heard for its time — never sooner, never while a tail sounds —,
+    // said once; run again at the next thing
+    #[test]
+    fn the_output_rests_when_all_is_over() {
+        let t = Instant::now();
+        let mut r = Rest { since: t, after: Duration::from_secs(60), on: false };
+        let mut turn = |s: u64, busy: bool, quiet: bool| r.turn(t + Duration::from_secs(s), busy, quiet);
+        assert_eq!(turn(59, false, true), None, "not yet");
+        assert_eq!(turn(61, false, false), None, "an echo still heard");
+        assert_eq!(turn(70, true, true), None, "something said: the minute begins again");
+        assert_eq!(turn(129, false, true), None);
+        assert_eq!(turn(130, false, true), Some(true));
+        assert_eq!(turn(500, false, true), None, "said once");
+        assert_eq!(turn(501, true, true), Some(false), "Play: at once");
+        assert_eq!(turn(502, false, true), None);
+    }
+
+    // the app out of sight: the spectrum and the 60 looks a second left out — but for Feel the bass, a pause's fade and a
+    // song's last stretch, one whose length isn't known having none; and the 16 ms steps counted by the clock, however
+    // often it looks: none lost, none added
+    #[test]
+    fn out_of_sight_it_looks_less() {
+        let r = Rig::new();
+        let p = &r.sh.p[0];
+        r.say(json!({ "op": "src", "id": 0, "url": TUNE, "at": 0 }));
+        r.say(json!({ "op": "play", "id": 0 }));
+        st(&p.dur, 200.);
+        assert!(full(&r.sh), "in sight");
+        r.say(json!({ "op": "away", "on": true }));
+        assert!(!full(&r.sh));
+        r.sh.bass.store(1, Relaxed);
+        assert!(full(&r.sh), "Feel the bass");
+        r.sh.bass.store(0, Relaxed);
+        p.heard.store(48000 * 151, Relaxed);
+        assert!(full(&r.sh), "49 s left");
+        st(&p.dur, 0.);
+        assert!(!full(&r.sh), "a radio station: no end");
+        r.say(json!({ "op": "pause", "id": 0, "fade": true }));
+        assert!(full(&r.sh), "a pause's fade");
+        r.say(json!({ "op": "away", "on": false }));
+        assert!(full(&r.sh));
+        let t = Instant::now();
+        let (mut lap, mut n) = (t, 0);
+        for k in 1..=1000 {
+            n += steps(&mut lap, t + Duration::from_micros(50_700 * k));
+        }
+        assert_eq!(n, 50_700 / 16);
+    }
+
+    // what plays after a rest is what would have played without it, sample for sample: a song paused with every kind of
+    // tool on, a minute of silence, the graph then left alone for a while in one engine and run on in the other; sought
+    // and played: the same sound, from the same place
+    #[test]
+    fn a_rest_changes_nothing_heard() {
+        let play = |rested: bool| {
+            let r = Rig::new();
+            let p = &r.sh.p[0];
+            r.say(json!({ "op": "eq", "on": true, "g": [6, 4, 0, 0, -3, 0, 0, 2, 4, 6] }));
+            r.say(json!({ "op": "fx", "sing": 0.0, "space": "Hall", "cross": "Off", "clarity": true, "lowvol": 0.4, "night": true, "level": 0.5 }));
+            r.say(json!({ "op": "mood", "dream": "Dream", "drift": 0, "profile": "Focus" }));
+            r.say(json!({ "op": "src", "id": 0, "url": TUNE, "at": 0 }));
+            r.say(json!({ "op": "play", "id": 0 }));
+            let tone = |j: usize| [(j as f32 * 0.05).sin() * 0.4, (j as f32 * 0.031).sin() * 0.3];
+            p.buf.lock().unwrap().extend((0..96000).map(tone));
+            let mut out = graph(r.sh.clone(), 48000, 2);
+            let mut buf = vec![0f32; 960];
+            let mut run = |n: usize| (0..n).flat_map(|_| { out(&mut buf); buf.clone() }).collect::<Vec<f32>>();
+            run(100);
+            r.say(json!({ "op": "pause", "id": 0, "fade": true }));
+            run(6000);
+            assert!(!p.playing.load(Relaxed) && r.sh.quiet.load(Relaxed), "over, a minute on");
+            r.sh.still.store(rested, Relaxed);
+            let left = p.buf.lock().unwrap().len();
+            assert!(run(3000).iter().all(|x| x.abs() < 1e-6) && p.buf.lock().unwrap().len() == left);
+            r.sh.still.store(false, Relaxed);
+            r.say(json!({ "op": "seek", "id": 0, "t": 42.5 }));
+            r.say(json!({ "op": "play", "id": 0, "fade": true }));
+            p.buf.lock().unwrap().extend((0..96000).map(tone));
+            let heard = run(180);
+            (heard, ld(&p.base) + p.heard.load(Relaxed) as f64 / 48000.)
+        };
+        let ((a, at), (b, place)) = (play(false), play(true));
+        assert!(at == place && (43. ..44.4).contains(&at), "from where it was sought: {at} {place}");
+        let most = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0., f32::max);
+        assert!(a.iter().any(|x| x.abs() > 0.05) && most < 1e-5, "{most}");
+    }
+
+    // How long a whole song takes to be read at the AI's rate, and how much of that is this thread's own work — run by name:
+    //   NETHERFLOW_SONG=<file> cargo test --release --offline --lib -- --ignored --nocapture a_whole_song_read
+    #[test]
+    #[ignore] // (a song of one's own)
+    fn a_whole_song_read() {
+        let url = std::env::var("NETHERFLOW_SONG").unwrap();
+        for rate in [48000, 44100] {
+            let (t, mut n) = (Instant::now(), 0);
+            let mut s = mf::Source::open(&url, rate).unwrap();
+            while let Ok(Some(f)) = s.read() {
+                n += f.len();
+            }
+            println!("{rate}: {:.1} s of sound read in {:.2} s", n as f64 / rate as f64, t.elapsed().as_secs_f64());
+        }
+        let (tone, mut out) = ((0..480).map(|i| [(i as f32 * 0.05).sin(); 2]).collect::<Vec<_>>(), Vec::new());
+        let (t, mut r) = (Instant::now(), dsp::Resampler::new(48000, 44100));
+        for _ in 0..24000 {
+            out.clear();
+            r.run(&tone, &mut out);
+        }
+        println!("240 s of sound from 48000 to 44100: {:.2} s", t.elapsed().as_secs_f64());
+    }
+
+    // Play to the first buffer with the song in it, on this computer's own output, every sample of it nothing — run by
+    // name, alone; NF_OUT: another output by its name (HDAUDIO speakers, 26 Dec: stopped 20 of 20, 4.5 ms, 21.5 the most;
+    // always running, 11.5 and 89.6, the computer busy):
+    //   cargo test --release --offline -- --ignored --nocapture the_output_is_back_at_once
+    #[test]
+    #[ignore] // (a real output)
+    fn the_output_is_back_at_once() {
+        std::env::set_var("NETHERFLOW_SOUND_MUTE", "1");
+        std::env::set_var("NETHERFLOW_SOUND_REST", "0.5");
+        struct Says(mpsc::Sender<String>);
+        impl Write for Says {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                let _ = self.0.send(String::from_utf8_lossy(b).into_owned());
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let sh = Arc::new(Shared::new());
+        let ((tx, lines), (says, said)) = (mpsc::channel(), mpsc::channel());
+        let th = std::thread::spawn({
+            let sh = sh.clone();
+            move || engine(sh, lines, &mut std::io::LineWriter::new(Says(says)))
+        });
+        let say = |v: Value| tx.send(v.to_string()).unwrap();
+        let name = std::env::var("NF_OUT").unwrap_or_default();
+        say(json!({ "op": "out", "name": name }));
+        say(json!({ "op": "src", "id": 0, "url": TUNE, "at": 0 }));
+        let p = &sh.p[0];
+        std::thread::sleep(Duration::from_secs(3)); // (the output opened, its device awake)
+        let (mut dev, mut slow) = (String::new(), 0.);
+        for rests in [false, true] {
+            say(json!({ "op": "rest", "on": rests }));
+            let (mut took, mut stops) = (Vec::new(), 0);
+            for k in 0..20 {
+                let end = Instant::now() + Duration::from_secs(if rests { 3 } else { 0 });
+                loop {
+                    let v: Value = said.recv_timeout(Duration::from_millis(100)).ok().and_then(|m| serde_json::from_str(&m).ok()).unwrap_or_default();
+                    if v["ev"] == "out" {
+                        dev = v["dev"].as_str().unwrap_or("").to_string();
+                    }
+                    if v["ev"] == "rest" && v["on"] == true {
+                        stops += (v["stopped"] == true) as usize;
+                        break;
+                    }
+                    if Instant::now() > end {
+                        break;
+                    }
+                }
+                // (just stopped, and long enough for Windows to let the device itself sleep)
+                std::thread::sleep(Duration::from_millis(if rests { [20, 3000, 12000, 40000][k % 4] } else { 300 }));
+                let (t, was) = (Instant::now(), p.heard.load(Relaxed));
+                say(json!({ "op": "play", "id": 0 }));
+                while p.heard.load(Relaxed) == was {
+                    assert!(t.elapsed().as_secs() < 5, "nothing in 5 s");
+                    std::hint::spin_loop();
+                }
+                took.push(t.elapsed().as_secs_f64() * 1000.);
+                std::thread::sleep(Duration::from_millis(150));
+                say(json!({ "op": "pause", "id": 0 }));
+            }
+            let most = took.iter().copied().fold(0., f64::max);
+            slow = most;
+            println!("{} | {dev} | {stops} of 20 stopped | mean {:.1} ms, most {most:.1} | {}", if rests { "after a rest" } else { "always running" }, took.iter().sum::<f64>() / 20., took.iter().map(|t| format!("{t:.1}")).collect::<Vec<_>>().join(" "));
+        }
+        say(json!({ "op": "quit" }));
+        th.join().unwrap();
+        assert!(slow < 40., "{slow}");
     }
 
     // Smooth mix: the incoming begun on the frame the outgoing reaches the mix's start; the outgoing's bass held till the
@@ -2174,6 +2773,24 @@ mod tests {
         let said: Vec<Value> = r.ev.try_iter().filter_map(|l| serde_json::from_str(&l).ok()).collect();
         assert!(said.iter().all(|v| v["ev"] != "err"), "{said:?}");
         assert!(said.iter().any(|v| v["ev"] == "meta" && v["n"] == 2), "{said:?}");
+    }
+
+    // decoded a stretch at a time: filled MORE past AHEAD, then nothing read till that's heard; filled again
+    #[test]
+    fn a_song_is_decoded_a_stretch_at_a_time() {
+        let mut r = Rig::new();
+        r.say(json!({ "op": "src", "id": 0, "url": TUNE, "at": 0 }));
+        r.decode();
+        let ahead = |p: &Player| p.buf.lock().unwrap().len() as f64 / 48000.;
+        let hear = |s: f64| drop(r.sh.p[0].buf.lock().unwrap().drain(..(s * 48000.) as usize));
+        r.until("filled", |p| ahead(p) >= AHEAD + MORE);
+        std::thread::sleep(Duration::from_millis(100)); // (seen by the decoder too, on a busy computer)
+        hear(MORE / 2.);
+        let left = ahead(&r.sh.p[0]);
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(left >= AHEAD && ahead(&r.sh.p[0]) == left, "at rest till it's down to AHEAD");
+        hear(left - AHEAD + 0.1);
+        r.until("filled again", |p| ahead(p) >= AHEAD + MORE);
     }
 
     // the timeline dragged: the seeks that waited while the decoder was busy, made once — the last one's place

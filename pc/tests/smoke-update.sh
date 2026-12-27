@@ -4,6 +4,7 @@
 # answer, its files, a download's redirect as GitHub's, in ranges) — never the real one. The app runs from a copy in $T
 # (what it downloads lands beside it); the swap on another copy there. UPD_SHOTS=<folder>: pictures of the row's states.
 U="$T/upd"
+MINE=$(grep -m1 '^version' "${CARGO_TOML:-Cargo.toml}" | cut -d'"' -f2) # (this app's own version, as the row says it)
 mkdir -p "$U/files" "$U/app" "$U/swap"
 cp "$EXE" "$U/app/NetherFlow.exe" || { echo "FAILED: the app wasn't copied for the update's runs"; exit 1; }
 cat > "$U/serve.py" <<'EOF'
@@ -51,6 +52,7 @@ open(portfile, 'w').write(str(s.server_port))
 s.serve_forever()
 EOF
 # the latest release as GitHub's API answers it: up_rel <tag> <its file: digest | sums | bad | none | old>
+# (<its file>.br there in files/: listed too, the packed one)
 cat > "$U/rel.py" <<'EOF'
 import hashlib, json, os, sys
 root, tag, how = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -70,6 +72,8 @@ if how == 'bad':
 assets = [{'name': 'NetherFlow-Setup-%s.exe' % v, 'size': 9, 'browser_download_url': url('NetherFlow-Setup-%s.exe' % v)}]
 if how != 'old':
     assets.append(exe)
+    if os.path.exists(f + '.br'):
+        assets.append({'name': name + '.br', 'size': os.path.getsize(f + '.br'), 'browser_download_url': url(name + '.br')})
 if how == 'sums':
     open(os.path.join(root, 'files', 'SHA256SUMS'), 'w').write('%s  NetherFlow-Setup-%s.exe\n%s *%s\n' % ('0' * 64, v, sha, name))
     assets.append({'name': 'SHA256SUMS', 'size': 200, 'browser_download_url': url('SHA256SUMS')})
@@ -108,19 +112,19 @@ up_go() {
 }
 
 # the row before it's asked; then asked: this version is the latest
-up_go u1 "settings,look" 2.5 idle@2 '   update Check for updates | You have NetherFlow 0.2.0. Updates come from GitHub.'
-up_go u1 "settings,set:Update=,wait:update latest,look" 4 latest@3.5 'update checking' 'update latest (0.2.0)' '   update Check again | You have the latest (0.2.0).'
+up_go u1 "settings,look" 2.5 idle@2 "   update Check for updates | You have NetherFlow $MINE. Updates come from GitHub."
+up_go u1 "settings,set:Update=,wait:update latest,look" 4 latest@3.5 'update checking' "update latest ($MINE)" "   update Check again | You have the latest ($MINE)."
 grep -qF '/api.github.com/repos/volodya-rua/NetherFlow/releases/latest | NetherFlow | application/vnd.github+json' "$U/asked.log" ||
     { echo "FAILED, run $n: the check didn't ask as it should (its User-Agent and Accept)"; cat "$U/asked.log"; exit 1; }
 # a newer release without this app's own file (the current app's, like 1.6.5): nothing to get — the latest
-up_rel v1.6.5 old
-up_go u1 "settings,set:Update=,wait:update latest,look" 3 - 'update latest (0.2.0)' '   update Check again |'
+up_rel v9.9.7 old
+up_go u1 "settings,set:Update=,wait:update latest,look" 3 - "update latest ($MINE)" '   update Check again |'
 # a newer one with it: found, got in ranges by GitHub's redirect, checked by GitHub's digest — Restart to finish; never
 # restarted for, put in place as the app closes (not started: the one before kept as .old, deleted at the next start)
 up_rel v9.9.9 digest
 touch "$U/slow"
 up_go u1 "settings,set:Update=,wait:update found,look,set:Update=,wait:update got,look" 12 getting@3.6 'update found 9.9.9 (3158073 bytes, digest)' \
-    '   update Get NetherFlow 9.9.9 (3.2 MB) | NetherFlow 9.9.9 is out (you have 0.2.0).' 'update getting 9.9.9' '   update Getting… ' \
+    "   update Get NetherFlow 9.9.9 (3.2 MB) | NetherFlow 9.9.9 is out (you have $MINE)." 'update getting 9.9.9' '   update Getting… ' \
     'update got 9.9.9: size and SHA-256 checked' '   update Restart to finish | Downloaded and checked.' 'update 9.9.9 put in place as the app closed'
 rm -f "$U/slow"
 cmp -s "$U/app/NetherFlow.exe" "$U/files/NetherFlow-9.9.9-windows-x64.exe" && cmp -s "$U/app/NetherFlow.exe.old" "$EXE" && [ ! -e "$U/app/NetherFlow.exe.new" ] ||
@@ -156,11 +160,40 @@ grep -qF "update not put in place as the app closed: the new file didn't match, 
     [ ! -e "$U/app/NetherFlow.exe.new" ] && [ ! -e "$U/app/NetherFlow.exe.old" ] ||
     { echo "FAILED, run $n: one changed since it was checked was put in place, or kept"; grep -E '^(do|update)' "$U/log"; ls -la "$U/app"; exit 1; }
 echo "ok $n: update: one changed since it was checked never put in place as the app closed, deleted"
+# the release's packed one (.br, tools/pack_br.js): downloaded in its place, unpacked, and the program checked and put
+# in place byte for byte; cut short, another program inside, or listed and not there: the plain one, in the same press,
+# nothing said. (A made-up program that packs to about 2 MB: more than one range.)
+V="$U/files/NetherFlow-9.8.0-windows-x64.exe"
+python -I -c "import os,sys; open(sys.argv[1],'wb').write(os.urandom(2<<20)+bytes(4<<20))" "$V" && node "${PACK_BR:-../tools/pack_br.js}" "$V" &&
+    cp "$V.br" "$U/good.br" && python -I -c "import sys; b=open(sys.argv[1],'rb').read(); open(sys.argv[2],'wb').write(b'n'+b[1:])" "$V" "$U/other" &&
+    node "${PACK_BR:-../tools/pack_br.js}" "$U/other" || { echo "FAILED: the packed one wasn't made"; exit 1; }
+# up_br <what's in files/ as .br: good | cut | other | gone>
+up_br() {
+    cp "$U/good.br" "$V.br"
+    [ "$1" = cut ] && truncate -s -1000 "$V.br"
+    [ "$1" = other ] && cp "$U/other.br" "$V.br"
+    up_rel v9.8.0 digest
+    [ "$1" = gone ] && rm "$V.br"
+    rm -f "$U/asked.log"
+    up_go u1 "settings,set:Update=,wait:update found,set:Update=,wait:update got,look" 6 - 'update found 9.8.0 (6291456 bytes, digest)' \
+        'update got 9.8.0: size and SHA-256 checked' '   update Restart to finish | Downloaded and checked.' 'update 9.8.0 put in place as the app closed'
+    cmp -s "$U/app/NetherFlow.exe" "$V" || { echo "FAILED, run $n: the program in place isn't the release's (packed: $1)"; exit 1; }
+    up_back
+    br=$(grep -c '^/objects/NetherFlow-9.8.0-windows-x64.exe.br ' "$U/asked.log")
+    plain=$(grep -c '^/objects/NetherFlow-9.8.0-windows-x64.exe ' "$U/asked.log")
+}
+up_br good
+[ "$br" -ge 2 ] && [ "$plain" = 0 ] || { echo "FAILED, run $n: not got by the packed one alone ($br, $plain)"; grep objects "$U/asked.log"; exit 1; }
+for how in cut other gone; do
+    up_br $how
+    [ "$br" -ge 1 ] && [ "$plain" -ge 6 ] || { echo "FAILED, run $n: a $how packed one didn't end in the plain one ($br, $plain)"; grep objects "$U/asked.log"; exit 1; }
+done
+echo "ok: the packed one unpacked to the release's program; cut short, wrong or missing: the plain one, in the same press"
 # a wrong checksum: refused, deleted, said plainly
 up_rel v9.9.9 bad
 up_go u1 "settings,set:Update=,wait:update found,set:Update=,wait:update refused,look" 5 refused@4.6 \
     "update refused: the download wasn't the right file, so it was deleted" \
-    "   update Try again | You have NetherFlow 0.2.0. Couldn't update: the download wasn't the right file, so it was deleted."
+    "   update Try again | You have NetherFlow $MINE. Couldn't update: the download wasn't the right file, so it was deleted."
 [ ! -e "$U/app/NetherFlow.exe.new" ] || { echo "FAILED, run $n: the refused download was kept"; exit 1; }
 # no checksum at all: never downloaded
 up_rel v9.9.9 none
@@ -170,7 +203,7 @@ up_go u1 "settings,set:Update=,wait:update found,set:Update=,wait:update refused
 # GitHub unreachable: said plainly (Windows tries a refused connection again for a second or two: Checking… meanwhile)
 [ -n "$UPD_SHOTS" ] && UNET="--net http://127.0.0.1:9" up_go u1 "settings,set:Update=,look" 3 checking@2.6 'update checking'
 UNET="--net http://127.0.0.1:9" up_go u1 "settings,set:Update=,wait:update error,look" 6 error@5.6 \
-    "update error: GitHub couldn't be reached (check the connection)" "   update Try again | You have NetherFlow 0.2.0. Couldn't update: GitHub couldn't be reached (check the connection)."
+    "update error: GitHub couldn't be reached (check the connection)" "   update Try again | You have NetherFlow $MINE. Couldn't update: GitHub couldn't be reached (check the connection)."
 # a folder that can't be written (here: a folder where the new one would go): the release page instead
 up_rel v9.9.9 digest
 mkdir -p "$U/app/NetherFlow.exe.new"
@@ -210,7 +243,7 @@ n=$((n + 1))
 rm -f "$U/log"
 timeout 180 "$U/app/NetherFlow.exe" --offscreen --mute --size 1280x800 --profile "$U/q6" --log "$U/log" ${UNET} --do "settings,wait:update latest,back,look,settings,look,look,look" --quit 4 ||
     { echo "FAILED, run $n: the app stopped answering or fell over (Settings opened)"; tail -n 20 "$U/log"; exit 1; }
-[ "$(grep -c '^update checking$' "$U/log")" = 1 ] && grep -q 'update latest (0.2.0)' "$U/log" && ! grep -q 'update checking quietly' "$U/log" ||
+[ "$(grep -c '^update checking$' "$U/log")" = 1 ] && grep -qF "update latest ($MINE)" "$U/log" && ! grep -q 'update checking quietly' "$U/log" ||
     { echo "FAILED, run $n: Settings opened didn't look once, as the current app does"; grep -E '^(do|update)' "$U/log"; exit 1; }
 echo "ok $n: update: Settings opened looks once, not again within the hour"
 up_rel v9.9.9 digest

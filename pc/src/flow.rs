@@ -50,6 +50,15 @@ struct State {
     kept: HashMap<String, Answer>,
     misses: u32,
     demoted: Option<Instant>,
+    /// When a new visitor id was last asked for because the player took this connection for a bot's.
+    renewed: Option<Instant>,
+    /// When the ids its streams' host refused in the last minute were dropped.
+    dropped: Vec<Instant>,
+    /// Videos that won't play: when that was said last, how often, and why (settled).
+    no: HashMap<String, (Instant, u32, String)>,
+    /// The visitor id met "confirm you're not a bot" at a question nobody was waiting for: none more of those, till a song
+    /// someone pressed is answered — it may ask for a new id, while the rest of them rest (ask_as). Kept with the id.
+    old: bool,
 }
 
 fn state() -> &'static Mutex<State> {
@@ -57,12 +66,15 @@ fn state() -> &'static Mutex<State> {
     S.get_or_init(Default::default)
 }
 
-/// The visitor id the player asks for (one an install, kept by the app between runs): given at the start, read back to keep.
+/// The visitor id the player asks for (one an install, kept by the app between runs): given at the start, read back to
+/// keep — with a "!" before it while it's one to be confirmed (State.old).
 pub fn set_visitor(v: &str) {
-    state().lock().unwrap().visitor = v.to_string();
+    let mut s = state().lock().unwrap();
+    (s.visitor, s.old) = (v.trim_start_matches('!').to_string(), v.starts_with('!'));
 }
 pub fn visitor_kept() -> String {
-    state().lock().unwrap().visitor.clone()
+    let s = state().lock().unwrap();
+    format!("{}{}", if s.old { "!" } else { "" }, s.visitor)
 }
 
 /// A failure's kind: the word before its colon.
@@ -71,7 +83,8 @@ pub fn kind(e: &str) -> &str {
 }
 
 // a request and its JSON answer; a failed one asked once more, half a second later (a stray error page, a blip) — not
-// YouTube limiting the connection: that's 'limited', for two minutes (net.rs's guard)
+// YouTube limiting the connection: that's 'limited', for two minutes (net.rs's guard). An answer that's an error of
+// YouTube's says so: read as a video's, it was one that can't play
 fn ask_json(path: &str, body: &Value, headers: &[(&str, &str)]) -> Result<Value, String> {
     let mut all: Vec<(&str, &str)> = vec![("Content-Type", "application/json"), ("User-Agent", UA)];
     all.retain(|h| !headers.iter().any(|x| x.0.eq_ignore_ascii_case(h.0)));
@@ -87,15 +100,23 @@ fn ask_json(path: &str, body: &Value, headers: &[(&str, &str)]) -> Result<Value,
         }
         r => r,
     }
+    .and_then(|j| match j["error"]["message"].as_str() {
+        Some(e) => Err(format!("shape: YouTube said {e}")),
+        None => Ok(j),
+    })
 }
 
-// the visitor id: asked for once, again only when refused
+// the visitor id: asked for once, again only when refused — by one at a time: three songs downloading with none kept share
+// the first one's, instead of each asking for its own
 fn visitor(fresh: bool) -> Result<String, String> {
-    if !fresh {
-        let v = visitor_kept();
-        if !v.is_empty() {
-            return Ok(v);
-        }
+    static ONE: Mutex<()> = Mutex::new(());
+    let kept = || Some(state().lock().unwrap().visitor.clone()).filter(|v| !fresh && !v.is_empty());
+    if let Some(v) = kept() {
+        return Ok(v);
+    }
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(v) = kept() {
+        return Ok(v);
     }
     let j = ask_json("visitor_id", &json!({ "context": { "client": { "clientName": "WEB", "clientVersion": WEB_VERSION, "hl": "en", "gl": "US" } } }), &[("Origin", "https://www.youtube.com")])?;
     let v = j["responseContext"]["visitorData"].as_str().filter(|v| !v.is_empty()).ok_or("shape: no visitor id")?.to_string();
@@ -123,12 +144,31 @@ fn ask_as(num: &str, client: &Value, id: &str, again: bool) -> Result<Answer, St
         &[("Origin", "https://www.youtube.com"), ("User-Agent", client["userAgent"].as_str().unwrap_or(UA)), ("X-YouTube-Client-Name", num), ("X-YouTube-Client-Version", client["clientVersion"].as_str().unwrap_or("")), ("X-Goog-Visitor-Id", &v)],
     )?;
     let st = j["playabilityStatus"]["status"].as_str().unwrap_or("");
-    if st == "LOGIN_REQUIRED" && again {
-        visitor(true)?; // (refused: a new visitor id, once — never a sign-in)
-        return ask_as(num, client, id, false);
-    }
     if st != "OK" {
         let why = j["playabilityStatus"]["reason"].as_str().unwrap_or(if st.is_empty() { "no answer" } else { st });
+        // ("Sign in to confirm you're not a bot": the connection refused, or its visitor id too old — so a new id, once in
+        // six hours, never one after another, nor while YouTube rests — but for the press an ahead question left it to —,
+        // never by what nobody's waiting for and never a sign-in; else it's YouTube limiting the connection. Not an age
+        // check: no id passes that, and the song's next upload is tried)
+        if st == "LOGIN_REQUIRED" && why.to_lowercase().contains("not a bot") {
+            let mut s = state().lock().unwrap();
+            if again && (!net::resting() || s.old) && s.renewed.is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600)) {
+                // (met ahead of a press: what nobody pressed rests from now on, and the new id is left to the press — kept
+                // from it by that rest, the song pressed would play as its preview for ten minutes and more)
+                if net::unwaited() {
+                    s.old = true;
+                    drop(s);
+                    net::rest();
+                    return Err(net::LIMITED.into());
+                }
+                s.renewed = Some(Instant::now());
+                drop(s);
+                visitor(true)?;
+                return ask_as(num, client, id, false);
+            }
+            drop(s);
+            return Err(net::refused(net::PLAY));
+        }
         return Err(format!("{}: {why}", if st == "LOGIN_REQUIRED" { "blocked" } else { "unplayable" }));
     }
     let all = j["streamingData"]["adaptiveFormats"].as_array().cloned().unwrap_or_default();
@@ -172,8 +212,10 @@ fn ask(id: &str) -> Result<Answer, String> {
 
 /// One question at a time about each thing: a thread asking what another is asking this moment waits for that one's
 /// answer and takes it, as the page shares a question's promise — the same request never twice at once (the next song
-/// found ahead, and that song pressed while it's being found).
-pub struct Once<T>(Mutex<HashMap<String, Arc<(Mutex<Option<Result<T, String>>>, Condvar)>>>);
+/// found ahead, and that song pressed while it's being found). One nobody was waiting for (net::behind: sent once, after
+/// all else) is waited for a second at most, and only its answer taken, not its failure: then it's asked in earnest.
+#[allow(clippy::type_complexity)]
+pub struct Once<T>(Mutex<HashMap<String, Arc<(Mutex<Option<Result<T, String>>>, Condvar, bool)>>>);
 
 impl<T: Clone> Default for Once<T> {
     fn default() -> Self {
@@ -188,24 +230,35 @@ impl<T: Clone> Once<T> {
             match m.get(key) {
                 Some(s) => (s.clone(), false),
                 None => {
-                    let s = Arc::new((Mutex::new(None), Condvar::new()));
+                    let s = Arc::new((Mutex::new(None), Condvar::new(), net::unwaited()));
                     m.insert(key.to_string(), s.clone());
                     (s, true)
                 }
             }
         };
-        if !mine {
-            let mut r = slot.0.lock().unwrap();
-            while r.is_none() {
-                r = slot.1.wait(r).unwrap();
+        let done = || {
+            let mut m = self.0.lock().unwrap();
+            if m.get(key).is_some_and(|s| Arc::ptr_eq(s, &slot)) {
+                m.remove(key);
             }
-            return r.clone().unwrap();
+        };
+        if !mine {
+            let hurry = slot.2 && !net::unwaited();
+            let most = Duration::from_secs(if hurry { 1 } else { 3600 });
+            let r = slot.1.wait_timeout_while(slot.0.lock().unwrap(), most, |r| r.is_none()).unwrap().0.clone();
+            return match r {
+                Some(r) if r.is_ok() || !hurry => r,
+                _ => {
+                    done(); // (its place taken: the next asker waits for this one)
+                    self.ask(key, f)
+                }
+            };
         }
         // (its work panicking is an answer too — an error — or those waiting for it would wait for ever)
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("shape: its answer couldn't be read".into()));
         *slot.0.lock().unwrap() = Some(r.clone());
         slot.1.notify_all();
-        self.0.lock().unwrap().remove(key);
+        done();
         r
     }
 }
@@ -220,6 +273,28 @@ pub fn trusted(id: &str) -> bool {
     state().lock().unwrap().kept.get(id).is_some_and(good)
 }
 
+// why a video won't play, if that's settled: an age check at once, anything else said twice, a second apart (it may have
+// been a blip) — for two minutes: a song looked for before its press (ahead.rs) isn't asked about over again at it. Not an
+// answer that made no sense, or an error of YouTube's own: that passes
+fn no(id: &str) -> Option<String> {
+    state().lock().unwrap().no.get(id).filter(|n| n.1 > 1 && n.0.elapsed() < Duration::from_secs(120)).map(|n| n.2.clone())
+}
+pub fn settled(id: &str) -> bool {
+    no(id).is_some()
+}
+fn said_no(id: &str, e: String) -> String {
+    let by = match kind(&e) {
+        "blocked" => 2,
+        "unplayable" | "drm" => 1,
+        _ => return e,
+    };
+    let mut s = state().lock().unwrap();
+    s.no.retain(|_, n| n.0.elapsed() < Duration::from_secs(120));
+    let n = s.no.get(id).map_or(0, |n| if n.0.elapsed() < Duration::from_secs(1) { n.1 - 1 } else { n.1 });
+    s.no.insert(id.into(), (Instant::now(), n + by, e.clone()));
+    e
+}
+
 // the player's answer for a video: once while its addresses are good (asked again 5 minutes before they expire)
 fn player(id: &str) -> Result<Answer, String> {
     if !(id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) {
@@ -229,13 +304,21 @@ fn player(id: &str) -> Result<Answer, String> {
     if let Some(a) = kept() {
         return Ok(a);
     }
+    if let Some(e) = no(id) {
+        return Err(e);
+    }
     static ASKING: OnceLock<Once<Answer>> = OnceLock::new();
     ASKING.get_or_init(Default::default).ask(id, || {
         if let Some(a) = kept() {
             return Ok(a); // (answered just now, by the one asking before)
         }
-        let a = ask(id)?;
+        if let Some(e) = no(id).or_else(|| (net::unwaited() && state().lock().unwrap().old).then(|| net::LIMITED.into())) {
+            return Err(e);
+        }
+        let a = ask(id).map_err(|e| said_no(id, e))?;
         let mut s = state().lock().unwrap();
+        s.no.remove(id);
+        s.old &= net::unwaited();
         if s.kept.len() >= KEEP {
             if let Some(old) = s.kept.iter().min_by_key(|x| x.1.expires).map(|x| x.0.clone()) {
                 s.kept.remove(&old);
@@ -347,21 +430,30 @@ pub fn forget(id: &str) {
     state().lock().unwrap().kept.remove(id);
 }
 
-/// A stream refused part-way (a 403 from its host): YouTube no longer trusts the visitor id its address was found with
-/// — a 7-day-old one's streams stopped at their first megabyte (12 Dec), a new one's played whole — so a new one is
-/// asked for next, and no answer found with the old one is used again.
-pub fn refused() {
-    // (once for a refusal: the same streams' other parts, refused as they come in just after — a music video's end, read
-    // with its start — don't drop the id just asked for, nor ask another)
-    static AT: Mutex<Option<Instant>> = Mutex::new(None);
-    let mut at = AT.lock().unwrap();
-    if at.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+/// A stream refused (a 403 from its host, for the address `url`): YouTube doesn't trust the visitor id it was found with
+/// — a 7-day-old one's streams stopped at their first megabyte (12 Dec), as did about one brand-new id's in four (27 Dec) —
+/// so a new one is asked for next, and no answer found with the old one is used again. Four new ones a minute at most.
+pub fn refused(url: &str) {
+    if in_vain() {
         return;
     }
-    *at = Some(Instant::now());
     let mut s = state().lock().unwrap();
+    // (once for an id: the streams found with the one before it, refused as they come in just after — a music video's end,
+    // read with its start; the other songs downloading — don't drop the id just asked for, nor ask another)
+    let its = s.kept.values().any(|a| a.formats.iter().any(|f| f["url"].as_str() == Some(url)));
+    if !its && s.dropped.last().is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+        return;
+    }
+    s.dropped.push(Instant::now());
     s.visitor.clear();
     s.kept.clear();
+}
+
+/// Four ids refused within a minute: it isn't the ids — another one won't do either.
+pub fn in_vain() -> bool {
+    let d = &mut state().lock().unwrap().dropped;
+    d.retain(|t| t.elapsed() < Duration::from_secs(60));
+    d.len() >= 4
 }
 
 /// The address of a video's stream in the same format (its itag) — whichever quality picked it — from its player answer,
@@ -386,6 +478,16 @@ mod tests {
         assert!(trusted("abcdefghijk") && !trusted("zzzzzzzzzzz"));
         forget("abcdefghijk");
         assert!(!trusted("abcdefghijk"));
+        // (an age check is settled by one answer, a video gone by two that aren't of one moment, no connection never)
+        said_no("ageagegate1", "blocked: Sign in to confirm your age".into());
+        said_no("gonegonegon", "unplayable: Video unavailable".into());
+        said_no("gonegonegon", "unplayable: Video unavailable".into());
+        said_no("netnetnetne", "network: no answer".into());
+        assert_eq!(["ageagegate1", "gonegonegon", "netnetnetne"].map(settled), [true, false, false]);
+        assert!(player("ageagegate1").is_err_and(|e| kind(&e) == "blocked"));
+        state().lock().unwrap().no.get_mut("gonegonegon").unwrap().0 -= Duration::from_secs(2);
+        said_no("gonegonegon", "unplayable: Video unavailable".into());
+        assert!(settled("gonegonegon"));
     }
 
     #[test]
@@ -434,6 +536,38 @@ mod tests {
         let got: Vec<_> = all.into_iter().map(|t| t.join().unwrap()).collect();
         assert_eq!((got, asked.load(Ordering::SeqCst)), (vec![Ok(7); 4], 1), "four asking at once: one question, its answer for all four");
         assert_eq!(once.ask("song", || Err("network: none".into())), Err("network: none".to_string()), "asked again once it's answered: a new question");
+    }
+
+    // a song pressed while it's being looked for ahead: that one's answer when it's in within a second — not its failure,
+    // nor a question that hangs —, and a third asker then waits for the one asked in earnest
+    #[test]
+    fn a_press_doesnt_hang_on_what_nobody_waits_for() {
+        let run = |takes: u64, says: Result<u32, String>| {
+            let once = Arc::new(Once::<u32>::default());
+            let o = once.clone();
+            let ahead = std::thread::spawn(move || {
+                net::behind(|| {
+                    o.ask("song", || {
+                        std::thread::sleep(Duration::from_millis(takes));
+                        says
+                    })
+                })
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            let o = once.clone();
+            let third = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1300));
+                o.ask("song", || Ok(3))
+            });
+            let press = once.ask("song", || {
+                std::thread::sleep(Duration::from_millis(900));
+                Ok(2)
+            });
+            (press, third.join().unwrap(), ahead.join().unwrap())
+        };
+        assert_eq!(run(200, Ok(1)).0, Ok(1), "its answer taken");
+        assert_eq!(run(200, Err(net::LIMITED.into())).0, Ok(2), "its failure isn't the press's");
+        assert_eq!(run(3000, Ok(1)), (Ok(2), Ok(2), Ok(1)), "hanging: a second, no more; the third joined the press, and the one ahead ended on its own");
     }
 
     // an answer whose work panics is an error for everyone waiting on it — not a wait for ever (a song "loading" for

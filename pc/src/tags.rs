@@ -1,7 +1,8 @@
 // NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
 // A song file's own words: its name, artist, album, length and cover, read from its tags (symphonia: MP3, M4A, FLAC,
 // OGG, WAV). A file that says nothing is named by its file's name — "Artist - Title" split at the dash.
-use std::path::Path;
+use crate::model::Track;
+use std::path::{Path, PathBuf};
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, MetadataRevision, StandardTagKey};
@@ -39,6 +40,19 @@ fn take(out: &mut Tags, rev: &MetadataRevision) {
     }
 }
 
+/// Song files as the app's songs, in their order, read a few at once: a folder of thousands is seconds of reading.
+pub fn tracks(files: &[PathBuf]) -> Vec<Track> {
+    let one = |f: &PathBuf| {
+        let (g, src) = (read(f), f.to_string_lossy().into_owned());
+        Track { id: format!("file:{src}"), title: g.title, artist: g.artist, album: g.album, src, dur: g.dur, ..Default::default() }
+    };
+    let n = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = files.chunks(files.len().div_ceil(n).max(1)).map(|c| s.spawn(move || c.iter().map(one).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
+    })
+}
+
 pub fn read(path: &Path) -> Tags {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let (a, t) = stem.split_once(" - ").map_or(("", stem.as_str()), |(a, b)| (a.trim(), b.trim()));
@@ -66,4 +80,16 @@ pub fn read(path: &Path) -> Tags {
         take(&mut out, rev);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    /// A folder's songs read a few at once: every one, in the folder's order (a file that says nothing: its name's words).
+    #[test]
+    fn a_folder_keeps_its_order() {
+        for n in [0, 1, 7, 45] {
+            let l = super::tracks(&(0..n).map(|i| format!("no such folder/Artist {i} - Song {i}.mp3").into()).collect::<Vec<_>>());
+            assert_eq!(l.iter().map(|t| format!("{}/{}", t.artist, t.title)).collect::<Vec<_>>(), (0..n).map(|i| format!("Artist {i}/Song {i}")).collect::<Vec<_>>());
+        }
+    }
 }

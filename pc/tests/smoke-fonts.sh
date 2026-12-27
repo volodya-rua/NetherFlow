@@ -1,8 +1,9 @@
 # NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
 # The fonts part's runs (read in by smoke.sh: they use its go, $T, $NET and the stand-in it started — tests/standin_fonts.py
 # answers for the Hindi song's lyrics: a line in each script, three seconds apart).
-# Settings › Lyrics font: Vogue picked
-go "set:Lyrics font=Vogue,look" 2.5 'fonts Vogue |'
+# Settings › Lyrics font: Vogue picked (drawn by Classic, as every look but Scroll does, the one a fresh app starts with:
+# its letters are the app's own, easy to read)
+go "set:Lyrics animation=Classic,set:Lyrics font=Vogue,look" 2.5 'fonts Vogue |'
 # (started again: still Vogue) the Hindi song: its Tamil line (Odia before it, Telugu after), its Urdu one (Arabic
 # before it), its English-and-Hindi one — each script drawn in a face of Vogue's moods, and in all that time no other
 # pair than Vogue opened. (The log writes a word's joined marks as \u{…}: the lines are matched up to the first.)

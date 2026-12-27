@@ -60,7 +60,8 @@ object Images {
         }
     }
 
-    fun size(px: Int) = when { px <= 160 -> 160; px <= 320 -> 320; px <= 640 -> 640; else -> 1000 }
+    // (as the files come: phone.rs's cover_urls — 300 px across for the first two, 600, 1000)
+    fun size(px: Int) = when { px <= 160 -> 160; px <= 240 -> 240; px <= 480 -> 480; else -> 1000 }
     fun have(art: String, px: Int): ImageBitmap? = held["$px $art"]
     fun ask(art: String, px: Int, out: MutableState<ImageBitmap?>): Want? {
         val key = "$px $art"
@@ -111,11 +112,11 @@ object Images {
     }
 }
 
-/** A cover, filling its place; none (yet): the quiet fill, and `icon` on it. */
+/** A cover, filling its place (`wide`: how wide that is, where it's less than `across`); none (yet): the quiet fill, and `icon` on it. */
 @Composable
-fun Cover(art: String, across: Dp, modifier: Modifier = Modifier, icon: String = "NOTE") {
+fun Cover(art: String, across: Dp, modifier: Modifier = Modifier, icon: String = "NOTE", wide: Dp = across) {
     val pal = LocalPal.current
-    val px = Images.size(with(LocalDensity.current) { across.roundToPx() })
+    val px = Images.size(with(LocalDensity.current) { wide.roundToPx() })
     val pic = remember(art, px) { mutableStateOf(Images.have(art, px)) }
     val seen = remember(art, px) { Animatable(if (pic.value != null) 1f else 0f) }
     if (pic.value == null) DisposableEffect(art, px) {
@@ -139,15 +140,15 @@ fun Cover(art: String, across: Dp, modifier: Modifier = Modifier, icon: String =
 
 /** A list's picture: four of its songs' covers, its one, or its icon. */
 @Composable
-fun Face(art: String, arts: List<String>, icon: String, across: Dp, round: Boolean = false, modifier: Modifier = Modifier) {
+fun Face(art: String, arts: List<String>, icon: String, across: Dp, round: Boolean = false, modifier: Modifier = Modifier, wide: Dp = across) {
     val shape = if (round) CircleShape else RoundedCornerShape(if (across > 100.dp) 6.dp else 4.dp)
     val m = modifier.clip(shape)
     when {
-        art.isNotEmpty() -> Cover(art, across, m, icon.ifEmpty { "NOTE" })
+        art.isNotEmpty() -> Cover(art, across, m, icon.ifEmpty { "NOTE" }, wide)
         arts.size >= 4 -> Column(m) {
-            for (r in 0..1) Row(Modifier.weight(1f)) { for (c in 0..1) Cover(arts[r * 2 + c], across / 2, Modifier.weight(1f).fillMaxSize(), "") }
+            for (r in 0..1) Row(Modifier.weight(1f)) { for (c in 0..1) Cover(arts[r * 2 + c], across / 2, Modifier.weight(1f).fillMaxSize(), "", wide / 2) }
         }
-        arts.isNotEmpty() -> Cover(arts[0], across, m, icon.ifEmpty { "NOTE" })
+        arts.isNotEmpty() -> Cover(arts[0], across, m, icon.ifEmpty { "NOTE" }, wide)
         else -> Cover("", across, m, icon.ifEmpty { "NOTE" })
     }
 }

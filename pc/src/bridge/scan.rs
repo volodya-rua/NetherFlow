@@ -72,7 +72,7 @@ pub fn flag(p: Option<String>) {
 }
 
 // the services whose codes open (the page's SCAN_HOSTS)
-const HOSTS: [(&str, &str); 6] = [("open.spotify.com", "Spotify"), ("spotify.link", "Spotify"), ("spotify.app.link", "Spotify"), ("music.apple.com", "Apple Music"), ("music.youtube.com", "YouTube Music"), ("volodya-rua.github.io", "NetherFlow")];
+const HOSTS: [(&str, &str); 8] = [("listenbrainz.org", "ListenBrainz"), ("audius.co", "Audius"), ("open.spotify.com", "Spotify"), ("spotify.link", "Spotify"), ("spotify.app.link", "Spotify"), ("music.apple.com", "Apple Music"), ("music.youtube.com", "YouTube Music"), ("volodya-rua.github.io", "NetherFlow")];
 const NOTE: &str = "No camera here. Choose a picture of the code instead.";
 const DENIED: &str = "Camera not allowed. Choose a picture, or allow it in Windows' Settings.";
 const FAILED: &str = "Couldn't start the camera. Choose a picture instead.";

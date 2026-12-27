@@ -67,7 +67,7 @@ pub struct State {
     /// When new music is next looked for, on the app's clock: 30 s after it starts, then every 12 hours (the page's).
     next: f64,
     /// The smart playlist opened, and its songs as they were made then (a song picked plays from them).
-    pub(crate) open: Option<(&'static str, Vec<Track>)>,
+    pub(crate) open: Option<(&'static str, std::rc::Rc<Vec<Track>>)>,
     /// The library's Smart playlists: when they were made, and each one's songs (LISTS' order).
     cards: (f64, Vec<Vec<Track>>),
     /// … and what they were made from (made: its stats, Autoplay's memory, the library's songs, the month): the same, not made again.
@@ -403,7 +403,7 @@ impl App {
     /// A smart playlist's songs (main.rs: a list's songs): as its page made them when it opened, or made now.
     pub fn smart_list(&self, id: &str) -> Vec<Track> {
         match &self.follow.open {
-            Some((k, l)) if *k == id => l.clone(),
+            Some((k, l)) if *k == id => l.to_vec(),
             _ => self.smart(&[id]).pop().unwrap_or_default(),
         }
     }
@@ -457,7 +457,7 @@ impl App {
                 self.say(if on { format!("Following {}: you'll hear about their new music", a.name) } else { format!("Not following {}", a.name) });
             }
             Act::Open(id) => {
-                self.follow.open = Some((id, self.smart(&[id]).pop().unwrap_or_default()));
+                self.follow.open = Some((id, self.smart(&[id]).pop().unwrap_or_default().into()));
                 self.act(ctx, crate::Act::Open(View::Smart(id)));
             }
             Act::Save => {
@@ -576,9 +576,9 @@ impl App {
         let (ctx, th, w, h, pad) = (c.ctx.clone(), c.th, c.w, c.h, c.pad);
         if self.follow.open.as_ref().is_none_or(|o| o.0 != id) {
             // (opened another way than by its card — the player's "from": made now, and kept while it's open)
-            self.follow.open = Some((id, self.smart(&[id]).pop().unwrap_or_default()));
+            self.follow.open = Some((id, self.smart(&[id]).pop().unwrap_or_default().into()));
         }
-        let songs = self.follow.open.as_ref().map_or(Vec::new(), |o| o.1.clone());
+        let songs = self.follow.open.as_ref().map(|o| o.1.clone()).unwrap_or_default(); // (shared, not copied: every frame)
         // the page's colour over the backdrop, 30 % at its top to 55 % at its foot
         let p = c.p.clone(); // (it comes in as one layer, settling, as all that opens does: smooth.rs)
         vgrad(&p, c.s, fade(th.bg, 0.3), fade(th.bg, 0.55));
@@ -605,7 +605,7 @@ impl App {
                 (None, "Play all", crate::Act::PlayList(View::Smart(id), 0)),
                 (None, "Shuffle", crate::Act::ShuffleList(View::Smart(id))),
                 (Some(&icons::PLUS), "Save to Library", crate::Act::Follow(Act::Save)),
-                (Some(&icons::CAR), "Road trip", crate::Act::Trip(crate::trip::Act::Songs(name.to_string(), songs.clone()))), // (trip.rs)
+                (Some(&icons::CAR), "Road trip", crate::Act::Trip(crate::trip::Act::Songs(name.to_string(), songs.to_vec()))), // (trip.rs)
             ]
         };
         let art = (0.17 * w).clamp(104., 200.);

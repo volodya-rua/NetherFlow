@@ -7,11 +7,13 @@
 // net.rs, on the thread that asks (lyrics.rs starts it).
 use super::timing::{digits, letters, row_head, timed_parts};
 use crate::search::Yt;
-use crate::{net, search};
+use crate::{flow, net, search};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// The open database's answer (EndVerse's byName): its lyrics (LRC or plain), the length they were timed to, whose they
@@ -64,6 +66,40 @@ pub struct Pick {
     pub credit: String,
     pub refs: Vec<(f64, String)>,
     pub extra: String, // (word timing's translations and backing vocals, kept apart from raw: Timed's)
+}
+
+/// What was asked and answered in this run, by the question's own words, for asking once: a song's row (its mark), then that
+/// song pressed, then saved, ask the same things. One on its way is waited for; no answer (an Err) is asked again.
+struct Asked<T>(Mutex<HashMap<String, T>>, flow::Once<T>);
+
+impl<T: Clone> Default for Asked<T> {
+    fn default() -> Self {
+        Asked(Default::default(), Default::default())
+    }
+}
+
+impl<T: Clone> Asked<T> {
+    fn ask(&self, k: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let had = || self.0.lock().unwrap().get(k).cloned();
+        had().map_or_else(
+            || {
+                self.1.ask(k, || {
+                    if let Some(x) = had() {
+                        return Ok(x);
+                    }
+                    let x = f()?;
+                    let mut m = self.0.lock().unwrap();
+                    // ponytail: all of them let go at 200, not the oldest first (as lyrics.rs keeps songs' lyrics); a list in order when it matters
+                    if m.len() >= 200 {
+                        m.clear();
+                    }
+                    m.insert(k.to_string(), x.clone());
+                    Ok(x)
+                })
+            },
+            Ok,
+        )
+    }
 }
 
 /// "[mm:ss" somewhere in it: timed.
@@ -229,12 +265,16 @@ fn words_only(h: &Hit) -> Hit {
 
 /// The open lyrics database, by the song's name: synced lyrics at the song's length if it has them, else its words.
 /// alts: other ways its name may be written (tried when it isn't found by its own). A network failure: kind 'lyrics
-/// offline'; the database busy throughout (15 s for all of a song's questions): 'lyrics busy'.
+/// offline'; the database busy throughout (15 s for all of a song's questions): 'lyrics busy'. Asked once a run (Asked).
 pub fn by_name(artist: &str, title: &str, dur: f64, alts: &[String]) -> Found {
-    by_name_now(artist, title, dur, alts).unwrap_or_else(|e| Found::none(if matches!(e, Fail::Busy) { "lyrics busy" } else { "lyrics offline" }))
+    static ASKED: LazyLock<Asked<(Found, Vec<String>)>> = LazyLock::new(Default::default); // (with the other names it was looked for by: none when its own did)
+    const BUSY: &str = "lyrics busy";
+    let now = || by_name_now(artist, title, dur, alts).map_err(|e| if matches!(e, Fail::Busy) { BUSY } else { "lyrics offline" }.to_string());
+    let r = ASKED.ask(&format!("{artist}\n{title}\n{dur}"), now).and_then(|x| if x.1.is_empty() || x.1 == alts { Ok(x) } else { now() });
+    r.map_or_else(|e| Found::none(if e == BUSY { BUSY } else { "lyrics offline" }), |x| x.0)
 }
 
-fn by_name_now(artist: &str, title: &str, dur: f64, alts: &[String]) -> Result<Found, Fail> {
+fn by_name_now(artist: &str, title: &str, dur: f64, alts: &[String]) -> Result<(Found, Vec<String>), Fail> {
     let until = Instant::now() + Duration::from_secs(15);
     let who = search::first_artist(artist).trim().to_string();
     // Is a find this song? Only if it has the song's name and one of its artists' names — or, under some other name, its
@@ -298,7 +338,8 @@ fn by_name_now(artist: &str, title: &str, dur: f64, alts: &[String]) -> Result<F
     // Not found by its name: by its other names — a find with that name, kept only at the song's length give or take a
     // few seconds (or by the same artist, give or take a minute). Each with the artist's name first, then alone.
     let lead = split_artists(artist).remove(0).trim().to_string();
-    if hit.is_none() && dur > 0. {
+    let other = hit.is_none() && dur > 0.;
+    if other {
         'search: for alt in alts {
             let both = format!("{alt} {lead}").trim().to_string();
             let qs: Vec<&str> = if both == *alt { vec![alt.as_str()] } else { vec![both.as_str(), alt.as_str()] };
@@ -315,14 +356,15 @@ fn by_name_now(artist: &str, title: &str, dur: f64, alts: &[String]) -> Result<F
             }
         }
     }
-    Ok(match hit {
+    let found = match hit {
         Some(h) if h.inst => Found { raw: String::new(), dur: h.dur, src: format!("{} — {}", h.artist, h.track), exact, instrumental: true, kind: "instrumental" },
         Some(h) => {
             let kind = if h.synced.is_empty() { "plain lyrics" } else { "synced lyrics" };
             Found { raw: if h.synced.is_empty() { h.plain } else { h.synced }, dur: h.dur, src: format!("{} — {}", h.artist, h.track), exact, instrumental: false, kind }
         }
         None => Found { exact, ..Found::none("no lyrics found") },
-    })
+    };
+    Ok((found, if other { alts.to_vec() } else { Vec::new() }))
 }
 
 // ---------- word timing: two public lyric services, and the AMLL TTML DB ----------
@@ -371,8 +413,8 @@ fn credit(line: &str) -> bool {
 }
 
 // The first: its "yrc" word timing (the AMLL TTML DB's for the same song id first), or its line-timed lyrics without the
-// credit lines at the top. The same artist, the same song, at the same length (±3 s).
-fn netease(artist: &str, title: &str, dur: f64) -> Option<Timed> {
+// credit lines at the top. The same artist, the same song, at the same length (±3 s). `spare`: words()'s.
+fn netease(artist: &str, title: &str, dur: f64, spare: &AtomicBool) -> Option<Timed> {
     let h = [("User-Agent", net::UA), ("Referer", "https://music.163.com/")];
     let found = json(&format!("https://music.163.com/api/cloudsearch/pc?{}", net::query(&[("s", &format!("{title} {artist}")), ("type", "1"), ("limit", "10")])), &h)?;
     let who = artist.to_lowercase();
@@ -388,11 +430,19 @@ fn netease(artist: &str, title: &str, dur: f64) -> Option<Timed> {
     let id = hit["id"].as_u64()?;
     let names = hit["ar"].as_array().map(|ar| ar.iter().filter_map(|a| a["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
     let (name, d) = (hit["name"].as_str().unwrap_or(""), hit["dt"].as_f64().unwrap_or(0.) / 1000.);
-    let (open, extra) = amll(id);
+    let own = move || json(&format!("https://music.163.com/api/song/lyric/v1?id={id}&lv=0&yv=0"), &h);
+    let (open, mut beside) = (apart(move || amll(id)), None);
+    let (open, extra) = loop {
+        match open.recv_timeout(Duration::from_millis(20)) {
+            Err(RecvTimeoutError::Timeout) if beside.is_none() && spare.load(Relaxed) => beside = Some(apart(own)),
+            Err(RecvTimeoutError::Timeout) => {}
+            x => break x.unwrap_or_default(),
+        }
+    };
     if !open.is_empty() {
         return Some(Timed { raw: open, dur: d, src: format!("{names} — {name} (AMLL)"), yrc: true, amll: true, extra });
     }
-    let l = json(&format!("https://music.163.com/api/song/lyric/v1?id={id}&lv=0&yv=0"), &h)?;
+    let l = beside.map_or_else(own, |l| l.recv().ok().flatten())?;
     let src = format!("{names} — {name} (NetEase)");
     if let Some(y) = l["yrc"]["lyric"].as_str().filter(|y| !y.is_empty()) {
         return Some(Timed { raw: y.to_string(), dur: d, src, yrc: true, amll: false, extra: String::new() });
@@ -536,23 +586,40 @@ fn kugou(artist: &str, title: &str, dur: f64) -> Option<Timed> {
     (!yrc.is_empty()).then(|| Timed { raw: yrc, dur: hit["duration"].as_f64().unwrap_or(0.) / 1000., src, yrc: true, amll: false, extra: String::new() })
 }
 
+// asked on a thread of its own
+fn apart<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+    let (tx, rx) = channel();
+    std::thread::spawn(net::as_here(move || tx.send(f())));
+    rx
+}
+
 /// Word-by-word timing: both services asked at once, 6 s each at most (once one has answered word-timed at the song's
-/// very length, the other gets half a second more, not the rest of its time). The AMLL entry wins — open and hand-made —
-/// then the word timing closest in length, then line-timed lyrics.
-pub fn words(artist: &str, title: &str, dur: f64) -> Option<Timed> {
+/// very length, the other gets half a second more, not the rest of its time). The AMLL entry wins — open and hand-made: it's
+/// the answer the moment it's in —, then the word timing closest in length, then line-timed lyrics. Asked once a run (Asked),
+/// unless there was none. `spare`: one request that may turn out not to be needed is allowed (lyrics.rs) — the first
+/// service's own timing, asked beside the AMLL entry and not after it.
+pub fn words(artist: &str, title: &str, dur: f64, spare: &Arc<AtomicBool>) -> Option<Timed> {
+    static ASKED: LazyLock<Asked<Timed>> = LazyLock::new(Default::default);
     let dur = dur.round();
-    let (tx, rx) = std::sync::mpsc::channel();
+    ASKED.ask(&format!("{artist}\n{title}\n{dur}"), || words_now(artist, title, dur, spare).ok_or_else(String::new)).ok()
+}
+
+fn words_now(artist: &str, title: &str, dur: f64, spare: &Arc<AtomicBool>) -> Option<Timed> {
+    let (tx, rx) = channel();
     for k in 0..2 {
-        let (tx, a, t) = (tx.clone(), artist.to_string(), title.to_string());
-        std::thread::spawn(move || {
-            let _ = tx.send(if k == 0 { netease(&a, &t, dur) } else { kugou(&a, &t, dur) });
-        });
+        let (tx, a, t, spare) = (tx.clone(), artist.to_string(), title.to_string(), spare.clone());
+        std::thread::spawn(net::as_here(move || {
+            let _ = tx.send(if k == 0 { netease(&a, &t, dur, &spare) } else { kugou(&a, &t, dur) });
+        }));
     }
     drop(tx);
     let (mut until, mut soon, mut found) = (Instant::now() + Duration::from_secs(6), false, Vec::new());
     for _ in 0..2 {
         let Ok(x) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) else { break };
         if let Some(x) = x {
+            if x.yrc && x.amll {
+                return Some(x);
+            }
             if x.yrc && (dur == 0. || (x.dur - dur).abs() < 1.) && !soon {
                 soon = true;
                 until = until.min(Instant::now() + Duration::from_millis(500));
@@ -562,7 +629,7 @@ pub fn words(artist: &str, title: &str, dur: f64) -> Option<Timed> {
     }
     let fit = |a: &Timed, b: &Timed| (a.dur - dur).abs().total_cmp(&(b.dur - dur).abs());
     found.sort_by(fit);
-    found.iter().find(|x| x.yrc && x.amll).or_else(|| found.iter().find(|x| x.yrc)).or_else(|| found.first()).cloned()
+    found.iter().find(|x| x.yrc).or_else(|| found.first()).cloned()
 }
 
 // ---------- the lyrics a music video's page lists (EndVerse's forVideo) ----------
@@ -609,44 +676,44 @@ fn listed_of(j: &Value) -> Listed {
     }
 }
 
-// The lyrics tab's id from the video's "next" page, then the lyrics, asked as the music app that's given their timing.
-// Each asked once more half a second later after a stray error page or a blip.
+// asked once more half a second later after a stray error page or a blip
+fn twice(f: &dyn Fn() -> Result<Value, String>) -> Result<Value, String> {
+    f().or_else(|_| {
+        std::thread::sleep(Duration::from_millis(500));
+        f()
+    })
+}
+
+/// The lyrics tab's id from an upload's "next" page ("": it has none), asked once a run: as its song's pressed (lyrics.rs),
+/// or once it's known to be what plays (for_video). Not a video's id: none.
+pub fn tab(id: &str) -> Result<String, String> {
+    static ASKED: LazyLock<Asked<String>> = LazyLock::new(Default::default);
+    if id.len() != 11 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        return Ok(String::new());
+    }
+    ASKED.ask(id, || {
+        let next = search::answered(twice(&|| search::ytm_post("next", json!({ "context": search::web_music(), "videoId": id, "isAudioOnly": true })))?)?;
+        Ok(find_in(&next, &|k, v| k == "browseId" && v.as_str().is_some_and(|s| s.starts_with("MPLY"))).and_then(Value::as_str).unwrap_or("").to_string())
+    })
+}
+
+// The lyrics behind a video's lyrics tab, asked as the music app that's given their timing.
 fn listed_now(id: &str) -> Result<Listed, String> {
-    let twice = |f: &dyn Fn() -> Result<Value, String>| {
-        f().or_else(|_| {
-            std::thread::sleep(Duration::from_millis(500));
-            f()
-        })
-    };
-    let next = twice(&|| search::ytm_post("next", json!({ "context": search::web_music(), "videoId": id, "isAudioOnly": true })))?;
-    let Some(browse) = find_in(&next, &|k, v| k == "browseId" && v.as_str().is_some_and(|s| s.starts_with("MPLY"))).and_then(Value::as_str) else { return Ok(Listed::default()) };
+    let browse = tab(id)?;
+    if browse.is_empty() {
+        return Ok(Listed::default());
+    }
     let app = json!({ "context": { "client": { "clientName": "ANDROID_MUSIC", "clientVersion": "7.21.50", "androidSdkVersion": 30, "hl": "en", "gl": "US" } }, "browseId": browse }).to_string();
     let head = [("Content-Type", "application/json"), ("User-Agent", "com.google.android.apps.youtube.music/7.21.50 (Linux; U; Android 11) gzip"), ("Origin", "https://music.youtube.com"), ("Referer", "https://music.youtube.com/")];
     let j = twice(&|| net::text("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", &head, Some(&app)).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())))?;
-    Ok(listed_of(&j))
+    Ok(listed_of(&search::answered(j)?))
 }
 
-/// YouTube Music's lyrics of an upload (EndVerse's forVideo): kept for the run once found — none, or no answer, asked
-/// again the next time. Not a video's id: none.
-pub fn for_video(id: &str) -> Listed {
-    static KEPT: OnceLock<Mutex<HashMap<String, Listed>>> = OnceLock::new();
-    if id.len() != 11 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
-        return Listed::default();
-    }
-    let kept = KEPT.get_or_init(Default::default);
-    if let Some(l) = kept.lock().unwrap().get(id) {
-        return l.clone();
-    }
-    let l = listed_now(id).unwrap_or_default();
-    if !l.lines.is_empty() || !l.plain.is_empty() {
-        let mut k = kept.lock().unwrap();
-        // ponytail: all of them let go at 200, not the oldest first (as lyrics.rs keeps songs' lyrics); a list in order when it matters
-        if k.len() >= 200 {
-            k.clear();
-        }
-        k.insert(id.to_string(), l.clone());
-    }
-    l
+/// YouTube Music's lyrics of an upload (EndVerse's forVideo): asked once a run (Asked); no answer (Err), asked again the next
+/// time.
+pub fn for_video(id: &str) -> Result<Listed, String> {
+    static ASKED: LazyLock<Asked<Listed>> = LazyLock::new(Default::default);
+    ASKED.ask(id, || listed_now(id))
 }
 
 /// The same recording's other upload (the page's twinOf): another "- Topic" one of the song — a single's and its
@@ -659,24 +726,16 @@ pub fn twin_of<'a>(v: &Yt, list: &'a [Yt], len: f64) -> Option<&'a Yt> {
     list.iter().find(|c| c.id != v.id && c.channel == v.channel && c.title == v.title && (c.dur - len).abs() <= 1.)
 }
 
-/// YouTube Music's lyrics of the upload that plays; none timed there, its twin's — one more lookup at most, and a twin
-/// with none there not asked again this run (the page's ytmOf) → the lyrics, and the upload they're of.
-pub fn listed_for(vid: &Yt, others: &[Yt], len: f64) -> (Listed, Yt) {
-    static NONE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    let none = NONE.get_or_init(Default::default);
+/// YouTube Music's lyrics of the upload that plays; none timed there, its twin's — one more lookup at most (the page's
+/// ytmOf) → the lyrics, and the upload they're of. No answer: Err.
+pub fn listed_for(vid: &Yt, others: &[Yt], len: f64) -> Result<(Listed, Yt), String> {
     let y = for_video(&vid.id);
-    if let Some(tw) = twin_of(vid, others, len).filter(|_| y.lines.is_empty()) {
-        if !none.lock().unwrap().contains(&tw.id) {
-            let z = for_video(&tw.id);
-            if z.lines.is_empty() && z.plain.is_empty() {
-                none.lock().unwrap().insert(tw.id.clone());
-            }
-            if !z.lines.is_empty() {
-                return (z, tw.clone());
-            }
+    if let Some(tw) = twin_of(vid, others, len).filter(|_| y.as_ref().map_or(true, |y| y.lines.is_empty())) {
+        if let Some(z) = for_video(&tw.id).ok().filter(|z| !z.lines.is_empty()) {
+            return Ok((z, tw.clone()));
         }
     }
-    (y, vid.clone())
+    y.map(|y| (y, vid.clone()))
 }
 
 // timed lines as LRC (the page's lrcOf)
@@ -915,7 +974,7 @@ pub fn pick(lyr: &Found, w: Option<Timed>, artist: &str, dur: f64, playing: f64,
         lyr = Found::none("no lyrics found");
     }
     if lyr.raw.is_empty() && w.is_none() {
-        w = alts.iter().take(2).find_map(|name| words(artist, name, dur).filter(|x| !off(&x.raw)));
+        w = alts.iter().take(2).find_map(|name| words(artist, name, dur, &Default::default()).filter(|x| !off(&x.raw)));
     }
     if let Some(x) = w.as_ref().filter(|_| !lyr.raw.is_empty()) {
         if search::same_script(&x.raw, &lyr.raw) && shared_phrases(&x.raw, &lyr.raw) < 0.2 {
@@ -943,6 +1002,21 @@ pub fn pick(lyr: &Found, w: Option<Timed>, artist: &str, dur: f64, playing: f64,
 mod tests {
     use super::*;
     use std::io::Write;
+
+    // the same question is asked once a run, its answer kept; no answer isn't one: asked again
+    #[test]
+    fn the_same_question_is_asked_once() {
+        let (a, n) = (Asked::<u32>::default(), std::cell::Cell::new(0));
+        let ask = |k: &str, r: Result<u32, &str>| {
+            a.ask(k, || {
+                n.set(n.get() + 1);
+                r.map_err(String::from)
+            })
+        };
+        assert_eq!((ask("a", Err("busy")), n.get()), (Err("busy".into()), 1));
+        assert_eq!((ask("a", Ok(7)), ask("a", Ok(8)), n.get()), (Ok(7), Ok(7), 2));
+        assert_eq!((ask("b", Ok(9)), n.get()), (Ok(9), 3));
+    }
 
     #[test]
     fn a_packed_krc_file_is_read_as_its_app_reads_it() {
@@ -1062,7 +1136,7 @@ mod tests {
         let p = listed_of(&json!({ "a": [{ "musicDescriptionShelfRenderer": { "description": { "runs": [{ "text": "One\n" }, { "text": "Two" }] } } }, { "text": "Source: Musixmatch" }] }));
         assert_eq!(p, Listed { lines: vec![], plain: "One\nTwo".into(), source: "Musixmatch".into() });
         assert_eq!(listed_of(&json!({ "contents": {} })), Listed::default());
-        assert_eq!(for_video("not an id"), Listed::default());
+        assert_eq!(for_video("not an id"), Ok(Listed::default()));
         // the twin: another "- Topic" upload of the same name and channel, at the length that plays
         let up = |id: &str, ch: &str, title: &str, dur: f64| Yt { id: id.into(), channel: ch.into(), title: title.into(), dur, ..Default::default() };
         let list = [up("a", "Them - Topic", "Song", 200.), up("b", "Them - Topic", "Song (Live)", 200.), up("c", "Them - Topic", "Song", 203.), up("d", "Them - Topic", "Song", 200.8)];

@@ -1,7 +1,7 @@
 // NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
 //! A moving AVIF (an image sequence) as a browser plays it, for the Pictures background: its frames' places and times
-//! from its sample table (mp4parse, Mozilla's), their AV1 decoded here (rav1d: in Rust, without assembly — nothing else
-//! to build it with), each turned from YUV to RGB as the file says (its matrix and range, as H.273 numbers them — an HDR
+//! from its sample table (mp4parse, Mozilla's), their AV1 decoded here (rav1d: in Rust, without assembly — on Linux with
+//! its own), each turned from YUV to RGB as the file says (its matrix and range, as H.273 numbers them — an HDR
 //! one's light brought within the screen's), its alpha track's frames laid in as their clear parts; round and round as
 //! its edit list says.
 
@@ -590,6 +590,19 @@ mod tests {
             assert!(near(im.get_pixel(4, 12), c) && im.get_pixel(28, 12)[3] < 8, "{k}: {:?} {:?}", im.get_pixel(4, 12), im.get_pixel(28, 12));
         }
         assert!(reel(&include_bytes!("../../../tests/pic.avif")[..].into(), MOST_SIDE).is_none());
+    }
+
+    // decoded by rav1d's own assembly (Linux's build) or by its plain Rust (the others'), the very same picture: every
+    // frame of a moving 1080p one as one number, that must be the same in every build
+    #[test]
+    fn every_frame_is_the_same_in_every_build() {
+        let b: Arc<[u8]> = include_bytes!("../../../tests/pic-moving-1080.avif")[..].into();
+        let (mut n, mut sum) = (0, 0u64);
+        for (im, _) in reel(&b, MOST_SIDE).expect("read").frames {
+            n += 1;
+            sum = im.as_raw().chunks_exact(8).fold(sum, |s, px| (s ^ u64::from_le_bytes(px.try_into().unwrap())).wrapping_mul(0x100_0000_01b3).rotate_left(5));
+        }
+        assert_eq!((n, sum), (48, 11608479158356114255));
     }
 
     // made: its first frame, its others to come; kept in the profile as it is, to move, and listed there

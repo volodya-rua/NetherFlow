@@ -3,20 +3,29 @@
 // playSongLink). The list is read on a thread of its own (bridge/read.rs: the page's bridgethemusic.js) and every song
 // lands at once, as the page lands them: Apple's and YouTube's as they are, the library's own where it has the song, the
 // rest waiting (q: ids) — those play anyway, by their name, artist and length (uploads.rs). A long list: its first 100
-// in at once, playable, then the rest. Every waiting song's cover comes from Apple's catalogue, in every list (one
-// question every 5 s: the page's prepPump); those on screen or coming up next are matched to their YouTube Music
-// entries at once (its matchPump), a list's first 200 too, and every other one in every list after them, one every 30 s
-// (the slow lane: a whole library over its hours, never fast enough for YouTube to limit this connection — the user's
-// word, 19 Dec: "from that moment it should load each and every song with everything needed"). What a list loading shows (its
-// loader, its card's bar): bridge/load.rs. Imported lists kept in sync: bridge_auto. A QR code read from a picture:
-// bridge/scan.rs; Everything from Spotify (the person's own download of their data): bridge/spotify.rs.
+// in at once, playable, then more of them as they come in.
+// No song of it is left out: the playlist has what the service lists, in its order, one that's in the list twice there
+// twice (placed), and what the service itself has no more is counted and told (gone_words). A list cut short — a page
+// that didn't come, the app closed half-way — is read again by itself till all of it is in (bridge_rest).
+// Every waiting song's cover comes from Apple's catalogue, in every list (one question every 5 s: the page's prepPump).
+// Its YouTube Music entry is looked up ahead, those on the screen or coming up next first, then every other one in every
+// list (the user's word, 19 Dec: "from that moment it should load each and every song with everything needed") — with few
+// requests, each answering for as many of them as it can (bridge/many.rs), and never more than YouTube lets one home ask
+// (net.rs's in_turn: 260 in any hour, kept between runs), so it never refuses this connection for it. What a list
+// loading shows (its loader, its card's bar): bridge/load.rs. Imported lists kept in sync: bridge_auto. A QR code
+// read from a picture: bridge/scan.rs; Everything from Spotify (the person's own download of their data):
+// bridge/spotify.rs.
 mod load;
+mod many;
+pub(crate) mod more;
 mod read;
 pub(crate) mod cam;
 pub(crate) mod scan;
 mod spotify;
+pub(crate) use more::plain;
 pub(crate) use scan::para; // (a dialog's words, .consent p: the voice questions and the share sheet's too)
 use crate::model::Track;
+use crate::eq::grouped;
 use crate::pages::{field_look, link};
 use crate::screen::Cx;
 use crate::search::{self, clean, words, Yt};
@@ -25,6 +34,7 @@ use crate::{icons, net, uploads, App, View};
 use eframe::egui::{self, pos2, vec2, Align2, Rect, Stroke, StrokeKind};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// What a press of this part's does: Act::Bridge(..) in a screen's `acts`, done in bridge_act.
@@ -44,44 +54,59 @@ pub enum Act {
     Link(String),
     /// A playlist an earlier version cut short: Finish import pressed (its link: the rest of its songs in — bridge_left).
     Finish(String),
+    /// A playlist file, opened or dropped (bridge/more.rs).
+    More(more::Do),
 }
 
 /// What its threads say back, taken in bridge_msg.
 pub enum Msg {
-    /// A step of a list's reading: its import (by its link's key), how much was asked (100, 500 — or 0: all of it), what came.
-    Read(String, usize, Result<read::List, String>),
+    /// A list read: its import (by its link's key), whether it's only its songs so far (a long one's, the rest still
+    /// coming), what came.
+    Read(String, bool, Result<(Vec<Row>, read::List), String>),
     /// A song's link looked up: the song (Err: why not; "list" — it's a list's, imported then).
     Song(String, Result<Track, String>),
     /// Spotify's short link typed in Search, read: the search's number, the link, and its song (None: a list's, or no answer).
     Short(u64, String, Option<Track>),
-    /// The matcher: a waiting song, and its YouTube Music entry (None: nothing fits; Err: no answer).
-    Match(String, Result<Option<Track>, String>),
+    /// The lookups: what one brought (many.rs).
+    Many(many::Got),
     /// A waiting song's cover from Apple's catalogue ("": Apple hasn't the song), for the list it was asked for.
     Cover(String, String, Result<String, String>),
     /// A list read only in part: read again now, by itself.
     Again(String),
-    /// A pause is over: the matcher and the covers look again.
+    /// A pause is over: the lookups and the covers look again.
     Wake,
     /// Time the imported playlists were looked after (20 s after the start, then every hour: bridge_auto).
     Auto,
     Scan(scan::Got),
     Spot(spotify::Got),
+    More(more::Got),
+    /// An Act from a thread of its own (the file box's).
+    Act(Act),
 }
 
 // an import going on: its link, its playlist (once it has one), and what it has done so far; auto: started by the pass
 // that looks after the imported playlists (the next one read when it's done), sync: only what's new in it taken;
 // moving: one of Everything from Spotify's albums (the next when it's done)
+#[derive(Default)]
 struct Run {
     link: String,
     p: Option<String>,
     again: bool,
     quiet: bool,
     opened: bool,
-    head_in: bool,
-    before: HashSet<String>,
     auto: bool,
     sync: bool,
     moving: bool,
+    /// The library's own songs, read once for all of its pieces.
+    own: Option<Own>,
+}
+
+/// A list's songs put in its playlist (bridge_fill): those waiting for their lookup, how many of the list are in, how
+/// many of those came now.
+struct Filled {
+    waiting: Vec<String>,
+    all: usize,
+    new: usize,
 }
 
 /// What it remembers while the app runs: App.bridge.
@@ -93,15 +118,20 @@ pub struct State {
     focus: bool,
     drawn: f64,
     runs: HashMap<String, Run>,
-    /// Each imported playlist's own record, by its id: its link, its covers being got ({ miss }), its rest to come —
-    /// kept as netherflow.bridge.lists (the library's own record keeps a list's songs only).
+    /// Each imported playlist's own record, by its id: its link, what the list held as last read (seen: mark) and when
+    /// (synced), whether it's cut short and how often its rest was asked for (cut, rest), its covers being got
+    /// ({ miss }) — kept as netherflow.bridge.lists (the library's own record keeps a list's songs only).
     kept: serde_json::Map<String, Value>,
-    // the matcher: songs on screen or next (the latest first), a short list's every song, those tried, at work, its pause
-    want: Vec<String>,
-    bulk: VecDeque<String>,
-    slow: VecDeque<String>,
-    slow_at: f64,
+    // the lookups (many.rs): what they know; the songs on the screen or next, the latest last, and those with no more to
+    // ask for in this run; whether the songs waiting are to be told again, all of them are looked up yet, there's nothing
+    // to ask now; how many are left; at work, their pause
+    plan: Arc<Mutex<many::Plan>>,
+    want: Vec<Track>,
     tried: HashSet<String>,
+    stale: bool,
+    all: bool,
+    idle: bool,
+    left: usize,
     // (songs YouTube Music has nothing for, and those Apple has no cover of: not asked again — kept between runs)
     nofit: HashSet<String>,
     nocover: HashSet<String>,
@@ -126,12 +156,23 @@ pub struct State {
     spot: spotify::Spot,
     /// The loader on the list open (bridge/load.rs).
     loader: Option<load::Loader>,
+    /// The links of a paste still to be imported (bridge/more.rs); a song's being looked up, and when the next may go.
+    links: VecDeque<String>,
+    linking: bool,
+    link_at: f64,
+    /// Several lists being put in at once (more_in): the library's songs, looked at once for all of them.
+    own: Option<Own>,
 }
 
 // ---------- a song in a list ----------
 
 fn pending(t: &Track) -> bool {
     t.id.starts_with("q:")
+}
+
+// what a lookup needs of a song
+fn bare(t: &Track) -> Track {
+    Track { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), dur: t.dur, ..Default::default() }
 }
 
 /// Liked songs' own record among the imported lists' (`kept`): its covers being got, as the page's library.likedPrep.
@@ -149,10 +190,10 @@ fn prep_gap() -> f64 {
     *GAP.get_or_init(|| std::env::var("NETHERFLOW_PREP_GAP").ok().and_then(|s| s.parse().ok()).filter(|s: &f64| *s > 0.).unwrap_or(5.))
 }
 
-// the slow lane's pace: seconds between two of its songs matched (the tests' NETHERFLOW_SLOW_GAP)
-fn slow_gap() -> f64 {
+// a list cut short: seconds till its rest is asked for again, twice as long each time (the tests' NETHERFLOW_REST_GAP)
+fn rest_gap() -> f64 {
     static GAP: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *GAP.get_or_init(|| std::env::var("NETHERFLOW_SLOW_GAP").ok().and_then(|s| s.parse().ok()).filter(|s: &f64| *s > 0.).unwrap_or(30.))
+    *GAP.get_or_init(|| std::env::var("NETHERFLOW_REST_GAP").ok().and_then(|s| s.parse().ok()).filter(|s: &f64| *s > 0.).unwrap_or(30.))
 }
 
 // a kept list of ids, as a set (at most 8,000 kept)
@@ -175,28 +216,153 @@ fn song_key(title: &str, artist: &str) -> String {
 /// Whether a catalogue's song is the one a list names (the page's fitsSong): its name (or the name with more after it),
 /// its first artist, its length within 8 s, and the same version — a remix for a remix, never a cover.
 fn fits_song(title: &str, artist: &str, dur: f64, s: &Track) -> bool {
+    if s.dur != 0. && dur != 0. && (dur - s.dur).abs() > 8. {
+        return false; // (first: the names of most needn't be read)
+    }
     let (a, b, who) = (words(&clean(title)).join(" "), words(&clean(&s.title)).join(" "), first_artist(&s.artist));
     let (vw, sw): (Vec<String>, HashSet<String>) = (words(title), words(&s.title).into_iter().collect());
     !a.is_empty()
         && (a == b || a.starts_with(&format!("{b} ")) || b.starts_with(&format!("{a} ")))
-        && (who.is_empty() || words(artist).join(" ").contains(&who))
-        && (s.dur == 0. || dur == 0. || (dur - s.dur).abs() <= 8.)
+        && (who.is_empty() || format!(" {} ", words(artist).join(" ")).contains(&format!(" {who} ")))
         && !uploads::versions_of(&s.title).iter().any(|w| !vw.contains(w))
         && !vw.iter().any(|w| uploads::other_word(w) && !sw.contains(w))
         && !(uploads::said_other(title) && !uploads::said_other(&s.title))
 }
 
-/// A song not matched yet (the page's pendingTrack): its id from its name, artist and length; a long Spotify list's
-/// cover on it, straight from Spotify's own picture host (Legal: only on songs imported, never kept on disk).
+/// A song not matched yet (the page's pendingTrack): its id from its name, artist and length; a Spotify song's cover on
+/// it, straight from Spotify's own picture host (Legal: only on songs imported, never kept on disk), an Apple music
+/// video's from Apple's.
 fn pending_track(s: &read::Song) -> Track {
     let spotify = s.art.strip_prefix("https://i.scdn.co/image/").is_some_and(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
-    Track { id: read::pending_id(&s.title, &s.artist, s.dur), title: s.title.clone(), artist: s.artist.clone(), album: s.album.clone(), dur: s.dur as f64, art: if spotify { s.art.clone() } else { String::new() }, ..Default::default() }
+    let apple = s.art.strip_prefix("https://").and_then(|x| x.split('/').next()).is_some_and(|h| h.ends_with(".mzstatic.com"));
+    Track { id: read::pending_id(&s.title, &s.artist, s.dur), title: s.title.clone(), artist: s.artist.clone(), album: s.album.clone(), dur: s.dur as f64, art: if spotify || apple { s.art.clone() } else { String::new() }, ..Default::default() }
+}
+
+/// What a song of a list is known by from one read of it to the next: "=" and its upload's id, Apple's, or its own (by
+/// its name, artist and length: the track's that waits for it). (An earlier version's, without the "=", is its songKey's.)
+fn mark(s: &read::Song, waits: &Track) -> String {
+    format!("={}", [s.yt.as_str(), s.apple.as_str(), &waits.id[2..]].into_iter().find(|x| !x.is_empty()).unwrap_or_default())
+}
+
+/// A song of a list as the app has it: its mark, its name's key (song_key), its track as its service describes it (Apple's
+/// and YouTube's say enough), and the one that waits for its look-up. Made on the thread that read the list: ten thousand
+/// of them are too long for a frame.
+pub struct Row {
+    mark: String,
+    key: String,
+    is: Option<Track>,
+    waits: Track,
+}
+
+// ponytail: Apple's songs taken as its pages describe them; the page's lookup of those without a cover or a preview isn't
+// made (one without a cover waits, as any other song)
+fn rows(l: &read::List) -> Vec<Row> {
+    let is = |s: &read::Song| match () {
+        _ if !s.apple.is_empty() && (!s.art.is_empty() || s.apple.starts_with("au:")) => Some(apple_track(s)),
+        _ if !s.yt.is_empty() => Some(search::ytm_track(&Yt { id: s.yt.clone(), title: s.title.clone(), artist: s.artist.clone(), album: s.album.clone(), dur: s.dur as f64, art: format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", s.yt), ..Default::default() })),
+        _ => None,
+    };
+    l.tracks.iter().map(|s| (s, pending_track(s))).map(|(s, waits)| Row { mark: mark(s, &waits), key: song_key(&s.title, &s.artist), is: is(s), waits }).collect()
+}
+
+/// Where a song of a list just read goes in its playlist: it's there already (its place), it's new (after how many of the
+/// songs there), or it was taken out here since the list's last read, and stays out.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Put {
+    Was(usize),
+    New(usize),
+    Out,
+}
+
+/// A list's songs, each put in the playlist that has `base`: found there by one of the ids it can have here, else by its
+/// name, artist and length — each song there taken once, so one that's in the list twice is there twice — else new,
+/// right after the one before it in the list (`end`: after all of them). A row: its ids, the song as the list has it,
+/// whether the list had it at its last read.
+fn placed(base: &[Track], rows: &[(Vec<String>, Track, bool)], end: bool) -> Vec<Put> {
+    let first = |t: &str| words(&clean(t)).into_iter().next().unwrap_or_default();
+    let mut free: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    for (i, t) in base.iter().enumerate() {
+        free.entry(&t.id).or_default().push_back(i);
+    }
+    let mut at: Vec<Option<usize>> = rows.iter().map(|(ids, ..)| ids.iter().find_map(|id| free.get_mut(id.as_str())?.pop_front())).collect();
+    // (the rest by their names — matched since under YouTube Music's own, or the service writes them another way now —:
+    // the very name first, then one that fits)
+    let mut rest: Vec<usize> = free.into_values().flatten().collect();
+    rest.sort_unstable();
+    let mut left: HashMap<String, Vec<usize>> = HashMap::new();
+    for i in rest {
+        left.entry(first(&base[i].title)).or_default().push(i);
+    }
+    if !left.is_empty() {
+        for ((_, s, _), a) in rows.iter().zip(&mut at).filter(|(_, a)| a.is_none()) {
+            let Some(l) = left.get_mut(&first(&s.title)) else { continue };
+            let fits = |i: &usize| fits_song(&base[*i].title, &base[*i].artist, base[*i].dur, s);
+            let k = l.iter().position(|i| fits(i) && words(&base[*i].title) == words(&s.title)).or_else(|| l.iter().position(fits));
+            *a = k.map(|k| l.remove(k));
+        }
+    }
+    let mut here = if end { base.len() } else { 0 };
+    (rows.iter().zip(at))
+        .map(|((.., had), a)| match a {
+            Some(i) => {
+                here = if end { here } else { i + 1 };
+                Put::Was(i)
+            }
+            None if *had => Put::Out,
+            None => Put::New(here),
+        })
+        .collect()
+}
+
+/// The library's own songs by their names (song_key), for an import's: one it has already is that one.
+struct Own(HashMap<String, Vec<Track>>);
+
+impl Own {
+    fn of(lib: &crate::library::Library) -> Self {
+        let mut m: HashMap<String, Vec<Track>> = HashMap::new();
+        for t in lib.liked.iter().chain(lib.playlists.iter().flat_map(|x| &x.tracks)).filter(|t| !pending(t) && t.ep.is_empty()) {
+            m.entry(song_key(&t.title, &t.artist)).or_default().push(t.clone());
+        }
+        Own(m)
+    }
+
+    /// The library's own for `t` (`key`: its song_key) — that very version of it (fits_song) —, else `t`.
+    fn or(&self, key: &str, t: Track) -> Track {
+        self.0.get(key).and_then(|l| l.iter().find(|h| fits_song(&h.title, &h.artist, h.dur, &t))).cloned().unwrap_or(t)
+    }
+}
+
+/// The song `s` waits for, if it's among `l` already found: that very version of it, by that artist.
+fn own_of<'a>(mut l: impl Iterator<Item = &'a Track>, s: &Track) -> Option<&'a Track> {
+    let key = song_key(&s.title, &s.artist);
+    // (its name's first word looked for in each name first: a library's thousands needn't all be read closer)
+    let first = key.split([' ', '|']).next().unwrap_or("").as_bytes();
+    let has = |t: &Track| !t.title.is_ascii() || !first.is_empty() && t.title.as_bytes().windows(first.len()).any(|w| w.eq_ignore_ascii_case(first));
+    l.find(|t| !pending(t) && t.ep.is_empty() && has(t) && fits_song(&t.title, &t.artist, t.dur, s) && song_key(&t.title, &t.artist) == key)
+}
+
+/// What a list names that didn't come in, and why: " | the other 222 are gone from YouTube", " | the other 3: Daily talk
+/// (not a song), 2 gone from Spotify". (read.rs's gone: "" for one the service has no name of any more.)
+fn gone_words(gone: &[String], from: &str) -> String {
+    let named: Vec<&str> = gone.iter().map(String::as_str).filter(|g| !g.is_empty()).collect();
+    let (n, all) = (grouped(gone.len() - named.len()), grouped(gone.len()));
+    let mut l: Vec<String> = named.iter().take(3).map(|g| g.to_string()).collect();
+    l.extend((named.len() > 3).then(|| format!("{} more", named.len() - 3)));
+    match (gone.len(), named.len()) {
+        (0, _) => String::new(),
+        (1, 0) => format!(" | the other one is gone from {from}"),
+        (_, 0) => format!(" | the other {n} are gone from {from}"),
+        _ => {
+            l.extend((gone.len() > named.len()).then(|| format!("{n} gone from {from}")));
+            format!(" | the other {all}: {}", l.join(", "))
+        }
+    }
 }
 
 /// An Apple song as Apple's pages describe it (its cover, album, preview, genre, track and disc number), not looked up
 /// again.
 fn apple_track(s: &read::Song) -> Track {
-    Track { id: s.apple.clone(), title: s.title.clone(), artist: s.artist.clone(), album: s.album.clone(), dur: s.dur as f64, art: s.art.clone(), preview: s.preview.clone(), genre: s.genre.clone(), no: s.no, disc: s.disc, ..Default::default() }
+    Track { no_save: s.apple.starts_with("au:"), id: s.apple.clone(), title: s.title.clone(), artist: s.artist.clone(), album: s.album.clone(), dur: s.dur as f64, art: s.art.clone(), preview: s.preview.clone(), genre: s.genre.clone(), no: s.no, disc: s.disc, ..Default::default() }
 }
 
 /// A YouTube song's link (the page's playLink): the song as YouTube Music has it. A music video, or anyone's upload
@@ -227,7 +393,7 @@ pub(crate) fn song_of_link(link: &str) -> Result<Track, String> {
             search::asked();
             itunes("lookup", &[("id", &id), ("country", &cc)]).ok().and_then(|l| l.iter().find_map(itunes_song)).ok_or_else(|| APPLE.to_string())
         }
-        None => match read::read(link, 1, false) {
+        None => match read::read(link, false, &mut |_| false) {
             Ok(pl) if pl.song && pl.tracks.first().is_some_and(|t| !t.title.is_empty()) => Ok(pending_track(&pl.tracks[0])),
             Ok(pl) if !pl.tracks.is_empty() => Err("list".into()),
             _ => Err("Couldn't open that song: Spotify didn't answer".into()),
@@ -262,7 +428,11 @@ fn cover_find(t: &Track) -> Result<String, String> {
 // what a failed read says, as the page says it: so a person can do something about it
 fn read_error(m: &str) -> String {
     let low = m.to_lowercase();
-    if ["fetch failed", "failed to fetch", "timeout", "network", "enotfound", "econn", "eai_again"].iter().any(|x| low.contains(x)) {
+    if m == "empty" {
+        "That playlist looks empty (or private)".into()
+    } else if low.contains("429") {
+        "Too many lists read just now: try again in a minute".into()
+    } else if ["fetch failed", "failed to fetch", "timeout", "network", "enotfound", "econn", "eai_again"].iter().any(|x| low.contains(x)) {
         "Couldn't connect: check your internet".into()
     } else if low.contains("page changed") || low.contains("unreadable") || m == "not a playlist link" || m.is_empty() {
         "Couldn't read that playlist: it may be private".into()
@@ -271,10 +441,20 @@ fn read_error(m: &str) -> String {
     }
 }
 
+// a list of YouTube's: read again by itself only while YouTube has room for it (net::room)
+fn of_youtube(link: &str) -> bool {
+    link.contains("youtube.com/")
+}
+
 // a link of the app's own page (the page's SHARE_LINK): a list shared from NetherFlow, a song's own, one made together,
 // a Listen together session's — people.rs reads them
 fn ours(link: &str) -> bool {
-    crate::people::share::after_hash(link).is_some()
+    crate::links::own(link).is_some()
+}
+
+/// The one in what was typed or pasted: opened, never asked for — a friend's name and code are in it.
+pub fn own_link(term: &str) -> Option<String> {
+    Some(read::link_in(term)).filter(|l| ours(l))
 }
 
 // an imported list's record, read back (the store, or the current app's): one that isn't an object isn't one, and its
@@ -376,8 +556,11 @@ impl App {
             }
             Act::Import(link) => {
                 self.bridge.q = link.clone();
-                self.bridge_import(&link, false);
+                if !self.more_text(&link) {
+                    self.bridge_import(&link, false);
+                }
             }
+            Act::More(d) => self.more_act(d),
             Act::Auto => self.bridge_auto(),
             Act::Scan(d) => self.scan_do(d),
             Act::Spot(d) => self.spot_do(d),
@@ -390,13 +573,13 @@ impl App {
 
     pub fn bridge_msg(&mut self, m: Msg) {
         match m {
-            Msg::Read(key, first, r) => {
+            Msg::Read(key, part, r) => {
                 let q = read::query_kept(); // (Spotify's query id, learnt from its player: kept, its 4 MB not read again)
                 if !q.is_empty() && q != self.store.get("netherflow.bridge.spotifyQuery") {
                     self.store.set("netherflow.bridge.spotifyQuery", q);
                 }
                 let (auto, moving) = self.bridge.runs.get(&key).map_or((false, false), |r| (r.auto, r.moving));
-                self.bridge_read(key.clone(), first, r);
+                self.bridge_read(key.clone(), part, r);
                 if !self.bridge.runs.contains_key(&key) {
                     // (that one done: the next, one at a time)
                     if auto {
@@ -405,9 +588,12 @@ impl App {
                     if moving {
                         self.spot_album_in();
                     }
+                    self.more_next();
                 }
             }
             Msg::Scan(g) => self.scan_got(g),
+            Msg::More(g) => self.more_got(g),
+            Msg::Act(a) => self.bridge_act(&self.ctx.clone(), a),
             Msg::Spot(g) => self.spot_got(g),
             Msg::Song(link, r) => match r {
                 Ok(t) => {
@@ -415,8 +601,12 @@ impl App {
                         self.bridge.shared.insert(t.id.clone()); // (a YouTube song's link: its cover, no lyrics)
                     }
                     if let Some(t) = self.pl.play_list(&[t], 0) {
-                        (self.page, self.menu, self.from) = (None, None, None);
+                        (self.menu, self.from) = (None, None);
+                        if !crate::phone::on() {
+                            self.page = None; // (a phone's stays under its player — people_read)
+                        }
                         self.start(t, 0.);
+                        self.phone.open = crate::phone::on() && self.open_player(); // (what the link opened: a phone's player, up over the page)
                     }
                 }
                 Err(e) if e == "list" => self.bridge_import(&link, false),
@@ -436,26 +626,28 @@ impl App {
                     None => self.finder.stat = link_words(&link).map_or(String::new(), |w| w[0].into()),
                 }
             }
-            Msg::Match(id, r) => {
-                self.bridge.live = self.bridge.live.saturating_sub(1);
-                match r {
-                    Ok(m) => {
-                        self.bridge.misses = 0;
-                        match m {
-                            Some(m) => self.bridge_place(&id, m),
-                            None => self.bridge_none(false, id),
-                        }
-                    }
-                    // (YouTube Music not answering: tried again later, a longer pause after three in a row)
-                    Err(e) => {
-                        self.bridge.tried.remove(&id);
-                        self.bridge.bulk.push_back(id);
-                        self.bridge.misses += 1;
-                        if self.bridge.misses >= 3 || e == net::LIMITED {
-                            self.bridge.wait = self.t + 600f64.min(15. * 2f64.powi(self.bridge.misses.saturating_sub(3) as i32));
+            Msg::Many(g) => {
+                let b = &mut self.bridge;
+                (b.live, b.left, b.idle) = (b.live.saturating_sub(1), g.left, g.how == many::How::Nothing);
+                b.want.retain(|t| !g.over.contains(&t.id));
+                b.tried.extend(g.over);
+                match g.how {
+                    many::How::Asked => b.misses = 0,
+                    many::How::Nothing => {}
+                    many::How::Later(s) => b.wait = self.t + s.min(600.),
+                    // (no answer: asked again — after a longer pause each time from the third in a row on)
+                    many::How::Failed(_) => {
+                        b.misses += 1;
+                        if b.misses >= 3 {
+                            b.wait = self.t + 600f64.min(15. * 2f64.powi(b.misses as i32 - 3));
                         }
                     }
                 }
+                if let Some(id) = g.none {
+                    self.bridge_none(false, id); // (not there: it stays in its list, and is looked for wider when it's played — uploads.rs)
+                }
+                self.bridge_place(g.found);
+                self.keep_pace(); // (YouTube's pace, kept between runs)
                 self.bridge_match();
             }
             Msg::Cover(list, id, r) => {
@@ -489,21 +681,30 @@ impl App {
                 }
                 self.bridge_prep();
             }
+            // (no connection, or YouTube resting: looked at again in a while)
+            Msg::Again(link) if !net::on() => self.bridge_again(link, 300.),
+            Msg::Again(link) if of_youtube(&link) && !net::room() => {
+                net::leave_room();
+                self.bridge_again(link, 300.);
+            }
             Msg::Again(link) => self.bridge_import(&link, true),
             Msg::Wake => {
                 self.bridge.woke = 0.;
                 self.bridge_match();
                 self.bridge_prep();
+                self.more_link();
             }
             Msg::Auto => self.bridge_auto(),
         }
     }
 
-    /// A song starts: the matcher steps aside a few seconds (its own search goes first), and the imported songs coming
-    /// up next are matched now, so they start at once (the page's wantNext).
+    /// A song starts: the lookups step aside a few seconds (its own search goes first), and the imported songs coming up
+    /// next — those that really play next: shuffling, its own order — are looked up first, so they start at once (the
+    /// page's wantNext).
     pub fn bridge_song(&mut self, _t: &Track, _at: f64) {
         self.bridge.hold = self.t + 6.;
-        let next: Vec<String> = self.pl.queue.iter().skip(self.pl.qi + 1).take(25).filter(|x| pending(x)).map(|x| x.id.clone()).collect();
+        let next = if self.pl.shuffling() { self.pl.shuffle_order(10) } else { self.pl.queue.iter().skip(self.pl.qi + 1).take(10).cloned().collect() };
+        let next: Vec<Track> = self.pl.up_next.iter().chain(&next).take(10).filter(|x| pending(x)).map(bare).collect();
         if !next.is_empty() {
             self.bridge_want(next.into_iter().rev().collect());
         }
@@ -536,6 +737,7 @@ impl App {
             "importpage" => Act::Page,
             "import" => Act::Import(arg.to_string()),
             "importauto" => Act::Auto,
+            "importfile" => Act::More(more::Do::Files(arg.split('|').map(Into::into).collect())),
             "importfinish" => match &self.page {
                 Some(View::Playlist(id)) => self.bridge_finish(id)?.1,
                 _ => return None,
@@ -558,7 +760,7 @@ impl App {
         let b = &self.bridge;
         let mut out = Vec::new();
         if !(b.stat.is_empty() && b.last.is_empty() && b.runs.is_empty() && b.matched == 0) {
-            out.push(format!("   bridge stat {} | reading {} | waiting {} | matched {} | covers {} | slow {}", b.stat, b.runs.len(), b.want.len() + b.bulk.len(), b.matched, b.covers, b.slow.len()));
+            out.push(format!("   bridge stat {} | reading {} | waiting {} | matched {} | covers {}", b.stat, b.runs.len(), b.left, b.matched, b.covers));
         }
         if !b.last.is_empty() {
             out.push(format!("   {}", b.last));
@@ -591,7 +793,9 @@ impl App {
     /// A playlist made from a list of the internet's (Explore's Save to Library: the page's p.src): its link kept as an
     /// import's — read again by Kept in sync, and filled again when that link is imported.
     pub fn bridge_source(&mut self, id: &str, link: &str) {
-        self.bridge.kept.entry(id.to_string()).or_insert_with(|| json!({}))["src"] = json!(link);
+        let seen: Vec<String> = self.lib.playlist(id).map_or(Vec::new(), |l| l.tracks.iter().map(|t| format!("={}", t.id.trim_start_matches("yt:").trim_start_matches("q:"))).collect());
+        let rec = self.bridge.kept.entry(id.to_string()).or_insert_with(|| json!({}));
+        (rec["src"], rec["seen"]) = (json!(link), json!(seen)); // (all of it is there: what's taken out from now on stays out)
         self.bridge_keep();
     }
 
@@ -607,7 +811,7 @@ impl App {
 
     /// A playlist (or album) imported from its link (the page's importPlaylistNow): imported from it before — into
     /// that one again, the songs it lacks; someone waiting — a long list's first 100 at once, its first 500 a moment
-    /// after, the rest read meanwhile. quiet: by itself, in the background (a list the service stopped sending).
+    /// after, then more as they're read. quiet: by itself, in the background (a list the service stopped sending).
     fn bridge_import(&mut self, link: &str, quiet: bool) {
         self.bridge_import_as(link, quiet, !quiet);
     }
@@ -647,7 +851,6 @@ impl App {
             return; // (its rest read again by itself, but the playlist is gone: not made again)
         }
         let (again, mut opened) = (p.is_some(), false);
-        let before: HashSet<String> = p.as_ref().and_then(|id| self.lib.playlist(id)).map_or(HashSet::new(), |l| l.tracks.iter().map(|t| song_key(&t.title, &t.artist)).collect());
         if let (Some(id), false) = (&p, quiet) {
             // (imported before: it's there already, all of it — open at once, the list read meanwhile for what's new)
             opened = true;
@@ -658,146 +861,134 @@ impl App {
         } else {
             self.bridge_say(quiet, "Reading the playlist…".into());
         }
-        self.bridge.runs.insert(key.clone(), Run { link: link.clone(), p, again, quiet, opened, head_in: false, before, auto: false, sync: false, moving: false });
+        self.bridge.runs.insert(key.clone(), Run { link: link.clone(), p, again, quiet, opened, ..Default::default() });
         let (tx, ctx, heads) = (self.tx.clone(), self.ctx.clone(), !quiet && !again);
         std::thread::spawn(move || {
-            for first in if heads { vec![100, 500, 0] } else { vec![0] } {
-                let r = read::read(&link, first, quiet);
-                let on = first > 0 && r.as_ref().is_ok_and(|l| l.more);
-                let _ = tx.send(crate::Msg::Bridge(Msg::Read(key.clone(), first, r)));
+            let send = |part, r: Result<read::List, String>| {
+                let _ = tx.send(crate::Msg::Bridge(Msg::Read(key.clone(), part, r.map(|l| (rows(&l), l)))));
                 ctx.request_repaint();
-                if !on {
-                    break;
+            };
+            let mut tell = |l: &read::List| {
+                if heads {
+                    send(true, Ok(l.clone()));
                 }
-            }
+                true
+            };
+            let mut go = || read::read(&link, quiet, &mut tell);
+            let r = if quiet { net::behind(go) } else { go() };
+            send(false, r);
         });
     }
 
-    // a step of a list's reading, come back
-    fn bridge_read(&mut self, key: String, first: usize, r: Result<read::List, String>) {
+    // a list read, or as much of it as has come (part: a long one's songs so far, the rest on its way)
+    fn bridge_read(&mut self, key: String, part: bool, r: Result<(Vec<Row>, read::List), String>) {
         let Some(run) = self.bridge.runs.get(&key) else { return };
-        let (quiet, again) = (run.quiet, run.again);
+        let (quiet, had) = (run.quiet, run.p.as_ref().and_then(|id| self.lib.playlist(id)).map_or(0, |l| l.tracks.len()));
         // (the service's own name for it, as it's said and as the playlist's: on one line, 80 letters at most)
-        let r = r.map(|mut pl| {
+        let r = r.map(|(rows, mut pl)| {
             pl.name = pl.name.chars().filter(|c| !c.is_control()).take(80).collect::<String>().trim().into();
-            pl
+            (rows, pl)
         });
-        let pl = match r {
-            // (a long list's first 100, then its first 500: in at once, playable, the rest on its way)
-            Ok(pl) if first > 0 && pl.more => {
-                let had = again || run.head_in;
-                if !pl.tracks.is_empty() && self.bridge_fill(&key, &pl, had).is_some() {
-                    let run = self.bridge.runs.get_mut(&key).unwrap();
-                    run.head_in = true;
-                    let open = !std::mem::replace(&mut run.opened, true);
-                    let id = run.p.clone().unwrap_or_default();
-                    if open {
-                        let ctx = self.ctx.clone();
-                        self.act(&ctx, crate::Act::Open(View::Playlist(id)));
-                    }
-                    self.bridge_say(quiet, format!("{}: {} songs ready to play | the rest on its way", pl.name, pl.tracks.len()));
+        let r = match r {
+            // (a long list's first 100, its first 500, then twice as many each time: in at once, playable, the rest on its way)
+            Ok((rows, pl)) if part => {
+                let Some(id) = (if pl.tracks.is_empty() { None } else { self.bridge_fill(&key, &pl, rows, true, false) }).and_then(|_| self.bridge.runs.get(&key)?.p.clone()) else { return };
+                // (a short list's: all its songs are in, only their covers and albums to come. Else cut short till all of it
+                // is in: the app closed now, the rest comes at its next start)
+                let whole = pl.all > 0 && pl.tracks.len() + pl.gone.len() >= pl.all;
+                if !whole {
+                    self.bridge.kept[&id]["cut"] = json!(true);
+                    self.bridge_keep();
                 }
+                if !self.bridge.runs.get_mut(&key).is_none_or(|r| std::mem::replace(&mut r.opened, true)) {
+                    let ctx = self.ctx.clone();
+                    self.act(&ctx, crate::Act::Open(View::Playlist(id)));
+                }
+                let of = if pl.all > 0 { format!(" of {}", grouped(pl.all)) } else { String::new() };
+                if had < 500 {
+                    self.bridge_say(quiet, format!("{}: {}{of} songs ready to play{}", pl.name, grouped(pl.tracks.len()), if whole { "" } else { " | the rest on its way" }));
+                } // (those after: its loader's number grows — bridge/load.rs)
                 return;
             }
-            Ok(pl) => pl,
+            Ok((_, pl)) if pl.tracks.is_empty() => Err("empty".to_string()),
+            r => r,
+        };
+        let cut = |b: &State, id: &str| b.kept.get(id).is_some_and(|r| r["cut"] == true);
+        let (rows, pl) = match r {
+            Ok(x) => x,
             Err(e) => {
                 let run = self.bridge.runs.remove(&key).unwrap();
-                // (its first songs in already: kept, and the rest read again by itself, a little later each time)
-                if let Some(l) = run.p.as_ref().filter(|_| run.head_in).and_then(|id| self.lib.playlist(id)) {
-                    let words = format!("{}: {} songs in. The rest comes in a moment", l.name, l.tracks.len());
-                    let id = l.id.clone();
+                // (some of its songs in already: kept, and the rest read again by itself, a little later each time)
+                if let Some(l) = run.p.as_ref().filter(|id| cut(&self.bridge, id)).and_then(|id| self.lib.playlist(id)) {
+                    let (id, words) = (l.id.clone(), format!("{}: {} songs are in | the rest comes by itself", l.name, grouped(l.tracks.len())));
                     self.bridge_rest(&id, &run.link);
                     return self.bridge_say(quiet, words);
                 }
                 return self.bridge_say(quiet, read_error(&e));
             }
         };
-        let run = self.bridge.runs.remove(&key).unwrap();
         // (a Spotify short link to a song: it plays)
-        if pl.song && pl.tracks.first().is_some_and(|t| !t.title.is_empty()) {
+        if pl.song && !pl.tracks[0].title.is_empty() {
+            let run = self.bridge.runs.remove(&key).unwrap();
             if !quiet {
                 self.bridge_say(false, "Opening the song…".into());
-                let _ = self.tx.send(crate::Msg::Bridge(Msg::Song(run.link.clone(), Ok(pending_track(&pl.tracks[0])))));
+                let _ = self.tx.send(crate::Msg::Bridge(Msg::Song(run.link, Ok(pending_track(&pl.tracks[0])))));
             }
             return;
         }
-        if pl.tracks.is_empty() {
-            return self.bridge_say(quiet, "That playlist looks empty (or private)".into());
-        }
-        // (the list read now, all of it: what it holds, kept to tell what's new in it next time — kept in sync, only
-        // what it didn't hold then is taken: a song taken out here stays out)
-        let seen: Vec<String> = pl.tracks.iter().map(|s| read::hash36(&song_key(&s.title, &s.artist))).collect();
-        let mut pl = pl;
-        if let Some(id) = run.p.clone().filter(|_| run.sync) {
-            let rec = self.bridge.kept.entry(id).or_insert_with(|| json!({}));
-            // (none kept yet: from now on)
-            let had: HashSet<String> = rec["seen"].as_array().map_or_else(|| seen.iter().cloned().collect(), |a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect());
-            let mut i = 0;
-            pl.tracks.retain(|_| {
-                i += 1;
-                !had.contains(&seen[i - 1])
-            });
-            if pl.tracks.is_empty() {
-                rec["seen"] = json!(seen);
-                return self.bridge_keep();
-            }
-        }
-        let (link, before, opened, had) = (run.link.clone(), run.before.clone(), run.opened, run.again || run.head_in);
-        self.bridge.runs.insert(key.clone(), run);
-        let waiting = self.bridge_fill(&key, &pl, had);
+        let got = self.bridge_fill(&key, &pl, rows, pl.partial, false);
         let run = self.bridge.runs.remove(&key).unwrap();
-        let (Some(waiting), Some(id)) = (waiting, run.p.clone()) else {
-            if run.p.as_ref().is_some_and(|id| self.lib.playlist(id).is_none()) {
-                return; // (deleted while it was read: not brought back)
-            }
-            return self.bridge_say(quiet, "None of its songs could be found here".into());
-        };
-        let rec = self.bridge.kept.entry(id.clone()).or_insert_with(|| json!({}));
-        (rec["seen"], rec["synced"]) = (json!(seen), json!(crate::epoch_ms() as u64)); // (and when: read today)
-        // a short list: every song matched now (seconds' work); a long one's as they're seen or come up next
-        if !quiet && again {
-            for w in &waiting {
+        let (Some(got), Some(id)) = (got, run.p.clone()) else { return }; // (deleted while it was read: not brought back)
+        let was_cut = cut(&self.bridge, &id);
+        self.bridge.kept[&id]["synced"] = json!(crate::epoch_ms() as u64); // (read today)
+        // (imported again: every song of it still waiting looked for anew)
+        if !quiet && run.again {
+            for w in &got.waiting {
                 self.bridge.tried.remove(w);
+                self.bridge.nofit.remove(w);
             }
             if let Some(prep) = self.bridge.kept.get_mut(&id).and_then(|r| r.get_mut("prep")) {
                 prep["miss"] = json!([]);
             }
         }
-        self.bridge_queue(waiting);
+        self.bridge_look();
         // (every list's covers come slowly ahead (bridge_prep); 20 or more bare songs: said how far, and when all are in)
         let (name, n, bare) = self.lib.playlist(&id).map_or((String::new(), 0, 0), |l| (l.name.clone(), l.tracks.len(), l.tracks.iter().filter(|t| pending(t) && t.art.is_empty()).count()));
-        let rec = self.bridge.kept.entry(id.clone()).or_insert_with(|| json!({}));
+        let rec = &mut self.bridge.kept[&id];
         if rec["prep"].is_null() && bare >= 20 {
             rec["prep"] = json!({ "miss": [] });
         }
-        // (the service stopped sending the rest: read again by itself, a little later each time — 30 s, then 1, 2, 4…
-        // minutes, eight tries — until all of it is in)
-        let rest = if pl.partial {
-            self.bridge_rest(&id, &link)
-        } else {
-            if let Some(r) = self.bridge.kept.get_mut(&id).and_then(Value::as_object_mut) {
-                r.remove("rest");
-            }
-            0
-        };
+        // (the service stopped sending the rest: read again by itself)
+        if pl.partial {
+            self.bridge_rest(&id, &run.link);
+        } else if let Some(r) = rec.as_object_mut() {
+            r.remove("rest");
+            r.remove("cut");
+        }
         self.bridge_keep();
         self.bridge_prep();
-        let added = self.lib.playlist(&id).map_or(0, |l| l.tracks.iter().filter(|t| !before.contains(&song_key(&t.title, &t.artist))).count());
-        let s = |n: usize| if n > 1 { "s" } else { "" };
-        let mut words = if again { format!("{name}: {}", if added > 0 { format!("{added} new song{} added", s(added)) } else { "nothing new in it".into() }) } else { format!("Imported {}: {n} songs, ready to play", pl.name) };
-        if pl.partial {
-            words += if rest <= 8 { ". The rest comes in a moment" } else { ". Import it again later for the rest" };
-        }
         self.bridge.last = format!("import {:?} | {n} songs | from {}", pl.name, pl.from);
         self.note(format!("bridge {}", self.bridge.last));
+        let added = format!("{} new song{} added", grouped(got.new), if got.new == 1 { "" } else { "s" });
         if run.sync {
-            if added > 0 {
-                self.bridge_say(false, format!("{name}: {added} new song{} added", s(added))); // (kept in sync: said only when there's something new)
+            if got.new > 0 {
+                self.bridge_say(false, format!("{name}: {added}")); // (kept in sync: said only when there's something new)
             }
             return;
         }
-        self.bridge_say(quiet, words);
-        if !quiet && !opened {
+        // (how many of its songs are in, and what became of the others)
+        let all = pl.all.max(pl.tracks.len() + pl.gone.len());
+        let in_ = grouped(if pl.partial { got.all.max(n.min(pl.all)) } else { got.all });
+        let mut words = if pl.partial && pl.all == 0 { format!("{in_} songs are in") } else { format!("{in_} of {} songs are in", grouped(all)) };
+        words += &if pl.partial { " | the rest comes by itself".into() } else { gone_words(&pl.gone, pl.from) };
+        if run.again && !quiet {
+            words = format!("{} | {words}", if got.new > 0 { added } else { "nothing new in it".into() });
+        }
+        self.bridge_say(quiet && !(was_cut && !pl.partial), format!("{name}: {words}")); // (its rest come by itself, all of it: said)
+        if let Some(t) = self.toast.as_mut().filter(|_| !pl.gone.is_empty()) {
+            t.2 += 3.; // (what's missing: longer to read)
+        }
+        if !quiet && !run.opened {
             let ctx = self.ctx.clone();
             self.act(&ctx, crate::Act::Open(View::Playlist(id)));
         }
@@ -818,15 +1009,15 @@ impl App {
         let Some(name) = self.lib.playlist(id).map(|l| l.name.clone()) else { return };
         let tracks = self.bridge.kept[id]["left"].as_array().into_iter().flatten().map(left_song).collect();
         let pl = read::List { name: name.clone(), tracks, ..Default::default() };
-        self.bridge.runs.insert(key.to_string(), Run { link: link.to_string(), p: Some(id.to_string()), again: false, quiet, opened: true, head_in: false, before: HashSet::new(), auto: false, sync: false, moving: false });
-        let waiting = self.bridge_fill(key, &pl, false);
+        self.bridge.runs.insert(key.to_string(), Run { link: link.to_string(), p: Some(id.to_string()), quiet, opened: true, ..Default::default() });
+        let got = self.bridge_fill(key, &pl, rows(&pl), true, true);
         self.bridge.runs.remove(key);
-        let Some(waiting) = waiting else { return self.bridge_say(quiet, "None of its songs could be found here".into()) };
+        let Some(got) = got else { return self.bridge_say(quiet, "None of its songs could be found here".into()) };
         if let Some(r) = self.bridge.kept.get_mut(id).and_then(Value::as_object_mut) {
             r.remove("left");
             r.remove("rest");
         }
-        self.bridge_queue(waiting);
+        self.bridge_look();
         let (n, bare) = self.lib.playlist(id).map_or((0, 0), |l| (l.tracks.len(), l.tracks.iter().filter(|t| pending(t) && t.art.is_empty()).count()));
         let rec = self.bridge.kept.entry(id.to_string()).or_insert_with(|| json!({}));
         if rec["prep"].is_null() && bare >= 20 {
@@ -834,49 +1025,44 @@ impl App {
         }
         self.bridge_keep();
         self.bridge_prep();
-        self.bridge_say(quiet, format!("Imported {name}: {n} songs, ready to play"));
+        self.bridge_say(quiet, format!("{name}: {0} of {0} songs are in", grouped(n)));
     }
 
-    // a list read in part: read again by itself, later each time (eight tries); how many tries it's had
-    fn bridge_rest(&mut self, id: &str, link: &str) -> u64 {
+    // a list cut short: its rest read again by itself — 30 s from now, then 1, 2, 4… minutes; after eight tries with the
+    // look after the imported playlists, at each start and once a day (bridge_next) —, till all of it is in
+    fn bridge_rest(&mut self, id: &str, link: &str) {
         let rec = self.bridge.kept.entry(id.to_string()).or_insert_with(|| json!({}));
         let rest = rec["rest"].as_u64().unwrap_or(0) + 1;
-        rec["rest"] = json!(rest);
-        if rest <= 8 {
-            let (tx, ctx, link) = (self.tx.clone(), self.ctx.clone(), link.to_string());
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(15 << rest));
-                let _ = tx.send(crate::Msg::Bridge(Msg::Again(link)));
-                ctx.request_repaint();
-            });
-        }
+        (rec["rest"], rec["cut"]) = (json!(rest), json!(true));
         self.bridge_keep();
-        rest
+        if rest <= 8 {
+            self.bridge_again(link.to_string(), rest_gap() * 2f64.powi(rest as i32 - 1));
+        }
+    }
+
+    fn bridge_again(&self, link: String, secs: f64) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs_f64(secs));
+            let _ = tx.send(crate::Msg::Bridge(Msg::Again(link)));
+            ctx.request_repaint();
+        });
     }
 
     /// The imported playlists, looked after by themselves (20 s after the start, then every hour, and as Settings' Kept
-    /// in sync is turned on: the page's autoImports): a short one's songs not matched yet, matched; one read in part (the
-    /// app closed before the rest came), read again; and, kept in sync, each one's link read again once a day — gently,
-    /// one at a time — for the songs new in it since it was last read (one taken out here stays out: bridge_read).
-    // ponytail: not when the connection comes back (the page's 'online'): the next hour's pass. And one read for what's
-    // new that the service cut short: its rest read again whole (bridge_rest), not what's new only, as the page's is
+    /// in sync is turned on: the page's autoImports): one cut short — the service stopped sending, the app closed before
+    /// the rest came —, read again; and, kept in sync, each one's link read again once a day — gently, one at a time —
+    /// for the songs new in it since it was last read (one taken out here stays out: bridge_fill). And every song still
+    /// waiting looked up.
+    // ponytail: not when the connection comes back (the page's 'online'): the next hour's pass
     fn bridge_auto(&mut self) {
         if !net::on() {
             return;
         }
-        for l in self.lib.playlists.iter().filter(|l| l.tracks.len() <= 200) {
-            self.bridge.bulk.extend(l.tracks.iter().filter(|t| pending(t) && !self.bridge.tried.contains(&t.id)).map(|t| t.id.clone()));
-        }
-        // (and every other song still waiting, in the slow lane: the songs coming up first, then Liked songs, then the
-        // long lists — none twice, none YouTube Music had nothing for)
-        let mut seen: HashSet<String> = self.bridge.slow.iter().chain(&self.bridge.bulk).cloned().collect();
-        let up = self.pl.queue.iter().skip(self.pl.qi);
-        let long = self.lib.playlists.iter().filter(|l| l.tracks.len() > 200).flat_map(|l| &l.tracks);
-        let more: Vec<String> = up.chain(&self.lib.liked).chain(long).filter(|t| pending(t) && !self.bridge.tried.contains(&t.id) && !self.bridge.nofit.contains(&t.id)).filter(|t| seen.insert(t.id.clone())).map(|t| t.id.clone()).collect();
-        self.bridge.slow.extend(more);
         self.bridge.done.clear();
         self.bridge_next();
-        self.bridge_match();
+        self.bridge_look();
+        self.more_link();
     }
 
     // the next imported playlist due a read in this pass (one at a time: the next when it's done)
@@ -884,12 +1070,22 @@ impl App {
         if !net::on() || self.bridge.runs.values().any(|r| r.auto) {
             return;
         }
-        let (sync, now) = (self.store.get("netherflow.synclists") != "Off", crate::epoch_ms() as u64);
+        let (sync, now, room) = (self.store.get("netherflow.synclists") != "Off", crate::epoch_ms() as u64, net::room());
         loop {
             let due = self.bridge.kept.iter().filter(|(id, _)| !self.bridge.done.contains(*id) && self.lib.playlist(id).is_some()).find_map(|(id, r)| {
-                let (src, rest) = (r["src"].as_str()?, r["rest"].as_u64().unwrap_or(0));
-                let cut = (1..=8).contains(&rest) || r["left"].as_array().is_some_and(|a| !a.is_empty()); // (read in part, the rest still to come; or cut short by an earlier version)
-                (cut || sync && now.saturating_sub(r["synced"].as_u64().unwrap_or(0)) > 86_400_000).then(|| (id.clone(), src.to_string(), !cut))
+                let (src, rest, old) = (r["src"].as_str()?, r["rest"].as_u64().unwrap_or(0), now.saturating_sub(r["synced"].as_u64().unwrap_or(0)) > 86_400_000);
+                // (cut short — or an import never read whole, an earlier version closed as it came in: no marks, no day —; an
+                // earlier version's Finish import)
+                let half = r["seen"].is_null() && r["synced"].is_null() && self.lib.playlist(id).is_some_and(|l| l.src.is_empty());
+                let cut = r["cut"] == true || rest > 0 || half || r["left"].as_array().is_some_and(|a| !a.is_empty());
+                if !(cut && rest <= 8 || (cut || sync) && old) {
+                    return None;
+                }
+                if !room && of_youtube(src) {
+                    net::leave_room();
+                    return None;
+                }
+                Some((id.clone(), src.to_string(), !cut))
             });
             let Some((id, src, sync)) = due else { return };
             self.bridge.done.insert(id.clone());
@@ -897,10 +1093,12 @@ impl App {
             if self.bridge.runs.contains_key(&key) {
                 continue; // (being read already)
             }
-            if sync {
-                self.bridge.kept[&id]["synced"] = json!(now); // (tried today: not again till tomorrow, read or not)
-                self.bridge_keep();
+            let rec = &mut self.bridge.kept[&id];
+            rec["synced"] = json!(now); // (tried today: not again till tomorrow, read or not)
+            if !sync {
+                rec["cut"] = json!(true);
             }
+            self.bridge_keep();
             self.bridge_import(&src, true);
             if let Some(r) = self.bridge.runs.get_mut(&key) {
                 (r.auto, r.sync) = (true, sync);
@@ -909,101 +1107,127 @@ impl App {
         }
     }
 
-    /// Into the library: the songs of a list read (the page's fill) — Apple's and YouTube's as they are, the rest the
-    /// library's own when it has the song already (by its name, first artist and length), else waiting — in its
-    /// playlist's place if it has one (its songs as they were, those still waiting put in place by what's found now),
-    /// then what's new, once each. had: a song it has already (matched) isn't taken again. The songs left waiting;
-    /// None: none at all (or the playlist deleted while it was read).
-    fn bridge_fill(&mut self, key: &str, pl: &read::List, had: bool) -> Option<Vec<String>> {
-        let (link, p) = self.bridge.runs.get(key).map(|r| (r.link.clone(), r.p.clone()))?;
+    /// Into the library: every song of a list read, in its order (placed) — Apple's and YouTube's as they are, the rest
+    /// the library's own when it has that very song (its name, first artist, length and version), else waiting. Those
+    /// there already keep their place, one still waiting gets what's known of it now; one taken out here since the last
+    /// read stays out, unless the person imports it again. `part`: only some of the list (a long one's first songs, a
+    /// page that didn't come); `end`: put after all the songs there. None: no song at all, or the playlist deleted
+    /// while it was read.
+    fn bridge_fill(&mut self, key: &str, pl: &read::List, rows: Vec<Row>, part: bool, end: bool) -> Option<Filled> {
+        // (`whole`: what was taken out here comes back too — asked for again by the person, or left by an earlier version)
+        let (link, p, whole, sync) = self.bridge.runs.get(key).map(|r| (r.link.clone(), r.p.clone(), end || r.again && !r.quiet, r.sync))?;
         let base: Vec<Track> = match &p {
             Some(id) => self.lib.playlist(id)?.tracks.clone(),
             None => Vec::new(),
         };
-        // ponytail: Apple's songs taken as its pages describe them; the page's lookup of those without a cover or a
-        // preview isn't made (one without a cover waits, as any other song)
-        let mut out: Vec<Option<Track>> = pl
-            .tracks
-            .iter()
-            .map(|s| match () {
-                _ if !s.apple.is_empty() && !s.art.is_empty() => Some(apple_track(s)),
-                _ if !s.yt.is_empty() => Some(search::ytm_track(&Yt { id: s.yt.clone(), title: s.title.clone(), artist: s.artist.clone(), album: s.album.clone(), dur: s.dur as f64, art: format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", s.yt), ..Default::default() })),
-                _ => None,
+        // (what the list held at its last read, as many times; an earlier version's marks say a song's name alone, and
+        // its other versions, which it left out, had the same: out only when no song of that name is here)
+        let seen: Vec<String> = p.as_ref().and_then(|id| self.bridge.kept.get(id)?["seen"].as_array()).into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+        // (kept in sync, with no marks yet — saved from Explore by an earlier version —: what's new in it is from now on)
+        let none = sync && p.as_ref().is_some_and(|id| self.bridge.kept.get(id).is_none_or(|r| r["seen"].is_null()));
+        let old: HashSet<&str> = seen.iter().map(String::as_str).filter(|m| !m.starts_with('=')).collect();
+        let here: HashSet<String> = if old.is_empty() { HashSet::new() } else { base.iter().map(|t| song_key(&t.title, &t.artist)).collect() };
+        let mut held: HashMap<&str, usize> = HashMap::new();
+        for m in &seen {
+            *held.entry(m).or_default() += 1;
+        }
+        let (mut marks, mut out, mut fresh) = (Vec::with_capacity(rows.len()), Vec::with_capacity(rows.len()), Vec::new()); // (fresh: marks it hadn't at its last read)
+        let rows: Vec<(Vec<String>, Track, bool)> = (rows.into_iter())
+            .map(|Row { mark: m, key: k, is: x, waits: t }| {
+                let mut ids: Vec<String> = x.iter().map(|x| x.id.clone()).chain([t.id.clone()]).collect();
+                if x.is_none() {
+                    ids.extend(uploads::known_for(&t, &[]).map(|v| format!("yt:{v}"))); // (what it was matched to since)
+                }
+                let had = match held.get_mut(m.as_str()).filter(|n| **n > 0) {
+                    Some(n) => {
+                        *n -= 1;
+                        true
+                    }
+                    None => {
+                        fresh.push(m.clone());
+                        !old.is_empty() && old.contains(read::hash36(&k).as_str()) && !here.contains(&k)
+                    }
+                };
+                marks.push(m);
+                out.push((x, k));
+                (ids, t, (had || none) && !whole)
             })
             .collect();
-        let known: HashSet<String> = if had { base.iter().filter(|t| !pending(t)).map(|t| song_key(&t.title, &t.artist)).collect() } else { HashSet::new() };
-        let mut own: Option<HashMap<String, Track>> = None;
-        let mut waiting = Vec::new();
-        for (i, s) in pl.tracks.iter().enumerate() {
-            if out[i].is_some() || s.title.is_empty() {
-                continue;
-            }
-            let k = song_key(&s.title, &s.artist);
-            if known.contains(&k) {
-                continue;
-            }
-            let lib = &self.lib;
-            let own = own.get_or_insert_with(|| lib.liked.iter().chain(lib.playlists.iter().flat_map(|x| &x.tracks)).filter(|t| !pending(t)).map(|t| (song_key(&t.title, &t.artist), t.clone())).collect());
-            out[i] = Some(match own.get(&k).filter(|h| s.dur == 0 || h.dur == 0. || (h.dur - s.dur as f64).abs() <= 8.) {
-                Some(h) => h.clone(),
-                None => {
-                    let t = pending_track(s);
-                    waiting.push(t.id.clone());
-                    t
-                }
-            });
-        }
-        // (a waiting song: which of them it is now — by its very name, artist and length; else by its name and first
-        // artist, as another page of the service may write the artist)
-        let spot_id: HashMap<String, usize> = pl.tracks.iter().enumerate().map(|(i, s)| (read::pending_id(&s.title, &s.artist, s.dur), i)).collect();
-        let spot: HashMap<String, usize> = pl.tracks.iter().enumerate().map(|(i, s)| (song_key(&s.title, &s.artist), i)).collect();
+        let puts = placed(&base, &rows, end);
         let bare: HashSet<String> = base.iter().filter(|x| x.art.is_empty()).map(|x| x.id.clone()).collect();
-        let (mut t, mut ids) = (Vec::new(), HashSet::new());
-        let mut put = |x: Track| {
-            if ids.insert(x.id.clone()) {
-                t.push(x);
+        let mut own = self.bridge.own.take(); // (one of several lists: more_in keeps them all in the end)
+        let several = own.is_some();
+        own = own.or_else(|| self.bridge.runs.get_mut(key)?.own.take());
+        let (mut waiting, mut new, mut all) = (Vec::new(), Vec::new(), 0);
+        // (each song with its place: the playlist's own, then the new ones after it)
+        let mut t: Vec<((usize, usize), Track)> = base.into_iter().enumerate().map(|(i, x)| ((i + 1, 0), x)).collect();
+        for (j, (((x, k), (_, mine, _)), put)) in out.into_iter().zip(rows).zip(puts).enumerate() {
+            all += usize::from(put != Put::Out);
+            if put == Put::Out || matches!(put, Put::Was(i) if !pending(&t[i].1) || self.saved_file(&t[i].1).is_some()) {
+                continue;
             }
-        };
-        for x in base {
-            let m = if pending(&x) && self.saved_file(&x).is_none() { spot_id.get(&x.id).or_else(|| spot.get(&song_key(&x.title, &x.artist))).and_then(|&i| out[i].clone()) } else { None };
-            put(match m {
-                // (still waiting, read again: the cover it got kept)
-                Some(mut m) => {
-                    if pending(&m) && m.art.is_empty() && !x.art.is_empty() {
-                        m.art = x.art.clone();
+            let m = x.unwrap_or_else(|| own.get_or_insert_with(|| Own::of(&self.lib)).or(&k, mine));
+            let k = match put {
+                Put::Was(i) if pending(&m) => {
+                    // (still waiting: the cover and the album it hadn't)
+                    let x = &mut t[i].1;
+                    for (a, b) in [(&mut x.art, m.art), (&mut x.album, m.album)] {
+                        if a.is_empty() {
+                            *a = b;
+                        }
                     }
-                    m
+                    i
                 }
-                None => x,
-            });
-        }
-        for x in out.into_iter().flatten() {
-            put(x);
+                Put::Was(i) => {
+                    t[i].1 = m;
+                    i
+                }
+                Put::New(here) => {
+                    new.push(m.clone());
+                    t.push(((here, j + 1), m));
+                    t.len() - 1
+                }
+                Put::Out => continue,
+            };
+            if pending(&t[k].1) {
+                waiting.push(t[k].1.id.clone());
+            }
         }
         if t.is_empty() {
             return None;
         }
+        t.sort_by_key(|x| x.0);
+        let t: Vec<Track> = t.into_iter().map(|x| x.1).collect();
         for x in t.iter().filter(|x| !x.art.is_empty() && bare.contains(&x.id)) {
             self.covers.remove(&x.id); // (a cover it has now, drawn bare before: asked for)
             self.playing_art(&x.id, &x.art);
         }
         let id = p.unwrap_or_else(|| self.lib.new_playlist(&pl.name, crate::epoch_ms()));
-        // (played from as it fills in: what's new joins the queue — shuffling, among the songs to pick; a song matched
-        // meanwhile is the one queued already)
+        // (played from as it fills in: what's new joins the queue — shuffling, among the songs to pick)
+        let new_ = new.len();
         if self.from.as_ref() == Some(&View::Playlist(id.clone())) {
-            let have: HashSet<String> = self.pl.queue.iter().flat_map(|x| [x.id.clone(), song_key(&x.title, &x.artist)]).collect();
-            self.pl.queue.extend(t.iter().filter(|x| !have.contains(&x.id) && !have.contains(&song_key(&x.title, &x.artist))).cloned());
+            self.pl.queue.extend(new);
         }
         if let Some(l) = self.lib.playlists.iter_mut().find(|l| l.id == id) {
             l.tracks = t;
         }
-        self.bridge.kept.entry(id.clone()).or_insert_with(|| json!({}))["src"] = json!(link); // (its link kept: imported again, it's this one that's filled)
-        if let Some(r) = self.bridge.runs.get_mut(key) {
-            r.p = Some(id);
+        // (its link kept: imported again, it's this one that's filled; and what it held, to tell what's new in it from
+        // what was taken out here — read in part, what it held before too)
+        let seen = if part { seen.into_iter().chain(fresh).collect() } else { marks };
+        let rec = self.bridge.kept.entry(id.clone()).or_insert_with(|| json!({}));
+        (rec["src"], rec["seen"]) = (json!(link), json!(seen));
+        if several {
+            self.bridge.own = own.take();
         }
-        self.keep_lib();
-        self.bridge_keep();
-        Some(waiting)
+        if let Some(r) = self.bridge.runs.get_mut(key) {
+            (r.p, r.own) = (Some(id), own);
+        }
+        if !several {
+            self.keep_lib();
+            self.bridge_keep();
+            self.store.soon();
+        }
+        Some(Filled { waiting, all, new: new_ })
     }
 
     // ---------- a song's link: it plays (the page's playSongLink) ----------
@@ -1028,7 +1252,7 @@ impl App {
         self.finder.stat = OPENING.into();
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
-            let t = read::read(&lk, 1, false).ok().filter(|pl| pl.song).and_then(|pl| pl.tracks.first().filter(|t| !t.title.is_empty()).map(pending_track));
+            let t = read::read(&lk, false, &mut |_| false).ok().filter(|pl| pl.song).and_then(|pl| pl.tracks.first().filter(|t| !t.title.is_empty()).map(pending_track));
             let _ = tx.send(crate::Msg::Bridge(Msg::Short(gen, lk, t)));
             ctx.request_repaint();
         });
@@ -1060,77 +1284,98 @@ impl App {
         true
     }
 
-    // ---------- the matcher (the page's matchPump) ----------
+    // ---------- the lookups (many.rs) ----------
 
-    /// A song drawn in a row (song_row): one not matched yet is wanted now — the latest first.
-    pub fn bridge_seen(&mut self, t: &Track) {
-        if pending(t) && !self.bridge.tried.contains(&t.id) && !self.bridge.want.contains(&t.id) {
-            self.bridge_want(vec![t.id.clone()]);
+    /// A song drawn in a row (song_row; the phone's, by its cover asked for): one not matched yet is wanted now — the
+    /// latest first.
+    pub fn bridge_seen(&mut self, id: &str) {
+        let b = &self.bridge;
+        if id.starts_with("q:") && !b.tried.contains(id) && !b.nofit.contains(id) && !b.want.iter().any(|x| x.id == id) {
+            let t = std::iter::once(&self.lib.liked).chain(self.lib.playlists.iter().map(|p| &p.tracks)).flatten().find(|t| t.id == id).map(bare);
+            self.bridge_want(t.into_iter().collect());
         }
     }
 
-    fn bridge_want(&mut self, ids: Vec<String>) {
-        let w = &mut self.bridge.want;
-        w.extend(ids);
-        if w.len() > 300 {
-            w.drain(..w.len() - 300);
+    fn bridge_want(&mut self, l: Vec<Track>) {
+        let b = &mut self.bridge;
+        b.want.retain(|x| !l.iter().any(|t| t.id == x.id));
+        let had = b.want.len();
+        b.want.extend(l.into_iter().filter(|t| !b.tried.contains(&t.id) && !b.nofit.contains(&t.id)));
+        if b.want.len() == had {
+            return;
         }
+        b.want.drain(..b.want.len().saturating_sub(40)); // (what was scrolled past long ago: found with all the others)
+        b.idle = false;
         self.bridge_match();
     }
 
-    // two at a time, a song starting first; YouTube Music not answering (or limiting this connection): a pause
+    // every song waiting in the library is looked up from now on (an import's just in; the pass that looks after them)
+    fn bridge_look(&mut self) {
+        (self.bridge.stale, self.bridge.all, self.bridge.idle) = (true, true, false);
+        self.bridge_match();
+    }
+
+    // two at a time, a song starting first: what's on the screen or next, then whatever finds the most of all the others
+    // (many.rs) — as often as YouTube lets them (net.rs)
     fn bridge_match(&mut self) {
         if !net::on() {
             return;
         }
-        let until = self.bridge.wait.max(self.bridge.hold);
-        if net::limited() {
-            return self.bridge_wake(until.max(self.t + 5.)); // (how long YouTube limits it isn't said here: looked at again in 5 s)
-        }
+        // (a list just in goes to the lookups at once, also while they wait for their hour: a song the library has already
+        // is put in place with nothing asked)
+        let until = if self.bridge.stale { self.bridge.hold } else { self.bridge.wait.max(self.bridge.hold) };
         if self.t < until {
             return self.bridge_wake(until);
         }
-        while self.bridge.live < 2 {
-            // (the slow lane's next, when it's due: one every slow_gap())
-            let (id, slow) = match self.bridge.want.pop().or_else(|| self.bridge.bulk.pop_front()) {
-                Some(id) => (id, false),
-                None if self.bridge.slow.is_empty() => return,
-                None if self.t < self.bridge.slow_at => return self.bridge_wake(self.bridge.slow_at),
-                None => (self.bridge.slow.pop_front().unwrap_or_default(), true),
-            };
-            if self.bridge.tried.contains(&id) {
-                continue;
-            }
-            let Some(s) = std::iter::once(&self.lib.liked).chain(self.lib.playlists.iter().map(|p| &p.tracks)).find_map(|l| l.iter().find(|t| t.id == id)).cloned() else { continue };
-            if slow {
-                self.bridge.slow_at = self.t + slow_gap();
-            }
-            self.bridge.tried.insert(id.clone());
-            self.bridge.live += 1;
-            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        while self.bridge.live < 2 && !self.bridge.idle && (self.bridge.stale || self.t >= self.bridge.wait) {
+            // (each song waiting, once, and whether it's to be looked for by its name: one YouTube Music hasn't isn't)
+            let all = || self.lib.liked.iter().chain(self.lib.playlists.iter().flat_map(|l| &l.tracks));
+            let (b, mut had) = (&self.bridge, HashSet::new());
+            let songs: Option<Vec<(Track, bool)>> = b.stale.then(|| all().filter(|t| pending(t) && had.insert(&t.id)).map(|t| (bare(t), !b.nofit.contains(&t.id) && !b.tried.contains(&t.id))).collect());
+            // (and those found already, for other lists: the same song isn't looked up again — only those whose names begin
+            // as one waiting does, so a library's thousands aren't all copied)
+            let begins = |t: &Track| t.title.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()).unwrap_or("").to_lowercase();
+            let want: HashSet<String> = songs.iter().flatten().map(|(t, _)| begins(t)).collect();
+            let have = if want.is_empty() { Vec::new() } else { all().filter(|t| !pending(t) && t.ep.is_empty() && want.contains(&begins(t))).cloned().collect() };
+            let b = &mut self.bridge;
+            (b.live, b.stale) = (b.live + 1, false);
+            let news = many::News { songs, have, first: b.want.clone(), all: b.all };
+            let (plan, tx, ctx) = (b.plan.clone(), self.tx.clone(), self.ctx.clone());
             std::thread::spawn(move || {
-                let q = format!("{} {}", s.artist, clean(&s.title));
-                let r = search::yt_music(q.trim()).map(|(list, _)| list.iter().find(|v| fits_song(&v.title, &v.artist, v.dur, &s)).map(search::ytm_track));
-                let _ = tx.send(crate::Msg::Bridge(Msg::Match(id, r)));
+                let _ = tx.send(crate::Msg::Bridge(Msg::Many(many::one(&plan, news))));
                 ctx.request_repaint();
             });
         }
     }
 
-    // a match put in place wherever the song is (liked songs, the playlists), its upload kept for when it plays
-    fn bridge_place(&mut self, id: &str, m: Track) {
-        self.uploads.entry(id.to_string()).or_insert_with(|| vec![Yt { id: m.yt.clone(), dur: m.dur, ..Default::default() }]);
-        if std::iter::once(&self.lib.liked).chain(self.lib.playlists.iter().map(|p| &p.tracks)).flatten().find(|t| t.id == id).is_some_and(|t| self.saved_file(t).is_some()) {
-            return; // (saved offline as it is: left so)
-        }
-        for l in std::iter::once(&mut self.lib.liked).chain(self.lib.playlists.iter_mut().map(|p| &mut p.tracks)) {
-            if !l.iter().any(|x| x.id == m.id) {
-                for t in l.iter_mut().filter(|t| t.id == id) {
-                    *t = m.clone();
-                }
+    // the songs an answer found, put in place in one go wherever they are (the playlists, each time one's there; Liked
+    // songs, unless they have it by that id already: it stays as it is then), each upload kept: for when it plays, and so
+    // it's never looked up again. One saved offline as it is: left so
+    fn bridge_place(&mut self, found: Vec<(String, Track)>) {
+        let mut put = HashMap::new();
+        for (id, m) in found {
+            if !m.yt.is_empty() {
+                uploads::keep(&id, Yt { id: m.yt.clone(), dur: m.dur, ..Default::default() });
+            }
+            if self.saved_file(&Track { id: id.clone(), ..Default::default() }).is_none() {
+                put.insert(id, m);
             }
         }
-        self.bridge.matched += 1;
+        if put.is_empty() {
+            return;
+        }
+        let ids: HashSet<&str> = put.values().map(|m| m.id.as_str()).collect();
+        let (mut had, mut here): (HashSet<String>, HashSet<&str>) = (self.lib.liked.iter().filter(|t| ids.contains(t.id.as_str())).map(|t| t.id.clone()).collect(), HashSet::new());
+        let lists = std::iter::once((&mut self.lib.liked, true)).chain(self.lib.playlists.iter_mut().map(|p| (&mut p.tracks, false)));
+        for (t, liked) in lists.flat_map(|(l, liked)| l.iter_mut().map(move |t| (t, liked))) {
+            let Some((id, m)) = put.get_key_value(&t.id) else { continue };
+            here.insert(id);
+            if !liked || had.insert(m.id.clone()) {
+                *t = m.clone();
+            }
+        }
+        self.bridge.stale |= here.len() < put.len(); // (one gone from the library since: those still waiting told again)
+        self.bridge.matched += put.len();
         self.keep_lib();
     }
 
@@ -1147,14 +1392,6 @@ impl App {
     // a song still waiting for its cover (the page's prepWaits)
     fn prep_waits(&self, t: &Track, miss: &HashSet<String>) -> bool {
         pending(t) && t.art.is_empty() && !miss.contains(&t.id) && !self.bridge.nocover.contains(&t.id) && self.saved_file(t).is_none()
-    }
-
-    // a list's waiting songs to be matched: its first 200 now, every other one in the slow lane
-    fn bridge_queue(&mut self, mut waiting: Vec<String>) {
-        let rest = waiting.split_off(waiting.len().min(200));
-        self.bridge.bulk.extend(waiting);
-        self.bridge.slow.extend(rest);
-        self.bridge_match();
     }
 
     // a song YouTube Music had nothing for (cover: Apple had no cover of it): kept, so it isn't asked for again
@@ -1265,6 +1502,9 @@ impl App {
             let format = egui::TextFormat { font_id: egui::FontId::new(fs, egui::FontFamily::Name("poster".into())), color: ink, extra_letter_spacing: 0.01 * fs, line_height: Some(fs), ..Default::default() };
             ui.fonts_mut(|f| f.layout_job(egui::text::LayoutJob::single_section(up, format)))
         };
+        if !over {
+            self.more_paste(&ctx);
+        }
         let resp = ui
             .scope(|ui| {
                 field_look(ui, &th);
@@ -1283,7 +1523,7 @@ impl App {
         p.hline(pad..=w - pad, line + 0.5, Stroke::new(1., if resp.has_focus() { th.a } else { th.hair() }));
 
         // ---------- how it's going ----------
-        let stat = if self.bridge.stat.is_empty() { "Paste its link (Spotify, Apple Music, YouTube, NetherFlow)" } else { self.bridge.stat.as_str() };
+        let stat = if self.bridge.stat.is_empty() { more::LINE } else { self.bridge.stat.as_str() };
         lbl(stat, th.a).max(w - 2. * pad).paint(&p, pos2(pad, line + 14. + 8.4), Align2::LEFT_CENTER);
 
         // ---------- Import, and the other ways in ----------
@@ -1291,10 +1531,11 @@ impl App {
         p.hline(pad..=w - pad, y + 0.5, Stroke::new(1., th.hair()));
         let mut x = pad + 12.;
         let by = y + 22.;
-        let btns: [(Option<&'static icons::Icon>, &str, Option<crate::Act>); 3] = [
+        let btns: [(Option<&'static icons::Icon>, &str, Option<crate::Act>); 4] = [
             (None, "Import", typed.then(|| crate::Act::Bridge(Act::Import(self.bridge.q.clone())))),
             (Some(&icons::QR), "Scan a QR code", Some(crate::Act::Bridge(Act::Scan(scan::Do::Open(scan::Mode::Music))))),
             (Some(&icons::LINE_HEART), "Everything from Spotify", Some(crate::Act::Bridge(Act::Spot(spotify::Do::Open)))),
+            (Some(&icons::PLUS), "Open a file", Some(crate::Act::Bridge(Act::More(more::Do::Pick)))),
         ];
         for (i, (ic, words, act)) in btns.into_iter().enumerate() {
             let pill = ic.is_none();
@@ -1408,8 +1649,89 @@ mod tests {
         assert_eq!((pending_track(&song("")).id.as_str(), pending_track(&song("")).dur), ("q:bm59ra", 215.));
         // what a failed read says
         assert_eq!(read_error("network: offline"), "Couldn't connect: check your internet");
+        assert_eq!(read_error("network: http status: 429"), "Too many lists read just now: try again in a minute");
         assert_eq!(read_error("Spotify page changed"), "Couldn't read that playlist: it may be private");
         assert_eq!(read_error("YouTube didn't answer: try again in a moment"), "Couldn't read that playlist: YouTube didn't answer: try again in a moment");
+    }
+
+    // ---------- every song of a list in its place, as many times as the list has it ----------
+    fn listed(l: &[(&str, &str, u32)]) -> Vec<read::Song> {
+        l.iter().map(|(t, a, d)| read::Song { title: (*t).into(), artist: (*a).into(), dur: *d, ..Default::default() }).collect()
+    }
+    fn matched(id: &str, title: &str, artist: &str, dur: f64) -> Track {
+        Track { id: format!("yt:{id}"), yt: id.into(), title: title.into(), artist: artist.into(), dur, ..Default::default() }
+    }
+    fn mark(s: &read::Song) -> String {
+        super::mark(s, &pending_track(s))
+    }
+    fn row(s: &read::Song, had: bool) -> (Vec<String>, Track, bool) {
+        let t = pending_track(s);
+        (vec![t.id.clone()], t, had)
+    }
+
+    #[test]
+    fn every_song_of_a_list_goes_in_its_place() {
+        use Put::*;
+        let songs = listed(&[("One", "A", 200), ("Two", "B", 180), ("One", "A", 200), ("One (Live)", "A", 204), ("Two (Remix)", "B", 181), ("", "C", 0)]);
+        let rows = |had: bool| songs.iter().map(|s| row(s, had)).collect::<Vec<_>>();
+        assert_eq!(placed(&[], &rows(false), false), [New(0); 6], "all of them, a song that's there twice twice, each version of one its own");
+        // its first two in, one of them looked up since (under YouTube Music's own name for it): the others after them
+        let base = [matched("x1", "One (2024 Remaster)", "A, Somebody", 203.), pending_track(&songs[1])];
+        assert_eq!(placed(&base, &rows(false), false), [Was(0), Was(1), New(2), New(2), New(2), New(2)]);
+        // read again, all of it in: nothing new — in the person's own order too
+        let all: Vec<Track> = [5, 4, 3, 2, 1, 0].iter().map(|&i: &usize| pending_track(&songs[i])).collect();
+        assert!(placed(&all, &rows(false), false).iter().all(|p| matches!(p, Was(_))));
+        // new ones of the service's: right after the one before them, the first of all at the top
+        let now = listed(&[("New", "D", 90), ("One", "A", 200), ("Newer", "D", 91), ("Two", "B", 180)]);
+        let base: Vec<Track> = now.iter().skip(1).step_by(2).map(pending_track).collect();
+        let r: Vec<_> = now.iter().map(|s| row(s, false)).collect();
+        assert_eq!(placed(&base, &r, false), [New(0), Was(0), New(1), Was(1)]);
+        assert_eq!(placed(&base, &r, true), [New(2), Was(0), New(2), Was(1)], "left by an earlier version: at the end");
+        // taken out here since the last read: it stays out
+        assert_eq!(placed(&base[..1], &now.iter().map(|s| row(s, s.title != "Newer")).collect::<Vec<_>>(), false), [Out, Was(0), New(1), Out]);
+        // a long list matched long ago, none of its ids known any more: every one found, in no time
+        let many: Vec<read::Song> = (0..5000).map(|i| read::Song { title: format!("Song {i} (feat. Guest)"), artist: format!("Artist {}", i % 90), dur: 100 + i % 200, ..Default::default() }).collect();
+        let base: Vec<Track> = many.iter().enumerate().map(|(i, s)| matched(&i.to_string(), &s.title, &s.artist, f64::from(s.dur) + 2.)).collect();
+        let r: Vec<_> = many.iter().map(|s| row(s, false)).collect();
+        let t0 = std::time::Instant::now();
+        assert!(placed(&base, &r, false).iter().enumerate().all(|(i, p)| *p == Was(i)));
+        // (and a song found for one list is found again for another, its version and length its own: no second look-up)
+        for (i, s) in many.iter().enumerate().step_by(100) {
+            assert_eq!(own_of(base.iter(), &pending_track(s)).map(|t| t.yt.as_str()), Some(i.to_string().as_str()));
+        }
+        assert!(own_of(base.iter(), &pending_track(&read::Song { title: "Song 7 (Live)".into(), artist: "Artist 7".into(), dur: 107, ..Default::default() })).is_none());
+        assert!(own_of(base.iter().chain(&[matched("x", "Beyonc\u{e9} \u{2014} Halo", "Q", 200.)]), &pending_track(&read::Song { title: "Beyonce Halo".into(), artist: "Q".into(), dur: 201, ..Default::default() })).is_some());
+        assert!(t0.elapsed().as_secs() < 20, "{:?}", t0.elapsed());
+    }
+
+    #[test]
+    fn a_song_of_a_list_keeps_its_mark() {
+        let s = read::Song { title: "One".into(), artist: "A".into(), dur: 200, ..Default::default() };
+        assert_eq!(format!("q:{}", &mark(&s)[1..]), pending_track(&s).id);
+        assert_eq!(mark(&read::Song { yt: "x1".into(), ..s.clone() }), "=x1");
+        assert_eq!(mark(&read::Song { apple: "77".into(), ..s }), "=77");
+    }
+
+    // what a service names and has no more is said, by its name where it has one
+    #[test]
+    fn what_a_list_lacks_is_said() {
+        let g = |l: &[&str]| gone_words(&l.iter().map(|s| s.to_string()).collect::<Vec<_>>(), "Spotify");
+        assert_eq!(g(&[]), "");
+        assert_eq!(g(&[""]), " | the other one is gone from Spotify");
+        assert_eq!(g(&["", ""]), " | the other 2 are gone from Spotify");
+        assert_eq!(g(&["Daily talk (not a song)"]), " | the other 1: Daily talk (not a song)");
+        assert_eq!(g(&["A (not a song)", "", "B (not a song)", "C (not a song)", "D (not a song)", ""]), " | the other 6: A (not a song), B (not a song), C (not a song), 1 more, 2 gone from Spotify");
+    }
+
+    // the library's own song for a list's: that very version only
+    #[test]
+    fn the_librarys_own_song_is_the_very_one() {
+        let mut lib = crate::library::Library::default();
+        lib.liked = vec![matched("live", "One (Live)", "A", 201.), matched("one", "One", "A", 200.)];
+        let own = Own::of(&lib);
+        let of = |t: &str, d: u32| own.or(&song_key(t, "A"), pending_track(&listed(&[(t, "A", d)])[0])).id;
+        assert_eq!((of("One", 200), of("One (Live)", 201)), ("yt:one".into(), "yt:live".into()));
+        assert!(of("One (Remix)", 200).starts_with("q:") && of("One", 260).starts_with("q:") && of("Two", 200).starts_with("q:"));
     }
 
     // an imported list's record read back broken: one that isn't an object isn't one; its covers still to get ("prep")

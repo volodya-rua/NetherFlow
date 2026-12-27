@@ -1078,16 +1078,21 @@ pub fn cover(covers: &mut Covers, ctx: &egui::Context, t: &Track, room: &mut u32
         };
         covers.insert(t.id.clone(), img.map(|i| made(ctx, i, &t.id, None)));
     }
-    let pic = covers.get(&t.id).and_then(Option::as_ref).map(|(tex, ..)| {
-        let [w, h] = tex.size();
-        let (w, h) = (w as f32, h as f32);
-        let (cx, cy) = if w > h { ((1. - h / w) / 2., 0.) } else { (0., (1. - w / h) / 2.) };
-        (tex.id(), Rect::from_min_max(pos2(cx, cy), pos2(1. - cx, 1. - cy)))
-    });
+    let pic = had(covers, &t.id);
     if !t.art.is_empty() || !t.src.is_empty() {
         DRAWN[pic.is_none() as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed); // (one with a picture to show)
     }
     pic
+}
+
+/// A cover that's in already, by its song's id (never asked for): its middle square.
+pub fn had(covers: &Covers, id: &str) -> Option<(egui::TextureId, Rect)> {
+    covers.get(id).and_then(Option::as_ref).map(|(tex, ..)| {
+        let [w, h] = tex.size();
+        let (w, h) = (w as f32, h as f32);
+        let (cx, cy) = if w > h { ((1. - h / w) / 2., 0.) } else { (0., (1. - w / h) / 2.) };
+        (tex.id(), Rect::from_min_max(pos2(cx, cy), pos2(1. - cx, 1. - cy)))
+    })
 }
 
 /// The Cover view's own, bigger (600 across, as the page's player asks for it): a found song's asked for the first time
@@ -1112,17 +1117,26 @@ pub fn level(p: &egui::Painter, tex: egui::TextureId, uv: Rect, w: f32) -> egui:
 
 // a cover in its rounded square: the picture, or the quiet fill the page gives a song without one
 pub fn cover_at(p: &egui::Painter, th: &Th, r: Rect, radius: f32, pic: Option<(egui::TextureId, Rect)>) {
-    match pic {
-        Some((tex, uv)) => {
-            let a = smooth::seen(tex); // (one just come fades in where it is, over the quiet fill: smooth.rs)
-            if a < 1. {
+    cover_over(p, th, r, radius, None, pic);
+}
+
+/// The same over the picture it takes the place of (`was`: the same song's, under another id), which stays till this
+/// one's all in.
+pub fn cover_over(p: &egui::Painter, th: &Th, r: Rect, radius: f32, was: Option<(egui::TextureId, Rect)>, pic: Option<(egui::TextureId, Rect)>) {
+    let draw = |(tex, uv): (egui::TextureId, Rect), a: f32| {
+        p.add(RectShape::filled(r, radius, Color32::WHITE.gamma_multiply(a)).with_texture(level(p, tex, uv, r.width()), uv));
+    };
+    let a = pic.map_or(0., |x| smooth::seen(x.0)); // (one just come fades in where it is, over the quiet fill: smooth.rs)
+    if a < 1. {
+        match was {
+            Some(x) => draw(x, 1.),
+            None => {
                 p.rect_filled(r, radius, th.hair());
             }
-            p.add(RectShape::filled(r, radius, Color32::WHITE.gamma_multiply(a)).with_texture(level(p, tex, uv, r.width()), uv));
         }
-        None => {
-            p.rect_filled(r, radius, th.hair());
-        }
+    }
+    if let Some(x) = pic {
+        draw(x, a);
     }
 }
 
@@ -1915,6 +1929,9 @@ impl App {
             }
         } else {
             stage = 4;
+            if !self.stuck() && self.view() != "Cover" && (self.cover_lyrics() || self.cover_bg.is_none()) {
+                self.extreme_soon();
+            }
             let lean = self.lean_from(&p); // (it leans to the mouse, as the lyrics do: cursor.rs)
             let sz = (0.15 * w).clamp(40., 240.);
             // (the page's message for each: a song looked for, then found and its lyrics to come — or found, its sound to come
@@ -2444,7 +2461,7 @@ impl App {
         if self.panel == Some(Panel::Queue) {
             let mut items = Vec::new();
             let shuffled = self.pl.shuffling(); // (an episode's list: in its order, Shuffle on or not)
-            let left = if shuffled { self.pl.shuffle_order() } else { Vec::new() };
+            let left = if shuffled { self.pl.shuffle_order(50) } else { Vec::new() };
             if let Some(c) = &self.pl.current {
                 items.push(Item::Head("Now playing", None));
                 items.push(Item::Row { t: c.clone(), play: Act::Panel(Panel::Queue), drop: None, grip: None });
@@ -2456,12 +2473,12 @@ impl App {
             let rest = if shuffled { 0 } else { self.pl.rest().len().min(50) };
             if !left.is_empty() {
                 items.push(Item::Head("Next from the list | shuffled", Some(("Shuffle off", Act::Shuffle))));
-                for t in left.iter().take(50) {
+                for t in &left {
                     let i = self.pl.queue.iter().position(|q| q.id == t.id).unwrap_or(0);
                     items.push(Item::Row { t: t.clone(), play: Act::PlayRest(i), drop: None, grip: None });
                 }
-                if left.len() > 50 {
-                    items.push(Item::Note(format!("Then {} more: every song once", left.len() - 50)));
+                if self.pl.round_left() > 50 {
+                    items.push(Item::Note(format!("Then {} more: every song once", self.pl.round_left() - 50)));
                 }
             }
             // (Autoplay's own are listed under its head: radio.rs)
@@ -2658,6 +2675,9 @@ impl App {
                         let moving = grip.is_some() && self.drag == grip;
                         let ends = 8. + if drop.is_some() { 38. } else { 0. } + if grip.is_some() { 38. } else { 0. };
                         let pr = ui::hit(ui, &format!("qp{k}"), Rect::from_min_max(seen.min, pos2(r.right() - ends + 6., seen.max.y)), &format!("Play {}", t.title));
+                        if !moving {
+                            self.near(&pr, &t);
+                        }
                         let hov = pointer.is_some_and(|at| seen.contains(at) && panel.contains(at));
                         // (the page's .qrow: the hairline under the pointer, 0.2 s; moved, lifted — the mood's colour in it and a
                         // shadow 10 down, 30 soft, at .5)

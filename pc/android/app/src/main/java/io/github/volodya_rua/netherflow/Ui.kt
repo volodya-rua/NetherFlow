@@ -29,7 +29,10 @@ import org.json.JSONObject
 
 @Immutable data class Now(
     val id: String, val t: String, val a: String, val al: String, val art: String, val playing: Boolean, val dur: Float, val wait: Boolean, val say: String, val liked: Boolean, val off: Boolean,
-    val shuffle: Boolean, val repeat: String, val next: Boolean, val from: String, val view: String, val sing: Boolean, val talk: Boolean, val menu: String, val carry: Boolean, val artist: String, val sync: Float, val jump: Int, val hide: Int)
+    val shuffle: Boolean, val repeat: String, val next: Boolean, val from: String, val view: String, val sing: Boolean, val talk: Boolean, val menu: String, val carry: Boolean, val artist: String, val sync: Float, val jump: Int, val hide: Int, val hold: Boolean) {
+    /** What the play button says: Pause too while a song waits to be tried again, and would start by itself. */
+    val pause get() = playing || hold
+}
 
 /** `c`: Customize's choices these screens draw, by their keys (phone.rs's look, knobs.rs's knob_look): read once, as the look comes. */
 @Immutable data class Look(val bg: Int = 0x0b0b10, val a: Int = 0xffffff, val b: Int = 0x8a8aff, val ink: Int = 0xffffff, val name: String = "", val motion: Boolean = true, val mood: String = "", val app: String = "NetherFlow", val skin: String = "", val badge: String = "", val mk: Float = 1f, val faces: List<String> = emptyList(), val mic: Boolean = false, val size: Float = 1f, val side: Boolean = false, val plate: Boolean = false, val ruler: Boolean = true, val frosted: Boolean = false, val c: Map<String, String> = emptyMap())
@@ -68,6 +71,7 @@ object Ui {
     private val sheets = java.util.concurrent.ConcurrentHashMap<String, Page>() // (each panel as it last was)
     var toast by mutableStateOf<Toast?>(null)
     var asked by mutableIntStateOf(0) // (the player asked up)
+    var low by mutableIntStateOf(0) // (… and down: a page a link opened with the app, or shared to it, shows)
     var drawn by mutableStateOf(false) // (the first picture behind the screens is there)
     var intro by mutableStateOf(true)
     /** How much larger the head and the song's controls come: Interface size, as far as all of their buttons still fit. */
@@ -119,7 +123,7 @@ object Ui {
                 val when_ = SystemClock.elapsedRealtime()
                 val n = o?.takeIf { it.has("id") }?.let {
                     Now(it.s("id"), it.s("t"), it.s("a"), it.s("al"), it.s("art"), it.optBoolean("playing"), it.f("dur"), it.optBoolean("wait"), it.s("say"), it.optBoolean("liked"), it.optBoolean("off"),
-                        it.optBoolean("shuffle"), it.s("repeat"), it.optBoolean("next"), it.s("from"), it.s("view"), it.optBoolean("sing"), it.optBoolean("talk"), it.s("menu"), it.optBoolean("carry"), it.s("artist"), it.f("sync"), it.optInt("jump", 10), it.optInt("hide"))
+                        it.optBoolean("shuffle"), it.s("repeat"), it.optBoolean("next"), it.s("from"), it.s("view"), it.optBoolean("sing"), it.optBoolean("talk"), it.s("menu"), it.optBoolean("carry"), it.s("artist"), it.f("sync"), it.optInt("jump", 10), it.optInt("hide"), it.optBoolean("hold"))
                 }
                 val p = o?.f("at") ?: 0f
                 val v = o?.takeIf { it.has("vol") }?.f("vol")

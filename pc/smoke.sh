@@ -98,15 +98,18 @@ STANDIN=$!
 trap 'kill $STANDIN 2>/dev/null; rm -rf "$T"' EXIT
 timeout 10 bash -c "until [ -s '$T/port' ]; do :; done" || { echo "FAILED: the stand-in for the internet didn't start"; exit 1; }
 NET="--net http://127.0.0.1:$(cat "$T/port")"
-# a word typed is searched a moment after its last letter: the songs first, then all of it — an artist, albums, what
-# only YouTube Music has, the top result; Songs alone; Esc closes it
-go "search,type:crystal,look,look,look,look,filter:Songs,look,key:Escape,look" 5.5 'found "crystal" | quick true | songs 23' \
-    'found "crystal" | quick false | songs 23 | artists 1 | albums 3 | mine 1 | extra ["More on YouTube Music (3)"] | top song Crystal Clear | uploads 5 | stat 26 songs | full songs' \
+# a word typed is searched a moment after its last letter: whichever's songs come first, then all of it — an artist,
+# albums, the top result, the songs only YouTube Music has among Apple's; Songs alone; Esc closes it
+go "search,type:crystal,look,look,look,look,filter:Songs,look,key:Escape,look" 5.5 'found "crystal" | quick true | songs' \
+    'found "crystal" | quick false | songs 26 | artists 1 | albums 3 | mine 1 | extra [] | top song Crystal Clear | uploads 5 | stat 26 songs | full songs' \
     'stat 26 songs | full songs | filter Songs' 'page None'
-# (one search: four questions to the catalogues — the home store alone when it gave enough songs — the pictures, what's suggested while typing and the rows' lyrics marks
-# — lyrics.rs — apart; and Search's Audius songs and radio stations: audius.rs, stations.rs)
-asked=$(grep -vcE "mzstatic|googleusercontent|ytimg|get_search_suggestions|lrclib.net|music.163.com|lyrics.kugou.com|raw.githubusercontent.com|radio-browser.info|api.audius.co/v1/tracks/search" "$T/net.log")
-[ "$asked" = 4 ] || { echo "FAILED: a search asked the catalogues $asked times, not 4"; cat "$T/net.log"; exit 1; }
+# (one search: two questions to the catalogues — Apple's songs, albums and artists by one, of the home store alone when
+# it gave enough songs, and YouTube Music's — the pictures, what's suggested while typing and the rows' lyrics marks
+# — lyrics.rs — apart; and Search's Audius songs and radio stations: audius.rs, stations.rs; and its first song made
+# ready to play, once: ahead.rs)
+asked=$(grep -vcE "mzstatic|googleusercontent|ytimg|get_search_suggestions|lrclib.net|music.163.com|lyrics.kugou.com|raw.githubusercontent.com|radio-browser.info|api.audius.co/v1/tracks/search|visitor_id|/player |googlevideo" "$T/net.log")
+[ "$asked" = 2 ] || { echo "FAILED: a search asked the catalogues $asked times, not 2"; cat "$T/net.log"; exit 1; }
+[ "$(grep -c '/player ' "$T/net.log")" = 1 ] && [ "$(grep -c 'googlevideo' "$T/net.log")" = 1 ] || { echo "FAILED: the first song found wasn't made ready, or not once"; cat "$T/net.log"; exit 1; }
 # a misspelling: nothing by that name, YouTube Music says what was meant, and that is searched (its songs shown at once;
 # Crystal Clear (Acoustic), another take, a song of its own since 19 Dec)
 go "search,type:cristal cleer,look,look,look,look,look" 4.5 'top song Crystal Clear | uploads 1 | stat 12 songs | showing results for “crystal clear” | full songs'
@@ -122,7 +125,7 @@ rm -f "$T/net.log"
 go "search,type:harbour lights,look,look,look,result:0,look,look,look,look,look,look,look,look" 6.5 'stream Harbour Lights |  | itag 0 | audio/mp4 | 30 s | preview true'
 sed -i '/\/player /{/agegate/!d}' "$T/net.log" # (Autoplay's next song, found ahead meanwhile as the app finds it — ahead.rs: another upload's questions)
 asked=$(grep -c "/player" "$T/net.log")
-[ "$asked" = 4 ] || { echo "FAILED: an age-checked upload was asked for $asked times, not 4 (each of the two ways, and once more as a new visitor)"; cat "$T/net.log"; exit 1; }
+[ "$asked" = 2 ] || { echo "FAILED: an age-checked upload was asked for $asked times, not 2 (each of the two ways, no new visitor: none passes an age check)"; cat "$T/net.log"; exit 1; }
 # each part's own runs (tests/smoke-<part>.sh, read in here: they use go, $T, $NET and the stand-in started above)
 for f in tests/smoke-${ONLY:-*}.sh; do [ -f "$f" ] && . "$f"; done
 # a flag that isn't one opens nothing

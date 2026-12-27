@@ -131,8 +131,8 @@ const ROWS: &[(&str, &[&str], &str)] = &[
     ("Imported playlists", &["Kept in sync", "As imported"], "Kept in sync: checked daily for new songs (its source sees your IP)."),
     ("Your other NetherFlow", &["Bring over"], "Its likes, playlists and settings, brought here. Nothing is lost."),
     ("Folders on the home screen", &["Off", "On"], "Liked songs, downloads and playlists on home."),
-    ("Discord status", &["Off", "On"], "Shows your song to your friends on Discord."),
-    ("Listen together requests", &["On", "Off"], "Discord friends can ask to listen along. You choose."),
+    ("Discord status", &["Off", "On"], "Shows your song on your Discord status. People who see it can ask to listen along."),
+    ("Listen together requests", &["On", "Off"], "Anyone who can see your Discord status can ask to listen along. You choose."),
     ("Island", &["On", "Off"], "The song playing, in a small island over other apps."),
     ("Island look", &["Floating", "Edge"], "Floating: a pill you put anywhere. Edge: melts into a screen edge."),
     ("Island glow", &["On", "Off"], "A soft glow round the island, with the bass."),
@@ -913,16 +913,18 @@ impl App {
         format!("   plain: {} | unbuilt {:?}", rows.iter().map(|r| r.label).collect::<Vec<_>>().join(", "), rows.iter().filter(|r| !r.live).map(|r| r.label).collect::<Vec<_>>())
     }
 
-    /// Settings' and the mood menu's notes, the k-th laid out ahead (smooth.rs's ahead): where its lines break is kept
-    /// then (ui.rs's kept_breaks), so the panel's first opening lays each note out once, not once for every word in it
-    /// (~27 ms of its first frame). False: that was the last.
+    /// Settings' and the mood menu's notes laid out ahead, the k-th eight of them (smooth.rs's ahead): where their lines
+    /// break is kept then (ui.rs's kept_breaks), so the panel's first opening lays each note out once, not once for every
+    /// word in it (~27 ms of its first frame). False: those were the last. (Eight a step: a note takes a tenth of a
+    /// millisecond, all of them read again for each step more than eight of them do — one a step, a still window went on
+    /// drawing for 20 s after every start)
     pub fn note_ahead(&self, c: &Cx, k: usize) -> bool {
         let rows = |menu: bool| if menu { self.extreme_rows(self.themes_rows(self.pictures_rows(self.mood_rows()), true), "Background quality") } else { self.themes_rows(self.setting_rows(), false) };
         let notes: Vec<(String, f32)> = [false, true].into_iter().flat_map(|menu| rows(menu).into_iter().filter(|r| !r.note.is_empty()).map(move |r| (r.note, (if menu { 480f32 } else { 380. }).min(c.w - 32.) - 52.))).collect();
-        if let Some((note, tw)) = notes.get(k) {
+        for (note, tw) in notes.iter().skip(k * 8).take(8) {
             txt(note, 8.75, Fam::Mono, fade(look::panel_ink().unwrap_or(c.th.ink), 0.5)).ls(0.02).lh(14.).wrap(*tw).galley(&c.p); // (as settings() lays it out)
         }
-        k + 1 < notes.len()
+        (k + 1) * 8 < notes.len()
     }
 
     pub fn settings(&mut self, ui: &mut egui::Ui, c: &Cx, acts: &mut Vec<Act>, pressed: Option<Pos2>, btn: Rect) {

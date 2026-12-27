@@ -73,6 +73,9 @@ pub enum Act {
     /// Its bar's Start and End: where the song is now (End: the part then plays over and over).
     PartStart,
     PartEnd,
+    /// Paused while nothing plays yet (a media key, a headset, a call, the sleep timer's end): the song waited for stays
+    /// paused, it doesn't start by itself any more — Play tries it once more.
+    Stay,
 }
 
 /// What its threads say back: sent as `self.tx.send(crate::Msg::Radio(..))` (then `ctx.request_repaint()`), taken in radio_msg.
@@ -164,6 +167,8 @@ pub struct State {
     /// Smooth mix: on (Settings), and the mix readied or under way.
     smooth: bool,
     mix: Mix,
+    /// The song to come that gave no sound as it was readied: not again while this one plays.
+    dud: String,
     /// Repeat a part: the song it's on, where the part starts and ends (each, once set).
     ab: Option<(String, Option<f64>, Option<f64>)>,
     /// A song that wouldn't play, tried again by itself: when (the app's clock), which, from where; the tries so far.
@@ -172,6 +177,15 @@ pub struct State {
     /// A song waiting for the internet (main.rs: offline_wait): the connection's comings back counted then, which,
     /// from where.
     wait: Option<(u32, String, f64)>,
+}
+
+impl State {
+    /// No song starts by itself any more; the one that waited, where it would have from.
+    pub fn let_go(&mut self) -> Option<f64> {
+        self.go = false;
+        let (a, w) = (self.again.take(), self.wait.take());
+        a.map(|a| a.2).or(w.map(|w| w.2))
+    }
 }
 
 /// The song to come, readied in the engine's other player and faded in. of: the song it comes after (its id; none:
@@ -359,7 +373,7 @@ pub fn song(id: &str) -> Result<Option<Cand>, String> {
     Ok(read_radio(&j, "").0.into_iter().find(|c| c.id == id))
 }
 
-fn read_radio(j: &Value, id: &str) -> (Vec<Cand>, u32) {
+pub(crate) fn read_radio(j: &Value, id: &str) -> (Vec<Cand>, u32) {
     let (mut out, mut seen, mut year) = (Vec::new(), HashSet::new(), 0);
     search::walk(j, &mut |o| {
         let Some(v) = o.get("playlistPanelVideoRenderer") else { return true };
@@ -582,7 +596,7 @@ impl App {
                 self.menu = None;
                 self.radio.ab = self.pl.current.as_ref().filter(|_| on).map(|c| (c.id.clone(), None, None));
                 match (&self.radio.ab, on) {
-                    (Some(_), _) => self.toast = Some(("Tap Start, then End, to mark the part".into(), self.t, self.t + 5.)),
+                    (Some(_), _) => self.toast = Some((crate::phone::or_tv("Tap Start, then End, to mark the part", "Press Start, then End, to mark the part").into(), self.t, self.t + 5.)),
                     (None, false) => self.say("Repeating the part: off"),
                     (None, true) => {} // (no song playing)
                 }
@@ -602,6 +616,12 @@ impl App {
                 *b = Some(to);
                 self.seek(from);
                 self.say(format!("Repeating {} to {}", mmss(from), mmss(to)));
+            }
+            Act::Stay => {
+                if let Some(at) = self.radio.let_go() {
+                    self.stay(at);
+                    self.tg_hold();
+                }
             }
         }
     }
@@ -726,7 +746,8 @@ impl App {
         }
         // (another list played: what Autoplay had put in the last one is no longer its, and a radio is over)
         let starting = std::mem::take(&mut self.radio.starting);
-        if self.pl.queue.iter().any(|q| !self.radio.known.contains(&q.id)) {
+        let new = self.pl.queue.iter().any(|q| !self.radio.known.contains(&q.id));
+        if new {
             self.radio.items.clear();
             if !starting {
                 self.radio.station = None;
@@ -734,7 +755,9 @@ impl App {
         }
         // ponytail: told by a song the queue didn't have; another list of only songs it had (the same playlist played
         // again) keeps Autoplay's marks on them — the queue telling its lists apart when that shows
-        self.radio.known = self.pl.queue.iter().map(|q| q.id.clone()).collect();
+        if new || self.radio.known.len() != self.pl.queue.len() {
+            self.radio.known = self.pl.queue.iter().map(|q| q.id.clone()).collect(); // (the same list: as it is)
+        }
         self.radio.items.retain(|id, _| self.radio.known.contains(id));
         if !self.radio.items.contains_key(&t.id) {
             self.radio.origin = Some(t.clone());
@@ -745,6 +768,7 @@ impl App {
         self.radio.mem.heard.insert(0, k);
         self.keep_mem();
         (self.radio.now, self.radio.at) = (Some(t.clone()), (0., 0.));
+        self.radio.dud.clear();
         (self.radio.pending, self.radio.go) = (None, false);
         (self.radio.want, self.radio.waits) = (true, t.yt.is_empty() && self.saved_file(t).is_none());
     }
@@ -784,6 +808,9 @@ impl App {
                 let t = self.clock().0;
                 if t >= b || t < a - 1. {
                     self.seek(a);
+                } else if crate::phone::on() {
+                    // (a phone out of sight passes four times a second: one at the part's end, so it goes round on time)
+                    ctx.request_repaint_after(std::time::Duration::from_secs_f64(((b - t) / self.eng.p[0].r.max(0.25)).max(0.02)));
                 }
             }
         }
@@ -835,23 +862,40 @@ impl App {
     }
 
     /// The song playing wouldn't play, and none more is skipped (main.rs: song_failed): tried again from `at` in 10 s,
-    /// 20 s, 40 s, then each minute — five times (index.html: songFailed). The wait; None: not tried again (it isn't on
-    /// YouTube, or the five are over — the next failure starts them afresh).
+    /// 20 s, 40 s, then each minute — five times (index.html: songFailed), or till it plays when it's YouTube refusing
+    /// this connection: that passes by itself. The wait; None: not tried again (it isn't on YouTube, or the five are
+    /// over — the next failure starts them afresh).
     pub fn radio_again(&mut self, why: &str, at: f64) -> Option<u32> {
         let id = self.pl.current.as_ref().filter(|_| why != "not found on YouTube")?.id.clone();
-        let Some(&secs) = [10, 20, 40, 60, 60].get(self.radio.tries) else {
-            self.radio.tries = 0;
-            return None;
+        let secs = match [10, 20, 40, 60, 60].get(self.radio.tries) {
+            Some(&s) => s,
+            None if why == crate::uploads::REFUSED => 60,
+            None => {
+                self.radio.tries = 0;
+                return None;
+            }
         };
         self.radio.tries += 1;
         self.radio.again = Some((self.t + secs as f64, id, at));
         Some(secs)
     }
 
+    /// The song on the stage has been tried again by itself already (radio_again), and hasn't played since.
+    pub fn radio_waited(&self) -> bool {
+        self.radio.tries > 0 && self.trouble > 0
+    }
+
     /// The song playing waits for the internet, from `at` (main.rs: offline_wait): started again when the connection's
     /// back, if it's still the one on the stage and nobody's played it since.
     pub fn radio_wait(&mut self, at: f64) {
         self.radio.wait = self.pl.current.as_ref().map(|c| (net::backs(), c.id.clone(), at));
+    }
+
+    /// Nothing plays, and a song starts by itself: the one on the stage, tried again (radio_again) or once the internet's
+    /// back (radio_wait), or Autoplay's next after the list's end (radio_ended).
+    pub fn radio_waiting(&self) -> bool {
+        let r = &self.radio;
+        !self.playing && (r.go || r.again.is_some() || r.wait.is_some())
     }
 
     /// A like, or one taken back: more of that artist from Autoplay, or less.
@@ -1079,7 +1123,8 @@ impl App {
     fn fill(&mut self) {
         // ponytail: a song file starts no Autoplay (its tags may name nothing a catalogue knows); looked up by its
         // names when someone asks for it
-        let t = self.pl.current.clone().filter(|t| t.src.is_empty() && (self.radio.on || self.station()) && self.pl.repeat == Repeat::Off);
+        // (nor does an episode or a station, as in the page: no songs like it are looked for, and none follows it)
+        let t = self.pl.current.clone().filter(|t| t.src.is_empty() && t.ep.is_empty() && (self.radio.on || self.station()) && self.pl.repeat == Repeat::Off);
         let Some(t) = t.filter(|_| !self.pl.has_next()) else {
             self.radio.go = false;
             return;
@@ -1233,6 +1278,9 @@ impl App {
             // there, so the timeline stays where it was, never back)
             let out = !sought && m.on && !m.swapped;
             let s = out.then(|| self.mix_shown(t, d)).filter(|s| *s > t + 0.05);
+            if let Some(n) = self.radio.mix.next.as_ref().filter(|_| self.radio.mix.ready.is_some() && self.eng.other_failed) {
+                self.radio.dud = n.id.clone();
+            }
             self.mix_drop(if self.playing && !sought { "dropped: the next wouldn't open" } else { "dropped: paused or moved" });
             if let Some(s) = s {
                 self.eng.seek(0, s.min((d - 0.05).max(0.)));
@@ -1257,7 +1305,7 @@ impl App {
             // (a song file, or one saved on this device: played as usual, after — as a preview is; nothing while a
             // part of this one repeats; and no episode, this one or the next: its own sound at its own speed, as the
             // page's mix leaves them)
-            let fits = |n: &Track| n.ep.is_empty() && cur.ep.is_empty() && self.radio.ab.as_ref().is_none_or(|ab| ab.2.is_none()) && (net::on() || self.file_of(n).is_some());
+            let fits = |n: &Track| n.id != self.radio.dud && n.ep.is_empty() && cur.ep.is_empty() && self.radio.ab.as_ref().is_none_or(|ab| ab.2.is_none()) && (net::on() || self.file_of(n).is_some());
             // (Autoplay's pick too, Smooth mix or not: with it off, joined the moment this one ends, as an album's next is)
             let join = gapless || !self.radio.smooth;
             if let Some(n) = next.filter(|n| (self.radio.smooth || gapless || self.radio_pick(&n.id)) && d > 40. && left > 1. && self.pl.repeat != Repeat::One && fits(n)) {
@@ -1295,7 +1343,7 @@ impl App {
             return Some(t.clone());
         }
         if pl.shuffling() {
-            let n = pl.shuffle_order().into_iter().next();
+            let n = pl.shuffle_next();
             return n.or_else(|| pl.round_next().filter(|_| pl.repeat == Repeat::All)); // (a go round's end, Repeat all: the next round's first, drawn ahead)
         }
         pl.queue.get(pl.qi + 1).or_else(|| pl.queue.first().filter(|_| pl.repeat == Repeat::All)).cloned()
@@ -1320,7 +1368,7 @@ impl App {
         }
         let (tx, ctx, door, known) = (self.tx.clone(), self.ctx.clone(), self.door, self.uploads.get(&next.id).cloned().unwrap_or_default());
         std::thread::spawn(move || {
-            let r = uploads::resolve(&next, &known, q, &crate::can_play(), door);
+            let r = uploads::resolve(&next, &known, q, &crate::can_play(), door, &|| true);
             let _ = tx.send(crate::Msg::Radio(Msg::Mixed { n, r }));
             ctx.request_repaint();
         });
@@ -1434,6 +1482,12 @@ impl App {
         self.radio.mix.next.as_ref().filter(|_| self.radio.mix.on)
     }
 
+    /// How long till that mix hands over to it, in the sound's own time: its timeline is shown running ahead (mix_shown).
+    pub(crate) fn mix_left(&self) -> Option<f64> {
+        let m = &self.radio.mix;
+        (m.on && !m.swapped).then(|| (m.end - self.eng.p[0].now()).min(m.fade - (self.t - m.t0)))
+    }
+
     // the mix let go (index.html: mixAbort): the other player emptied, the song playing at its own volume again
     fn mix_drop(&mut self, why: &str) {
         if self.radio.mix.of.is_empty() {
@@ -1460,6 +1514,16 @@ mod tests {
     // what a scan says of a song's part (scan.rs)
     fn heard(end: f64, fade: f64, last: f64, per: f64, beat: f64, lead: f64) -> Value {
         json!({ "end": end, "fade": fade, "last": last, "rms": 0.2, "per": per, "beat": beat, "conf": 0.8, "lead": lead })
+    }
+
+    // a pause while a song's waited for: nothing's left to start it by itself, and where it was is known
+    #[test]
+    fn a_wait_let_go_starts_nothing_by_itself() {
+        let mut s = State { go: true, again: Some((60., "yt:a".into(), 42.)), ..Default::default() };
+        assert_eq!(s.let_go(), Some(42.));
+        s.wait = Some((1, "yt:a".into(), 7.));
+        assert_eq!(s.let_go(), Some(7.));
+        assert!(!s.go && s.again.is_none() && s.wait.is_none() && s.let_go().is_none());
     }
 
     #[test]

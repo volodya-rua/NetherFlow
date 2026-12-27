@@ -420,6 +420,23 @@ fn mapped_own(path: &std::path::Path) -> Option<&'static [u8]> {
     Some(b)
 }
 
+// FACES' files unpacked, one after another: made ahead of install by the start (ahead), else by it
+type Unpacked = Vec<Result<Vec<u8>, String>>;
+static AHEAD: Mutex<Option<Unpacked>> = Mutex::new(None);
+fn unpack() -> Unpacked {
+    FACES.iter().flat_map(|f| f.1).map(|f| file(f).ok_or_else(|| "not built in".to_string()).and_then(woff2)).collect()
+}
+
+/// What install takes that needs no window, made ahead of it (main.rs: Kept): the app's own faces unpacked, the user's
+/// own mapped (kept so: mapped_own).
+pub fn ahead(profile: Option<&std::path::Path>) {
+    let made = unpack();
+    *AHEAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(made);
+    if let Some(p) = profile {
+        read_ui(&p.join("fonts"));
+    }
+}
+
 /// The app's faces given to egui: "poster", "serif", "serif-i", "mono" (the text everywhere); and the lyrics' pairs,
 /// found by egui as each is first drawn (Lyrics, below). With the user's own fonts in the profile's fonts folder (see
 /// own, below), theirs in their place.
@@ -463,10 +480,12 @@ pub fn install(ctx: &egui::Context, profile: Option<&std::path::Path>) {
             base.push(file.into());
         }
     }
+    let made = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let mut made = made.unwrap_or_else(unpack).into_iter();
     for (role, files) in FACES {
         let mut fam = Vec::new();
-        for (k, file) in files.iter().enumerate() {
-            match self::file(file).ok_or_else(|| "not built in".to_string()).and_then(woff2) {
+        for (k, face) in made.by_ref().take(files.len()).enumerate() {
+            match face {
                 Ok(ttf) => {
                     let name = format!("{role}{k}");
                     f.font_data.insert(name.clone(), Arc::new(FontData::from_owned(ttf)));

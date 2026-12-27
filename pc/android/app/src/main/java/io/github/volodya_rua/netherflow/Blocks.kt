@@ -1,6 +1,7 @@
 // NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
 package io.github.volodya_rua.netherflow
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -32,9 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -48,10 +46,15 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
@@ -116,7 +119,7 @@ private fun One(b: Block) {
     val panel = LocalRoom.current.panel
     when (b.k) {
         "hero" -> Hero(b)
-        "title" -> Row(Modifier.fillMaxWidth().padding(start = side, end = side, top = if (panel) 8.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        "title" -> Row(Modifier.fillMaxWidth().padding(start = side, end = side, top = if (panel || Core.tv) 8.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Caps(b.t, Modifier.weight(1f).padding(vertical = 12.dp), 11.sp) { pal.a }
             if (b.x.isNotEmpty()) Stub(b.x, color = { pal.ink(0.75f) }) { Core.press(b.go) }
         }
@@ -125,7 +128,7 @@ private fun One(b: Block) {
         }
         "top" -> Top(b)
         "terms" -> FlowRow(Modifier.padding(horizontal = side, vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-            for (it in b.items) Box(Modifier.height(40.dp).clip(CircleShape).border(1.dp, pal.ink.copy(alpha = 0.17f), CircleShape).tap(deep = 0.05f) { Core.press(it.go) }.padding(horizontal = 16.dp), Alignment.Center) { Txt(it.t, serif(19.sp)) }
+            for (it in b.items) Box(Modifier.height(40.dp).ring().clip(CircleShape).border(1.dp, pal.ink.copy(alpha = 0.17f), CircleShape).tap(deep = 0.05f) { Core.press(it.go) }.padding(horizontal = 16.dp), Alignment.Center) { Txt(it.t, serif(19.sp)) }
         }
         // (one with a "menu": held, that's pressed — one of your own presets, removed)
         "chips" -> if (panel) FlowRow(Modifier.padding(horizontal = side, vertical = 6.dp), Arrangement.spacedBy(6.dp)) { for (it in b.items) Chip(it.t, it.on, holdOf(it.menu)) { Core.press(it.go) } }
@@ -135,11 +138,11 @@ private fun One(b: Block) {
         "choice" -> Choice(b)
         "slider" -> Set(b) { SliderRow(b) }
         "step" -> Set(b) { Step(b) }
-        "switch" -> Row(Modifier.fillMaxWidth().tap { Core.press(b.go) }.padding(horizontal = side, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        "switch" -> Lit { lit -> Row(Modifier.fillMaxWidth().tap(lit = lit) { Core.press(b.go) }.padding(horizontal = side, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt(b.t, serif(27.sp), Modifier.weight(1f))
             Caps(if (b.cur == "On") "On" else "Off", Modifier.padding(end = 10.dp))
             Switch(b.cur == "On")
-        }
+        } }
         "btns" -> if (b.t.isEmpty()) Buttons(b.items, Modifier.padding(horizontal = side, vertical = 6.dp)) else Set(b) {
             // (a setting's own few: chips, as its choices are)
             if (b.items.any { it.main }) Buttons(b.items) else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for (it in b.items) Chip(it.t, it.on) { Core.press(it.go) } }
@@ -170,7 +173,7 @@ private fun One(b: Block) {
             val k by animateFloatAsState(b.num.coerceIn(0f, 1f), tween(300), label = "meter")
             Spacer(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).drawBehind { drawRect(pal.ink(0.14f)); drawRect(pal.a, size = Size(size.width * k, size.height)) })
         }
-        "code" -> Row(Modifier.padding(horizontal = side, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, pal.ink.copy(alpha = 0.16f), RoundedCornerShape(12.dp)).tap { Core.press(b.go) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        "code" -> Row(Modifier.padding(horizontal = side, vertical = 8.dp).fillMaxWidth().ring(12.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, pal.ink.copy(alpha = 0.16f), RoundedCornerShape(12.dp)).tap { Core.press(b.go) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt(b.t, mono(13.sp, true), Modifier.weight(1f), 6)
             Caps("Copy", Modifier.padding(start = 12.dp), bold = true) { pal.a }
         }
@@ -194,7 +197,7 @@ private fun Set(b: Block, body: @Composable () -> Unit) {
         Hair(Modifier.padding(horizontal = side - 8.dp))
         Column(Modifier.padding(horizontal = side).padding(top = 14.dp, bottom = 15.dp)) {
             if (b.t.isNotEmpty()) Caps(b.t, Modifier.padding(bottom = 7.dp), 11.5.sp, lines = 2)
-            body()
+            if (Core.tv && held !== Modifier) CompositionLocalProvider(LocalHold provides { Core.press(b.say) }, body) else body()
             if (b.s.isNotEmpty()) Txt(b.s, SMALL, Modifier.padding(top = 6.dp), 8) { pal.ink(0.55f) }
         }
     }
@@ -213,13 +216,13 @@ fun Busy(t: String, modifier: Modifier = Modifier) {
 
 /** A button: the main one filled with the mood's colour, the others a line round them; nothing to do: half as strong. */
 @Composable
-fun Pill(t: String, icon: String, main: Boolean = false, bad: Boolean = false, on: Boolean = true, f: () -> Unit) {
+fun Pill(t: String, icon: String, main: Boolean = false, bad: Boolean = false, on: Boolean = true, go: String = "", f: () -> Unit) {
     val pal = LocalPal.current
     val kind = if (main) Key.PILL else Key.GHOST
     val ink = { if (skin.isNotEmpty()) keyInk(pal, kind, false, bad) else if (main) pal.bg else if (bad) RED else pal.a }
-    Row(Modifier.graphicsLayer { alpha = if (on) 1f else 0.5f }.height(38.dp).then(if (skin.isNotEmpty()) Modifier.key(pal, kind, false, bad) else Modifier.clip(CircleShape).drawBehind {
+    Row(Modifier.graphicsLayer { alpha = if (on) 1f else 0.5f }.height(38.dp).ring(if (skin.isEmpty()) 99.dp else 4.dp).then(if (skin.isNotEmpty()) Modifier.key(pal, kind, false, bad) else Modifier.clip(CircleShape).drawBehind {
         if (main) drawRect(pal.a) else drawRoundRect(if (bad) RED else pal.a, Offset(0.6.dp.toPx(), 0.6.dp.toPx()), Size(size.width - 1.2.dp.toPx(), size.height - 1.2.dp.toPx()), CornerRadius(size.height / 2), Stroke(1.2.dp.toPx()))
-    }).tap(on = on, deep = 0.05f, f = f).padding(horizontal = if (main) 20.dp else 15.dp), verticalAlignment = Alignment.CenterVertically) {
+    }).tap(on = on, deep = 0.05f, first = main && LocalRoom.current.panel, go = go, f = f).padding(horizontal = if (main) 20.dp else 15.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon.isNotEmpty() && icon in ICONS && !main) { Icon(icon, 14.dp, color = ink); Spacer(Modifier.width(9.dp)) }
         Caps(t, bold = true, color = ink)
     }
@@ -230,7 +233,7 @@ fun Pill(t: String, icon: String, main: Boolean = false, bad: Boolean = false, o
 fun Buttons(l: List<Item>, modifier: Modifier = Modifier) = Column(modifier) {
     val pal = LocalPal.current
     val (words, pills) = l.partition { it.icon.isEmpty() && !it.main && it.next }
-    if (pills.isNotEmpty()) FlowRow(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(12.dp)) { for (b in pills) Pill(b.t, b.icon, b.main, b.bad, b.go.isNotEmpty()) { Core.press(b.go) } }
+    if (pills.isNotEmpty()) FlowRow(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(12.dp)) { for (b in pills) Pill(b.t, b.icon, b.main, b.bad, b.go.isNotEmpty(), if (b.main) b.go else "") { Core.press(b.go) } }
     if (words.isNotEmpty()) FlowRow(Modifier.padding(top = 4.dp), Arrangement.spacedBy(20.dp)) { for (b in words) Stub(b.t, color = { if (b.bad) pal.a else pal.ink }) { Core.press(b.go) } }
 }
 
@@ -242,7 +245,7 @@ fun Chip(t: String, on: Boolean, held: (() -> Unit)? = null, f: () -> Unit) {
     val k by animateFloatAsState(if (on) 1f else 0f, tween(180), label = "chip")
     // (31 high as on the computer, a little more of it for a finger)
     val themed = skin.isNotEmpty()
-    Box(Modifier.height(38.dp).padding(vertical = 3.dp).then(if (themed) Modifier.key(pal, Key.SEG, on) else Modifier.clip(CircleShape).drawBehind {
+    Box(Modifier.height(38.dp).padding(vertical = 3.dp).ring(if (themed) 4.dp else 99.dp).then(if (themed) Modifier.key(pal, Key.SEG, on) else Modifier.clip(CircleShape).drawBehind {
         val w = 1.1.dp.toPx()
         drawRoundRect(lerp(pal.ink(0.17f), pal.a, k), Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(size.height / 2), Stroke(w))
     }).tap(held, deep = 0.05f, f = f).padding(horizontal = 14.dp), Alignment.Center) {
@@ -254,7 +257,7 @@ fun Chip(t: String, on: Boolean, held: (() -> Unit)? = null, f: () -> Unit) {
 @Composable
 fun Card(c: Item, modifier: Modifier, small: Boolean = false) {
     val pal = LocalPal.current
-    Column(modifier.tap(c.menu.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }, deep = 0.04f) { Core.press(c.go) }) {
+    Column(modifier.ring(8.dp).tap(c.menu.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }, deep = 0.04f, go = c.go) { Core.press(c.go) }) {
         val all = Modifier.fillMaxWidth()
         when {
             c.look == 2 -> Folder(c, all)
@@ -262,7 +265,7 @@ fun Card(c: Item, modifier: Modifier, small: Boolean = false) {
             // (an artist with no picture: their first letter)
             c.round && c.art.isEmpty() && c.arts.isEmpty() && c.n.isNotEmpty() -> Box(all.aspectRatio(1f).clip(CircleShape).drawBehind { drawRect(pal.ink(0.08f)) }, Alignment.Center) { Txt(c.n.uppercase(), serif(56.sp)) { pal.a } }
             c.art.isEmpty() && c.arts.isEmpty() && !c.round -> RingTile(c.icon.ifEmpty { "NOTE" }, c.t, c.n, all.aspectRatio(1f), c.ghost)
-            else -> Face(c.art, c.arts, c.icon, 170.dp, c.round, all.aspectRatio(1f).then(if (c.round) Modifier else Modifier.sheen()))
+            else -> Face(c.art, c.arts, c.icon, 170.dp, c.round, all.aspectRatio(1f).then(if (c.round) Modifier else Modifier.sheen()), if (small) 84.dp else 170.dp)
         }
         val at = if (c.round) TextAlign.Center else TextAlign.Start
         Txt(c.t, serif(if (small) 14.5.sp else 17.sp), all.padding(top = if (small) 6.dp else 8.dp), 1, at)
@@ -274,7 +277,7 @@ fun Card(c: Item, modifier: Modifier, small: Boolean = false) {
 @Composable
 private fun Tile(c: Item, modifier: Modifier) {
     val pal = LocalPal.current
-    Row(modifier.height(52.dp).clip(RoundedCornerShape(8.dp)).drawBehind {
+    Row(modifier.height(52.dp).ring(8.dp).clip(RoundedCornerShape(8.dp)).drawBehind {
         drawRect(pal.ink(0.04f)); drawRoundRect(pal.ink(0.15f), cornerRadius = CornerRadius(8.dp.toPx()), style = Stroke(2.dp.toPx()))
         drawRect(c.c.firstOrNull()?.let(::rgb) ?: pal.a, size = Size(4.dp.toPx(), size.height))
     }.tap(deep = 0.04f) { Core.press(c.go) }, verticalAlignment = Alignment.CenterVertically) {
@@ -289,8 +292,8 @@ private fun Tile(c: Item, modifier: Modifier) {
 private fun Top(b: Block) {
     val pal = LocalPal.current
     val r = RoundedCornerShape(16.dp)
-    Column(Modifier.padding(start = LocalRoom.current.side, end = LocalRoom.current.side, top = 2.dp, bottom = 6.dp).fillMaxWidth().clip(r).drawBehind { drawRect(pal.a(0.1f)) }.border(1.dp, pal.ink.copy(alpha = 0.17f), r)
-        .tap(b.say.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }, deep = 0.02f) { Core.press(b.go) }.padding(20.dp)) {
+    Column(Modifier.padding(start = LocalRoom.current.side, end = LocalRoom.current.side, top = 2.dp, bottom = 6.dp).fillMaxWidth().ring(16.dp).clip(r).drawBehind { drawRect(pal.a(0.1f)) }.border(1.dp, pal.ink.copy(alpha = 0.17f), r)
+        .tap(b.say.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }, deep = 0.02f, go = b.go) { Core.press(b.go) }.padding(20.dp)) {
         val s = if (b.round) CircleShape else RoundedCornerShape(8.dp)
         Box(Modifier.size(112.dp).drawBehind { drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent), center + Offset(0f, 16.dp.toPx()), size.width * 0.72f), size.width * 0.72f, center + Offset(0f, 16.dp.toPx())) }) { Face(b.art, emptyList(), b.icon, 112.dp, b.round, Modifier.fillMaxSize().clip(s)) }
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.Bottom) {
@@ -309,7 +312,7 @@ private fun Mood(c: Item, modifier: Modifier) {
     val pal = LocalPal.current
     val l = remember(c.c) { c.c.map(::rgb) }
     val k by animateFloatAsState(if (c.on) 1f else 0f, tween(180), label = "mood")
-    Row(modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).drawBehind { if (k > 0f) drawRect(pal.a(0.18f * k)) }.tap { Core.press(c.go) }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.heightIn(min = 40.dp).ring(10.dp).clip(RoundedCornerShape(10.dp)).drawBehind { if (k > 0f) drawRect(pal.a(0.18f * k)) }.tap { Core.press(c.go) }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.size(18.dp).drawBehind { orb(l, center, size.width / 2) })
         Caps(c.t, Modifier.padding(start = 10.dp), lines = 2, ls = 0.1f, color = { lerp(pal.ink, pal.a, k) })
     }
@@ -324,7 +327,7 @@ val THEME_PICS by lazy { val r = Core.act?.resources; THEMES.mapNotNull { (k, id
 private fun Theme(c: Item, modifier: Modifier) {
     val pal = LocalPal.current
     val k by animateFloatAsState(if (c.on) 1f else 0f, tween(180), label = "theme")
-    Box(modifier.aspectRatio(1.41f).clip(RoundedCornerShape(9.dp)).tap(deep = 0.05f) { Core.press(c.go) }, Alignment.Center) {
+    Box(modifier.aspectRatio(1.41f).ring(9.dp).clip(RoundedCornerShape(9.dp)).tap(deep = 0.05f) { Core.press(c.go) }, Alignment.Center) {
         val pic = THEME_PICS[c.t]
         if (pic != null) Image(pic, c.t, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         else { Spacer(Modifier.fillMaxSize().drawBehind { drawRect(rgb(c.c.getOrElse(0) { 0 })) }); Txt(c.t, serif(18.sp)) { rgb(c.c.getOrElse(1) { 0xffffff }) } }
@@ -335,12 +338,12 @@ private fun Theme(c: Item, modifier: Modifier) {
 fun tall(panel: Boolean) = if (panel) 55.dp else 72.dp
 
 @Composable
-fun SongRow(s: Item, go: String, menu: String, modifier: Modifier = Modifier, grip: (@Composable () -> Unit)? = null) {
+fun SongRow(s: Item, go: String, menu: String, modifier: Modifier = Modifier, grip: (@Composable () -> Unit)? = null) = Lit { lit ->
     val pal = LocalPal.current
     val room = LocalRoom.current
     val here by remember(s.id) { derivedStateOf { s.id.isNotEmpty() && Ui.now?.id == s.id } }
     val side = if (room.panel) 40.dp else 48.dp
-    Row(modifier.fillMaxWidth().height(tall(room.panel)).tap(menu.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }) { Core.press(go) }.drawBehind {
+    Row(modifier.fillMaxWidth().height(tall(room.panel)).tap(menu.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }, lit = lit, go = go) { Core.press(go) }.drawBehind {
         val y = size.height - 0.5.dp.toPx(); val a = room.side.toPx()
         if (!room.panel) drawLine(pal.ink(0.13f), Offset(a, y), Offset(size.width - a, y), 1.dp.toPx())
         if (s.heard > 0f) drawLine(pal.a, Offset(a, y), Offset(a + (size.width - 2 * a) * s.heard.coerceAtMost(1f), y), 1.5.dp.toPx())
@@ -369,7 +372,7 @@ fun SongRow(s: Item, go: String, menu: String, modifier: Modifier = Modifier, gr
 @Composable
 fun Tool(icon: String, size: Dp = 20.dp, box: Dp = 44.dp, color: (() -> Color)? = null, turn: Float = 0f, f: () -> Unit) {
     val pal = LocalPal.current
-    Box(Modifier.size(box).clip(CircleShape).tap(deep = 0.16f, f = f), Alignment.Center) { Icon(icon, size, if (turn == 0f) Modifier else Modifier.graphicsLayer { rotationZ = turn }, color ?: { pal.ink(0.8f) }) }
+    Box(Modifier.size(box).ring().clip(CircleShape).tap(deep = 0.16f, last = icon == "BACK", f = f), Alignment.Center) { Icon(icon, size, if (turn == 0f) Modifier else Modifier.graphicsLayer { rotationZ = turn }, color ?: { pal.ink(0.8f) }) }
 }
 
 // the song playing: three bars going up and down
@@ -394,44 +397,70 @@ fun Spin(size: Dp) {
     Spacer(Modifier.size(size).drawBehind { drawArc(pal.a, turn.floatValue * 360f, 250f, false, style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round)) })
 }
 
-// Songs put in another order by their handles: the one held follows the finger, the others make room.
+// Songs put in another order by their handles: the one held follows the finger, the others make room. One block as high
+// as all its rows, of which only those near the screen are made (a playlist of thousands at once froze), and the one held,
+// wherever the list is. A TV's is held by OK, and up and down take it a row on: all the way it's the same handle the
+// remote's on, and Rust hears of the order once, as it's put down (told at each row, the whole page came back each time,
+// older than what was on the screen).
+private const val NEAR = 8 // (rows made beyond the screen, each side: there before a fling or a shift brings them in)
+
 @Composable
 private fun Movable(b: Block) {
-    val pal = LocalPal.current
-    val px = with(LocalDensity.current) { tall(LocalRoom.current.panel).toPx() }
-    var held by remember { mutableIntStateOf(-1) }
-    var dy by remember { mutableFloatStateOf(0f) }
+    val high = tall(LocalRoom.current.panel)
+    val row = with(LocalDensity.current) { high.roundToPx() }
+    val screen = LocalWindowInfo.current.containerSize.height
+    val held = remember { mutableIntStateOf(-1) }
+    val dy = remember { mutableFloatStateOf(0f) }
     var l by remember(b.items) { mutableStateOf(b.items) }
-    Column {
-        l.forEachIndexed { i, it ->
-            key(i, it.id) {
-                val to = if (held < 0) -1 else (held + (dy / px).roundToInt()).coerceIn(0, l.lastIndex)
-                val shift = when { held < 0 || i == held -> 0f; i in (held + 1)..to -> -px; i in to until held -> px; else -> 0f }
-                val y by animateFloatAsState(shift, tween(if (held < 0) 0 else 180, easing = OUT), label = "make room")
-                SongRow(it, it.go.ifEmpty { "row:${b.at + i}" }, it.menu, Modifier.zIndex(if (i == held) 1f else 0f).graphicsLayer { translationY = if (i == held) dy else y }.drawBehind { if (i == held) drawRect(lerp(pal.bg, pal.a, 0.18f)) }) {
-                    Box(Modifier.size(42.dp).pointerInput(i, l) {
-                        detectDragGestures(
-                            onDragStart = { held = i; dy = 0f },
-                            onDragEnd = {
-                                val at = (i + (dy / px).roundToInt()).coerceIn(0, l.lastIndex)
-                                if (at != i) { l = l.toMutableList().also { m -> m.add(at, m.removeAt(i)) }; Core.press("${b.move}:$i:$at") }
-                                held = -1; dy = 0f
-                            },
-                            onDragCancel = { held = -1; dy = 0f },
-                        ) { c, d -> c.consume(); dy += d.y }
-                    }, Alignment.Center) { Icon("GRIP", 16.dp) { pal.ink(0.5f) } }
-                }
-            }
-        }
+    var first by remember { mutableIntStateOf(0) }
+    val order = remember(b.items) { { from: Int, at: Int -> l = l.toMutableList().also { m -> m.add(at, m.removeAt(from)) }; Core.press("${b.move}:$from:$at") } }
+    Layout({
+        val h = held.intValue
+        val made = first until minOf(l.size, first + screen / row + 1 + 2 * NEAR)
+        for (i in if (h < 0 || h >= l.size || h in made) made.toList() else (made + h).sorted()) key(i, l[i].id) { MoveRow(b, l, i, held, dy, order) }
+    }, Modifier.onGloballyPositioned { first = ((-it.positionInWindow().y / row).toInt() - NEAR).coerceIn(0, maxOf(0, l.size - 1)) }) { m, c ->
+        val rows = m.map { (it.layoutId as Int) to it.measure(c.copy(minHeight = 0)) }
+        layout(c.maxWidth, l.size * row) { for ((i, p) in rows) p.placeRelative(0, i * row) }
     }
 }
 
 @Composable
-private fun RowItem(r: Item) {
+private fun MoveRow(b: Block, l: List<Item>, i: Int, held: MutableIntState, dy: MutableFloatState, order: (Int, Int) -> Unit) {
+    val pal = LocalPal.current
+    val px = with(LocalDensity.current) { tall(LocalRoom.current.panel).let { if (Core.tv) it.roundToPx().toFloat() else it.toPx() } } // (a TV's step: a whole row, hundreds of them never a bit off)
+    val it = l[i]
+    val h = held.intValue
+    val to = if (h < 0) -1 else (h + (dy.floatValue / px).roundToInt()).coerceIn(0, l.lastIndex)
+    val shift = when { h < 0 || i == h -> 0f; i in (h + 1)..to -> -px; i in to until h -> px; else -> 0f }
+    val y by animateFloatAsState(shift, tween(if (h < 0) 0 else 180, easing = OUT), label = "make room")
+    val put: () -> Unit = {
+        val at = (i + (dy.floatValue / px).roundToInt()).coerceIn(0, l.lastIndex)
+        if (at != i) order(i, at)
+        held.intValue = -1; dy.floatValue = 0f
+    }
+    if (Core.tv && i == h) BackHandler(onBack = put)
+    SongRow(it, it.go.ifEmpty { "row:${b.at + i}" }, it.menu, Modifier.layoutId(i).zIndex(if (i == h) 1f else 0f).graphicsLayer { translationY = if (i == held.intValue) dy.floatValue else y }.drawBehind { if (i == held.intValue) drawRect(lerp(pal.bg, pal.a, 0.18f)) }) {
+        // (a TV: OK takes it, and puts it down; so do Back, and left and right, which then go on from there)
+        Box(Modifier.size(42.dp).ring().spot(arrow = { _, y, n -> when {
+            held.intValue != i -> false
+            y == 0 -> { put(); false }
+            else -> { if (Tv.paced(n) && i + (dy.floatValue / px).roundToInt() + y in l.indices) { dy.floatValue += y * px; Tv.along(y * px) }; true }
+        } }) { if (held.intValue == i) put() else { held.intValue = i; dy.floatValue = 0f } }.pointerInput(i, l) {
+            detectDragGestures(
+                onDragStart = { held.intValue = i; dy.floatValue = 0f },
+                onDragEnd = put,
+                onDragCancel = { held.intValue = -1; dy.floatValue = 0f },
+            ) { c, d -> c.consume(); dy.floatValue += d.y }
+        }, Alignment.Center) { Icon("GRIP", 16.dp) { if (Core.tv && i == held.intValue) pal.a else pal.ink(0.5f) } }
+    }
+}
+
+@Composable
+private fun RowItem(r: Item) = Lit { lit ->
     val pal = LocalPal.current
     val room = LocalRoom.current
     val pic = r.art.isNotEmpty() || r.arts.isNotEmpty() || r.round
-    Row(Modifier.fillMaxWidth().heightIn(min = if (pic) 68.dp else if (room.menu) 40.dp else 46.dp).tap(r.menu.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }, r.go.isNotEmpty()) { Core.press(r.go) }.drawBehind {
+    Row(Modifier.fillMaxWidth().heightIn(min = if (pic) 68.dp else if (room.menu) 40.dp else 46.dp).tap(r.menu.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }, r.go.isNotEmpty(), lit = lit) { Core.press(r.go) }.drawBehind {
         val a = room.side.toPx()
         if (!room.panel) drawLine(pal.ink(0.13f), Offset(a, size.height), Offset(size.width - a, size.height), 1.dp.toPx())
     }.padding(horizontal = room.side, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -475,7 +504,7 @@ private fun SliderRow(b: Block) {
     val pal = LocalPal.current
     var v by remember(b.num) { mutableFloatStateOf(b.num) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Slide(if (b.to > b.from) (v - b.from) / (b.to - b.from) else 0f, Modifier.weight(1f).height(36.dp)) { f, _ ->
+        Slide(if (b.to > b.from) (v - b.from) / (b.to - b.from) else 0f, Modifier.weight(1f).height(36.dp), if (b.step > 0 && b.to > b.from) b.step / (b.to - b.from) else 0.01f) { f, _ ->
             val x = b.from + f * (b.to - b.from)
             val y = if (b.step > 0) (x / b.step).roundToInt() * b.step else x
             if (y != v) { v = y; Core.press(b.go, if (b.step >= 1f) y.roundToInt().toString() else y.toString()) }
@@ -489,16 +518,16 @@ private fun SliderRow(b: Block) {
 private fun Step(b: Block) {
     val pal = LocalPal.current
     var v by remember(b.num) { mutableFloatStateOf(b.num) }
+    val by = { n: Int -> val to = (v + n * b.step.coerceAtLeast(1f)).coerceIn(b.from, b.to); if (to != v) { v = to; Core.press(b.go, v.roundToInt().toString()) } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         for (d in listOf(-1, 1)) {
             if (d > 0) Caps(said(b, v), Modifier.widthIn(min = 84.dp).padding(horizontal = 12.dp), 14.sp, true, align = TextAlign.Center) { pal.a }
-            Box(Modifier.size(40.dp).pointerInput(b.go, d) {
+            Box(Modifier.size(40.dp).ring().spot(again = true) { by(d) }.pointerInput(b.go, d) {
                 awaitEachGesture {
                     awaitFirstDown().consume()
                     var n = 0
                     while (true) {
-                        val to = (v + d * (if (n > 5) 5 else 1) * b.step.coerceAtLeast(1f)).coerceIn(b.from, b.to)
-                        if (to != v) { v = to; Core.press(b.go, v.roundToInt().toString()) }
+                        by(d * if (n > 5) 5 else 1)
                         val up = withTimeoutOrNull(if (n++ == 0) 450L else 110L) { while (awaitPointerEvent().changes.any { it.pressed }) {} ; true }
                         if (up == true) break
                     }
@@ -508,12 +537,13 @@ private fun Step(b: Block) {
     }
 }
 
-/** A line slid along, 0 … 1: `f(where, let go)`; a finger that goes up or down scrolls what it's in. */
+/** A line slid along, 0 … 1: `f(where, let go)`; a finger that goes up or down scrolls what it's in. `by`: a step of a TV's
+ *  left and right. */
 @Composable
-fun Slide(k: Float, modifier: Modifier, f: (Float, Boolean) -> Unit) {
+fun Slide(k: Float, modifier: Modifier, by: Float = 0.05f, f: (Float, Boolean) -> Unit) {
     val pal = LocalPal.current
     val go by rememberUpdatedState(f)
-    Spacer(modifier.pointerInput(Unit) {
+    Spacer(modifier.ring(8.dp, 2.dp).spot(arrow = { x, _, n -> x != 0 && true.also { go((k + x * by * if (n > 10) 4 else 1).coerceIn(0f, 1f), true) } }) {}.pointerInput(Unit) {
         val r = 8.dp.toPx()
         awaitEachGesture {
             val d = awaitFirstDown()
@@ -554,7 +584,7 @@ private fun Hero(b: Block) {
         val room = with(androidx.compose.ui.platform.LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
         val beside = face && !LocalRoom.current.panel
         val small = !room || b.small
-        val across = if (small) 104.dp else if (low()) 156.dp else 190.dp
+        val across = if (small) 104.dp else if (Core.tv) 140.dp else if (low()) 156.dp else 190.dp
         if (beside) Row(verticalAlignment = Alignment.CenterVertically) {
             Sleeve(b, across)
             Column(Modifier.padding(start = if (b.round) 18.dp else across * 0.606f)) {
@@ -584,24 +614,25 @@ fun Input(b: Block, modifier: Modifier = Modifier) {
     val side = LocalRoom.current.side
     val keys = LocalFocusManager.current
     var v by remember(b.id) { mutableStateOf(TextFieldValue(b.v, TextRange(b.v.length))) }
-    var typing by remember { mutableStateOf(false) }
+    val box = remember { Typing() }
+    val typing = box.on
+    val here = remember { mutableStateOf(false) } // (a TV: the remote's on it)
     var sent by remember(b.id) { mutableStateOf(b.v) }
     // (changed by the app itself — a search picked, cleared —, never under the finger that's typing)
     LaunchedEffect(b.v) { if (b.v != sent && (!typing || b.v.isEmpty())) { v = TextFieldValue(b.v, TextRange(b.v.length)); sent = b.v } }
     if (b.live) LaunchedEffect(v.text) { if (v.text != sent) { delay(280); sent = v.text; Core.press(b.go, v.text) } }
-    val go = { sent = v.text; Core.press(b.go, v.text); keys.clearFocus() }
-    val first = remember { FocusRequester() }
-    if (b.focus) LaunchedEffect(b.id) { delay(280); runCatching { first.requestFocus() } }
     val big = b.id == "find" // (Search's own: what's typed, large)
+    val go = { sent = v.text; Core.press(b.go, v.text); keys.clearFocus(); if (big) Tv.found() }
+    if (b.focus) LaunchedEffect(b.id) { delay(280); box.start() }
     val style = if (big) poster(if (v.text.isEmpty()) 44.sp else 30.sp) else if (b.lines > 1) mono(12.sp) else serif(22.sp)
-    val lit by animateFloatAsState(if (typing) 1f else 0f, tween(180), label = "typing")
+    val lit by animateFloatAsState(if (typing || here.value) 1f else 0f, tween(180), label = "typing")
     Row(modifier.padding(start = side, end = side, top = if (big) 14.dp else 6.dp, bottom = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).heightIn(min = 48.dp).drawBehind { drawLine(lerp(pal.ink(0.17f), pal.a, lit), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).ring(10.dp).typed(box, b.focus, lit = here).drawBehind { drawLine(lerp(pal.ink(0.17f), pal.a, lit), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }, verticalAlignment = Alignment.CenterVertically) {
             if (b.icon.isNotEmpty() && !big) { Icon(b.icon, 14.dp) { pal.a }; Spacer(Modifier.width(12.dp)) }
             Box(Modifier.weight(1f).padding(vertical = 8.dp), Alignment.CenterStart) {
                 if (v.text.isEmpty()) Txt(if (big) b.hint.uppercase() else b.hint, if (big) style else serif(if (b.lines > 1) 18.sp else 22.sp)) { pal.ink(if (big) 0.3f else 0.4f) }
-                BasicTextField(v, { v = it }, Modifier.fillMaxWidth().focusRequester(first).onFocusChanged { typing = it.isFocused }, textStyle = style.copy(color = pal.ink), cursorBrush = SolidColor(pal.a),
-                    singleLine = b.lines <= 1, minLines = b.lines, maxLines = if (b.lines > 1) 8 else 1, visualTransformation = if (big) CAPITALS else VisualTransformation.None,
+                BasicTextField(v, { v = it }, Modifier.fillMaxWidth().types(box), textStyle = style.copy(color = pal.ink), cursorBrush = SolidColor(pal.a),
+                    singleLine = b.lines <= 1 && !(b.id == "import" && '\n' in v.text), minLines = b.lines, maxLines = if (b.lines > 1 || b.id == "import") 8 else 1, visualTransformation = if (big) CAPITALS else VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(imeAction = if (b.lines > 1) ImeAction.Default else if (b.icon == "FIND") ImeAction.Search else ImeAction.Done), keyboardActions = KeyboardActions { go() })
             }
             if (v.text.isNotEmpty() && b.icon == "FIND") Tool("X", 13.dp) { v = TextFieldValue(""); sent = ""; Core.press(b.go, "") }
@@ -645,7 +676,10 @@ private fun Eq(b: Block) {
     val v = remember(b.items.size) { b.items.map { mutableFloatStateOf(it.num) } }
     if (v.isEmpty()) return
     var held by remember { mutableStateOf(false) }
-    LaunchedEffect(b.items, held) { if (!held) b.items.forEachIndexed { i, it -> v[i].floatValue = it.num } }
+    // (a TV: the point the remote's on, and the one it moves: OK, then up and down, OK again to stop)
+    val lit = remember(v) { v.map { mutableStateOf(false) } }
+    var edit by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(b.items, held, edit) { if (!held && edit < 0) b.items.forEachIndexed { i, it -> v[i].floatValue = it.num } }
     val now by rememberUpdatedState(b)
     // (the curve's colour, the shade under it and its points, as Customize's Sound page has them: knobs/sound.rs)
     val lk = Ui.look.c
@@ -654,7 +688,7 @@ private fun Eq(b: Block) {
     val dot = when (lk["sound.points"]) { "Small" -> 4.dp; "Big" -> 8.dp; else -> 6.dp }
     Column(Modifier.fillMaxWidth().padding(horizontal = side - 4.dp).padding(top = 14.dp)) {
         Box {
-            Spacer(Modifier.fillMaxWidth().height(190.dp).pointerInput(v) {
+            Spacer(Modifier.fillMaxWidth().height(if (Core.tv) 150.dp else 190.dp).pointerInput(v) {
                 awaitEachGesture {
                     val d = awaitFirstDown()
                     val i = (d.position.x / size.width * v.size).toInt().coerceIn(0, v.lastIndex)
@@ -682,8 +716,17 @@ private fun Eq(b: Block) {
                 }
                 if (shade > 0f) drawPath(Path().apply { addPath(line); lineTo(size.width, size.height); lineTo(0f, size.height); close() }, Brush.verticalGradient(listOf(col.copy(alpha = shade), col.copy(alpha = 0f)), at.minOf { it.y }, size.height))
                 drawPath(line, col, style = Stroke(1.8.dp.toPx()))
-                for (o in at) { drawCircle(lerp(pal.bg, Color.Black, 0.3f), dot.toPx(), o); drawCircle(col, dot.toPx(), o, style = Stroke(1.6.dp.toPx())) }
+                at.forEachIndexed { i, o ->
+                    if (i == edit) { drawCircle(col, dot.toPx() * 1.4f, o); drawCircle(pal.ink, dot.toPx() * 1.4f, o, style = Stroke(2.dp.toPx())) }
+                    else { drawCircle(lerp(pal.bg, Color.Black, 0.3f), dot.toPx(), o); drawCircle(col, dot.toPx(), o, style = Stroke(1.6.dp.toPx())) }
+                    if (lit[i].value) drawCircle(pal.a, dot.toPx() * 1.4f + 5.dp.toPx(), o, style = Stroke(2.dp.toPx()))
+                }
             })
+            if (Core.tv) Row(Modifier.matchParentSize()) {
+                for (i in v.indices) Spacer(Modifier.weight(1f).fillMaxHeight().spot(lit = lit[i], leave = { edit = -1 }, arrow = { _, y, _ ->
+                    edit == i && y != 0 && true.also { val x = (v[i].floatValue.roundToInt() - y.toFloat()).coerceIn(now.from, now.to); if (x != v[i].floatValue) { v[i].floatValue = x; Core.press(now.go, "$i:$x") } }
+                }) { edit = if (edit == i) -1 else i })
+            }
             Txt("+${b.to.roundToInt()}", mono(8.sp)) { pal.ink(0.6f) }
             Txt("${b.from.roundToInt()}", mono(8.sp), Modifier.align(Alignment.BottomStart)) { pal.ink(0.6f) }
         }
@@ -694,7 +737,7 @@ private fun Eq(b: Block) {
                 Txt(it.t.uppercase(), mono(8.sp, true)) { pal.ink(0.75f) }
             } }
         }
-        Caps("Drag the points", Modifier.padding(start = 4.dp, top = 12.dp, bottom = 10.dp)) { pal.ink(0.55f) }
+        Caps(if (Core.tv) "Choose a point, then up and down change it | choose it again to stop" else "Drag the points", Modifier.padding(start = 4.dp, top = 12.dp, bottom = 10.dp), lines = 2) { pal.ink(0.55f) }
     }
 }
 

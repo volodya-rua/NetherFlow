@@ -27,6 +27,16 @@ lgo collab "netherflow://p/%23e.ABCDEFGHJKLMNPQR" 2 'link other'
 lgo code "netherflow://code/NF1-abc" 2 'link code' 'presets dlg Add'
 # anything else: said, nothing run
 lgo other "netherflow://run/calc.exe" 2 'link other' "This version can't open that NetherFlow link"
+# the address Discord's button opens (its /o/ page, the link after its #), pasted in Search or shared to a phone's app:
+# the link in it opened, never searched for (a friend's name and code are in it)
+# — also with words before it, or without its https:// as browsers copy it
+for l in "https://volodya-rua.github.io/NetherFlow/o/#netherflow://song/1001" "volodya-rua.github.io/NetherFlow/o/#netherflow://song/1001" "Join me: netherflow://song/1001"; do
+    go "search,type:$l,look,look,look,look" 4 'link song 1001' 'opened song Crystal Clear' 'play '
+    ! grep -qi 'volodya-rua\|netherflow%3A' "$T/net.log" || { echo "FAILED, run $n: a pasted link of the app's own was searched for"; grep -i 'volodya-rua\|netherflow%3A' "$T/net.log" | head -3; exit 1; }
+done
+# (a song's own /p/ link with what Facebook puts before its #)
+go "search,type:https://volodya-rua.github.io/NetherFlow/p/?fbclid=x#$one,look,look,look,look" 4 'opened song Glass Harbour' 'play '
+! grep -qi 'volodya-rua\|fbclid' "$T/net.log" || { echo "FAILED, run $n: a /p/ link with a ? in it was searched for"; exit 1; }
 
 # a second start with a link, while the first runs: it hands the link over and ends, no window of its own
 n=$((n + 1))

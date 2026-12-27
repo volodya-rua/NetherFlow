@@ -24,5 +24,6 @@ at=$(grep -F '   episode "Stand-in Pop"' "$T/log" | tail -1 | sed -E 's/.* \| at
 [ "$at" -ge 2 ] 2>/dev/null || { echo "FAILED, run $n: the station played to ${at:-nothing} s, not 2"; grep -E "^(do |   (episode|status|station))" "$T/log" | tail -6; exit 1; }
 grep -q '^GET radio.standin.example/live/st-0005.mp3' "$T/net.log" && [ "$(grep -c '/json/url/st-0005' "$T/net.log")" = 1 ] || { echo "FAILED, run $n: the station's address wasn't asked for once as it played"; grep -E "json/url|live/" "$T/net.log"; exit 1; }
 grep -F '   episode "Stand-in Pop"' "$T/log" | tail -1 | grep -q 'kept -' || { echo "FAILED, run $n: a live station's place was kept"; exit 1; }
+! grep -E "(youtube.com|audius.co).*Stand-in Pop" "$T/net.log" || { echo "FAILED, run $n: a station was looked for as a song"; exit 1; }
 # (started again) kept: Your stations has it
 go "stations,look,look" 3 'shows Radio | find "" | found - | mine 1 | new - | top 4'

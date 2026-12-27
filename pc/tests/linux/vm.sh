@@ -4,13 +4,13 @@
 # guest started first, signed in: wsl -d $NF_VM_DISTRO -- bash /vm/run.sh noble). Nothing on the PC's screen or speakers:
 # the guest's picture by QMP's screendump, its sound by wavcapture into a file. Results into pc/target/linux-test.
 # From Windows (Git Bash):  MSYS_NO_PATHCONV=1 wsl.exe -d "$NF_VM_DISTRO" -u root -- bash /mnt/c/…/pc/tests/linux/vm.sh <what>
-#   pkg | push | snd [secs] | keys | shot <name> | get | launch | filebox | <a guest.sh check>     (R=resolute: 26.04)
+#   pkg | push | snd [secs] | keys | away | shot <name> | get | launch | filebox | <a guest.sh check>     (R=resolute: 26.04)
 R=${R:-noble}; G() { /vm/g.sh $R "$@"; }
 W=$(cd "$(dirname "$0")/../.." && pwd) # (pc/, as this WSL sees it)
 S=$W/target/linux-test; mkdir -p "$S"
 qmp() { printf '%s\n' '{"execute":"qmp_capabilities"}' "$1" | socat -t 2 - UNIX-CONNECT:/vm/$R.qmp > /dev/null; }
 hmp() { printf '%s\n' "$1" | socat -t 2 - UNIX-CONNECT:/vm/$R.hmp > /dev/null; }
-key() { qmp "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[{\"type\":\"qcode\",\"data\":\"$1\"}]}}"; }
+key() { local k; for q in "$@"; do k="$k${k:+,}{\"type\":\"qcode\",\"data\":\"$q\"}"; done; qmp "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[$k]}}"; } # (several: held down together)
 shot() { qmp "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"/vm/$R-$1.png\",\"format\":\"png\"}}"; sleep 1; cp /vm/$R-$1.png "$S/"; }
 case $1 in
 pkg) # the .deb and the .tar.gz, from the Linux build (linux-build.sh)
@@ -33,6 +33,12 @@ snd) # the guest's sound card recorded while the app plays, unmuted (guest.sh pl
 keys) # the keyboard's media keys pressed on the guest (QEMU's keyboard) while guest.sh mpris runs
     for i in $(seq 120); do G "test -f nf/out/mpris-ready" && break; sleep 1; done
     key audioplay; sleep 4; key audionext; sleep 4; echo "keys pressed"
+    ;;
+away) # guest.sh away: the window hidden (Super+H) and brought back (Alt+Tab) while a song plays
+    G "rm -f nf/out/away-*; bash nf/guest.sh away" & P=$!
+    for i in $(seq 90); do G "test -f nf/out/away-ready" && break; sleep 1; done
+    key meta_l h; sleep 9; G "touch nf/out/away-hidden"; sleep 2; key alt tab; sleep 5; G "touch nf/out/away-back"
+    wait $P
     ;;
 shot)
     shot "$2"

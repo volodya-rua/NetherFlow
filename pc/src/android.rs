@@ -98,6 +98,7 @@ pub extern "system" fn Java_io_github_volodya_1rua_netherflow_Core_nativeStart(m
     netherflow_sound::media::set_hook(media); // (the phone's media controls: the song and its state, to the Kotlin side)
     let _ = ARGS.set(a);
     mail().ppp = ppp;
+    let _ = crate::MAIN_AT.set(crate::epoch_ms());
     let _ = std::thread::Builder::new().name("core".into()).stack_size(16 << 20).spawn(core);
 }
 
@@ -241,6 +242,7 @@ fn core() {
             RING.notify_all();
         }
     });
+    crate::Kept::ahead(crate::profile_dir(&o)); // (what's kept, read beside all this: main.rs)
     let mut cfg = crate::graphics(&o);
     let instance = pollster::block_on(cfg.wgpu_setup.new_instance());
     // (the first picture waited for a moment: the card chosen is one that can draw there)
@@ -277,6 +279,7 @@ fn core() {
     let (mut inset, mut film) = (0., None);
     let mut press = Vec::<egui::Event>::new(); // (a touch on the stage: down in one pass, up in the next)
     let mut cost = (0u32, 0f32, 0f32, 0f32, Instant::now()); // (a test's: pictures, their work here, the wait for a place to draw, the graphics' own)
+    let mut line = None::<Instant>; // (out of sight: when the next line of the lyrics is sung, for the lock screen's)
     loop {
         // (the picture taken back, or a new one; then a pass once one's wanted, no sooner than the pace)
         let (size, ppp, shown, early) = {
@@ -313,14 +316,17 @@ fn core() {
                 let turn = last + every;
                 let early = m.pressed && shown && now < turn; // (a press between two pictures: answered now, nothing drawn, the pictures' steps as even as before)
                 let next = if early { now } else { turn };
-                if (m.woken || m.due.is_some_and(|d| d <= now) || !shown) && next <= now {
+                let sung = line.is_some_and(|l| l <= now); // (at its own moment, whatever the pace)
+                if ((m.woken || m.due.is_some_and(|d| d <= now)) && next <= now) || sung {
                     (m.woken, m.due, m.pressed) = (false, None, false);
-                    if !early {
+                    // (a line's, before its turn: the next turn stays where it was, so a press just after isn't late)
+                    if !early && next <= now {
                         last = if now - next < every { next } else { now };
                     }
                     break (m.size, m.ppp, shown, early);
                 }
-                let until = if m.woken || !shown { next } else { m.due.map_or(now + Duration::from_secs(1), |d| d.max(next)) };
+                let until = if m.woken { next } else { m.due.map_or(now + Duration::from_secs(1), |d| d.max(next)) };
+                let until = line.map_or(until, |l| until.min(l));
                 m = RING.wait_timeout(m, until.saturating_duration_since(now)).unwrap_or_else(|e| e.into_inner()).0;
             }
         };
@@ -368,6 +374,7 @@ fn core() {
             eframe::App::logic(&mut app, ui.ctx(), &mut frame);
             eframe::App::ui(&mut app, ui, &mut frame);
         });
+        line = app.phone_next_line().filter(|_| !shown).map(|d| Instant::now() + d);
         for c in std::mem::take(&mut out.platform_output.commands) {
             match c {
                 egui::OutputCommand::CopyText(t) => drop(to_kotlin("copy", &t)),
@@ -524,6 +531,9 @@ fn drop_window() {
 
 // What Kotlin sent, done in the core's own pass.
 fn heard(app: &mut crate::App, ctx: &egui::Context, k: &str, d: &str, _inset: &mut f32) {
+    if k == "shown" {
+        app.eng.send(serde_json::json!({ "op": "away", "on": d == "0" })); // (out of sight: no spectrum made for nobody — sound/src/lib.rs, full)
+    }
     match k {
         "link" => {
             let ok = app.people_open_shared(ctx, d); // (a shared song, playlist or session: people.rs)
@@ -531,12 +541,13 @@ fn heard(app: &mut crate::App, ctx: &egui::Context, k: &str, d: &str, _inset: &m
                 // (anything else shared to the app — YouTube's, Spotify's or Apple Music's link, words —: as put in Search)
                 app.phone_in(ctx, "do", "tab:search");
                 app.phone_in(ctx, "do", &format!("find:={d}"));
+                app.phone.low = app.page.is_some(); // (none: a song's link, it plays)
             }
-            log(&format!("link {ok} {}", d.chars().take(120).collect::<String>()));
+            log(&format!("link {ok}"));
         }
         "shown" if d == "0" => {
             // (out of sight, Android may end the app at any moment with no close of its own: what's kept, written now)
-            app.keep();
+            app.keep(true);
             app.store.tick(true);
         }
         // (something frosted on screen, or nothing now: Frost.kt — its blurred copy made at once)
@@ -551,6 +562,10 @@ fn heard(app: &mut crate::App, ctx: &egui::Context, k: &str, d: &str, _inset: &m
         // (these say themselves whether the pages are looked at again: phone.rs)
         "do" | "scrub" => return app.phone_in(ctx, k, d),
         "installer" => app.update_android(d),
+        "tv" => {
+            crate::phone::TV.store(true, Relaxed);
+            crate::phone::DEAF.store(d == "deaf", Relaxed);
+        }
         "voice" => crate::voice::android_heard(d),
         "car" => app.car_ask(d),
         "gallery" => {
@@ -662,7 +677,10 @@ fn class_of(g: &GlobalRef) -> &JClass<'static> {
 pub extern "system" fn Java_io_github_volodya_1rua_netherflow_Core_nativeSend(mut env: JNIEnv, _: JClass, kind: JString, data: JString) {
     let (Ok(k), Ok(d)) = (env.get_string(&kind).map(String::from), env.get_string(&data).map(String::from)) else { return };
     if !(k == "stage" || k == "line" || k == "voice" && d.starts_with("level")) { // (many a second)
-        log(&format!("from Kotlin: {k} {}", if k == "route" { String::new() } else { d.chars().take(120).collect::<String>() })); // (a route names what's connected: nobody else's)
+        // (a route names what's connected, a link maybe a friend and their code, a box what's typed in it — a session's or
+        // Sync's code: nobody else's)
+        let said = if k == "route" || k == "link" { "" } else { d.split('=').next().unwrap_or("") };
+        log(&format!("from Kotlin: {k} {}", said.chars().take(120).collect::<String>()));
     }
     match (k.as_str(), d.split_once(' ')) {
         // (a press on the phone's media controls, the notification's or the lock screen's: as a computer's media key)
@@ -726,7 +744,8 @@ fn media(m: netherflow_sound::media::Msg) {
             let mut file = String::new();
             if let (false, Some(dir)) = (art.is_empty(), std::env::var_os("TMPDIR")) {
                 let f = std::path::Path::new(&dir).join("cover");
-                match crate::net::bytes(&art).and_then(|b| std::fs::write(&f, b).map_err(|e| e.to_string())) {
+                // (the cover as it's kept here, asked of the internet only once: screen.rs)
+                match crate::screen::cover_bytes(&art).ok_or_else(|| "none".to_string()).and_then(|b| std::fs::write(&f, b).map_err(|e| e.to_string())) {
                     Ok(()) => file = f.to_string_lossy().into_owned(),
                     Err(e) => log(&format!("cover: {e}")),
                 }
@@ -740,6 +759,12 @@ fn media(m: netherflow_sound::media::Msg) {
             to_kotlin("kick", &format!("{k:.2}"));
         }
     }
+}
+
+// A song that's waited for, told from here: the engine, empty or played out, has no word of it. on: it plays by itself as
+// soon as it can (the phone's own controls say Pause); else paused in that wait, or not tried again (they say Play).
+pub fn waits(on: bool, t: f64, d: f64) {
+    to_kotlin("state", &format!("1 {t:.3} {d:.3} {}", if on { "waits" } else { "stays" }));
 }
 
 static SHOWN: AtomicBool = AtomicBool::new(true); // (in sight)

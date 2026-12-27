@@ -653,6 +653,11 @@ pub fn line_at(ls: &[Line], t: f64) -> Option<usize> {
     idx
 }
 
+/// How long after t line_at names a later line, in the song's seconds; None: no more to come.
+pub fn next_line_in(ls: &[Line], t: f64) -> Option<f64> {
+    ls.iter().enumerate().map(|(i, l)| l.t - t - if i > 0 { LEAD } else { 0. }).find(|w| *w > 0.)
+}
+
 /// Timed lines moved onto YouTube Music's timing of the same recording (`refs`: their lines' starts and words), the
 /// page's alignTo: by how far the lines both have run apart — the middle of those gaps, so a chorus line matched to its
 /// other time doesn't count —; then a line timed only as a whole (no word timing) starts where theirs does, when that's
@@ -886,6 +891,17 @@ pub fn deck(ls: &[Line], idx: usize, dur: f64, pace: f64) -> Deck {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // the phone's wake for the lock screen's line: just before the wait is over the line is the same, just after, the next
+    #[test]
+    fn the_next_lines_wait_is_line_ats() {
+        let ls = [Line::new(5., "a"), Line::new(8., "b"), Line::new(12., "c")];
+        for t in [0., 4.9, 5., 7., 7.75, 9.] {
+            let w = next_line_in(&ls, t).unwrap();
+            assert!(line_at(&ls, t + w - 0.001) == line_at(&ls, t) && line_at(&ls, t + w + 0.001) != line_at(&ls, t), "{t} {w}");
+        }
+        assert_eq!(next_line_in(&ls, 11.75), None);
+    }
 
     #[test]
     fn lrc_is_read_as_the_page_reads_it() {

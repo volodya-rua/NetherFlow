@@ -74,11 +74,15 @@ pub fn has_start(id: &str) -> bool {
 
 fn start_of(id: &str) -> Option<(u64, Vec<u8>)> {
     let h = heads().lock().unwrap();
-    if let Some(m) = h.mem.iter().find(|m| m.0 == id) {
-        return Some((m.1, m.2.clone()));
-    }
-    let b = std::fs::read(h.dir.as_ref().filter(|_| h.on && vid_ok(id))?.join(id)).ok()?;
-    (b.len() > 8).then(|| (u64::from_le_bytes(b[..8].try_into().unwrap()), b[8..].to_vec()))
+    let (total, mut head) = match h.mem.iter().find(|m| m.0 == id) {
+        Some(m) => (m.1, m.2.clone()),
+        None => {
+            let b = std::fs::read(h.dir.as_ref().filter(|_| h.on && vid_ok(id))?.join(id)).ok().filter(|b| b.len() > 8)?;
+            (u64::from_le_bytes(b[..8].try_into().unwrap()), b[8..].to_vec())
+        }
+    };
+    netherflow_sound::unedited(&mut head); // (as part_flow's: this one fetched ahead, or kept by an earlier version)
+    Some((total, head))
 }
 
 // a start: in memory when it's the next song's; on this device while Instant start is on (the newest 100)
@@ -135,16 +139,48 @@ fn drop_start(id: &str) {
 /// here already, or its bytes are still in memory (played this run: Kept).
 pub fn fetch_start(id: &str, url: &str) {
     let era = heads().lock().unwrap().era;
-    if !vid_ok(id) || !host_ok(url) || has_start(id) {
+    if !vid_ok(id) || !host_ok(url) || has_start(id) || enough(url) {
         return;
     }
     let mem = kept().0.lock().unwrap().get(&key_of(url, id)).and_then(|k| Some((k.total?, k.have.iter().find(|h| h.0 == 0)?.1.iter().take(HEAD as usize).copied().collect::<Vec<u8>>())));
     if let Some((total, b)) = mem {
         return keep_start(id, total, &b, era, true);
     }
-    if let Ok((206, Some(total), b)) = net::part(url, 0, HEAD - 1) {
-        keep_start(id, total, &b, era, true);
+    match net::part(url, 0, HEAD - 1) {
+        Ok((206, Some(total), b)) => keep_start(id, total, &b, era, true),
+        Ok((429, ..)) => too_many(url),
+        _ => {}
     }
+}
+
+/// A song's stream just found, pressed or about to be: its first 256 KB asked for at once, on a thread of its own — the
+/// engine, asking a moment later, takes them as they come (Open), whatever the quality. `best`: it's the best one, whose
+/// start may be kept. `part`: how far into it it's to be carried on from (0: its start), the half megabyte round there
+/// asked for too. (A catalogue's preview the same way.) Asked by what nobody's waiting for (net::behind): so are these.
+pub fn warm(id: &str, url: &str, part: f64, best: bool) {
+    if ![".googlevideo.com/", ".itunes.apple.com/"].iter().any(|h| url.contains(h)) || !host_ok(url) || best && part <= 0. && has_start(id) {
+        return;
+    }
+    let (id, url) = (id.to_string(), url.to_string());
+    std::thread::spawn(net::as_here(move || {
+        let open = Open::new(&url, &id);
+        let url = std::cell::RefCell::new(url);
+        let get = |a, z| open.get(&|a, z, t: Tee| part_anew(&url, &id, a, z, t), a, z, &mut |_, _, _| {});
+        let total = match start_of(&id).filter(|_| best) {
+            Some((total, head)) => {
+                open.start_here(&head);
+                Some(total)
+            }
+            None => get(0, HEAD - 1).ok().and_then(|r| r.1),
+        };
+        // (from a little before it: the engine starts at the piece the moment is in, ten seconds of it at most)
+        if let Some(total) = total.filter(|_| part > 0.) {
+            let from = ((total as f64 * part) as u64).saturating_sub(HEAD / 4 * 3).max(HEAD);
+            if from < total {
+                let _ = get(from, (from + 2 * HEAD).min(total) - 1);
+            }
+        }
+    }));
 }
 
 // the door's own: the addresses handed over for songs played from their kept start (late_address; None till it's
@@ -178,7 +214,7 @@ fn number_of(address: &str) -> Option<u64> {
 pub fn late_address(port: u16, mime: &str, id: &str) -> (String, String) {
     let n = number();
     door().0.lock().unwrap().late.insert(n, None);
-    (format!("http://127.0.0.1:{port}/_fs/media?{}", net::query(&[("k", key()), ("m", mime.split(';').next().unwrap_or("").trim()), ("id", id), ("n", &n.to_string())])), n.to_string())
+    (format!("http://127.0.0.1:{port}/_fs/media?{}", net::query(&[("k", key()), ("m", mime.split(';').next().unwrap_or("").trim()), ("id", id), ("n", &n.to_string()), ("w", "1")])), n.to_string())
 }
 
 /// The address found for a song played from its kept start ("": none — its stream ends with its start). Its song let
@@ -270,9 +306,11 @@ pub fn start() -> std::io::Result<u16> {
     Ok(port)
 }
 
-/// The address the sound engine opens for a stream (a number of its own in it: cut).
+/// The address the sound engine opens for a stream (a number of its own in it: cut; w=1: the door fetches the whole of
+/// it ahead itself — rest —, so Windows' engine needn't: sound/src/lib.rs, by_hand).
 pub fn address(port: u16, url: &str, mime: &str) -> String {
-    format!("http://127.0.0.1:{port}/_fs/media?{}", net::query(&[("k", key()), ("m", mime.split(';').next().unwrap_or("").trim()), ("u", url), ("n", &number().to_string())]))
+    let w = if mime.starts_with("video/") || crate::shows::door_ok(url) { "" } else { "&w=1" };
+    format!("http://127.0.0.1:{port}/_fs/media?{}{w}", net::query(&[("k", key()), ("m", mime.split(';').next().unwrap_or("").trim()), ("u", url), ("n", &number().to_string())]))
 }
 
 /// The same for a found song's stream, with its video's id: its address found anew if its host stops trusting it
@@ -338,7 +376,13 @@ struct Coming {
 impl Coming {
     fn fetch(&self, url: &str) -> bool {
         use std::io::Read;
-        let Ok((code @ (200 | 206), head, body)) = net::open(url, Some(&format!("bytes=0-{}", 1u64 << 40))) else { return false };
+        let Ok((code, head, body)) = net::open(url, Some(&format!("bytes=0-{}", 1u64 << 40)), false) else { return false };
+        if code == 429 {
+            too_many(url);
+        }
+        if !matches!(code, 200 | 206) {
+            return false;
+        }
         let of = |k: &str| head.iter().find(|h| h.0 == k).and_then(|h| h.1.rsplit('/').next()?.trim().parse::<u64>().ok());
         let total = of("content-range").or(of("content-length").filter(|_| code == 200));
         if total.is_some_and(|t| t > 64 << 20) {
@@ -469,16 +513,15 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
     if src.url().is_some_and(|u| gave_up(&u)) {
         return reply(&mut s, 404);
     }
-    // (Linux, Android: their engine asks a song again at each jump as it opens it — only its first ask is a start)
+    // (a song is asked for again from its start: by Linux's and Android's engine at each jump as it opens it, by Windows'
+    // when the computer's busy — only its first ask is a start)
     // ponytail: the numbers asked stay for the run (8 bytes a song), as the ones let go do
-    #[cfg(not(windows))]
     let fresh = {
         static ASKED: OnceLock<Mutex<std::collections::HashSet<u64>>> = OnceLock::new();
         ASKED.get_or_init(Default::default).lock().unwrap().insert(n)
     };
     // (its start here — kept, or fetched ahead: played from it at once, the rest from its address)
     if let Some((total, head)) = Some(id).filter(|_| first && !id.is_empty()).and_then(start_of) {
-        #[cfg(not(windows))]
         if fresh {
             STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -491,17 +534,17 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
     // (an Audius upload's: from its file, fetched once)
     if url.starts_with("https://api.audius.co/") {
         let Some(c) = audius_file(&url) else { return reply(&mut s, 502) };
-        return stream(&mut s, &|a, z, t: Tee| c.get(a, z, t), mime, range, None);
+        return stream(&mut s, &|a, z, t: Tee| c.get(a, z, t), mime, range, None, None);
     }
     // (an episode, a book's chapter, a concert's song: straight through, as its host answers the engine's own range — in
     // parts, a host that ignores ranges would send its whole file for each)
     if crate::shows::door_ok(&url) {
-        return through(&mut s, &url, mime, range);
+        return through(&mut s, &url, mime, range, q.contains_key("live"), n);
     }
     let era = heads().lock().unwrap().era;
     let open = early.or_else(|| share.then(|| Open::new(&url, vid)));
     let url = std::cell::RefCell::new(url);
-    let fetch = |a, z, t: Tee| part_anew(&url, vid, a, z, Some(t));
+    let fetch = |a, z, t: Tee| part_anew(&url, vid, a, z, t);
     let get = |a, z, t: Tee| match &open {
         Some(o) => o.get(&fetch, a, z, t),
         None => fetch(a, z, t),
@@ -509,9 +552,10 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
     // (a music video from one of its parts on — mv.rs's index: its header, then that part and the rest)
     let num = |k: &str| q.get(k).and_then(|v| v.parse::<u64>().ok());
     if let Some((i, x)) = num("i").zip(num("x")).filter(|(i, x)| x >= i) {
-        return stream(&mut s, &|a, z, _: Tee| skipping(&get, i, x - i, a, z), mime, range, None);
+        return stream(&mut s, &|a, z, _: Tee| skipping(&get, i, x - i, a, z), mime, range, None, None);
     }
-    stream(&mut s, &get, mime, range, Some(id).filter(|id| first && !id.is_empty()).map(|id| (id, era)))
+    let whole = url.borrow().clone();
+    stream(&mut s, &get, mime, range, Some(id).filter(|id| first && !id.is_empty()).map(|id| (id, era)), open.as_ref().map(|_| (whole.as_str(), vid, n)))
 }
 
 /// Bytes a..=z of a stream with `gap` of its bytes left out from `i` on — a music video from one of its parts on: its
@@ -569,6 +613,7 @@ struct Kept {
     total: Option<u64>,
     have: Vec<(u64, Vec<u8>)>,
     busy: Vec<(u64, u64)>,
+    most: u64, // (a part came short, timed out: no more than that asked at once from then on, by whoever reads it; 0 none has)
 }
 
 // (the songs no request reads any more, kept in memory: about six songs)
@@ -656,6 +701,7 @@ impl Open {
                 continue;
             }
             let to = k.have.iter().map(|h| h.0).chain(k.busy.iter().map(|b| b.0)).filter(|&s| s > pos).min().map_or(z, |s| z.min(s - 1));
+            let to = if k.most > 0 { to.min(pos + k.most - 1) } else { to };
             k.busy.push((pos, to));
             drop(g);
             let busy = Busy(&self.0, (pos, to));
@@ -680,7 +726,10 @@ impl Open {
                     b.truncate(want);
                     k.total = k.total.or(all);
                     out.extend_from_slice(&b);
-                    let short = b.len() < want;
+                    let short = b.len() < want && all.is_none_or(|t| pos + (b.len() as u64) < t);
+                    if short {
+                        k.most = (b.len() as u64).max(64 << 10);
+                    }
                     k.have.retain(|h| h.0 != pos);
                     k.have.push((pos, b));
                     drop(g);
@@ -721,6 +770,42 @@ impl Drop for Open {
     }
 }
 
+/// A song's first bytes are on their way — pressed, carried on, or where a jump in it goes (an engine's ask starts with a
+/// quarter of a megabyte, half of one is fetched where it's carried on from; the rest comes in whole ones): its music
+/// video's wait meanwhile (extreme/mv.rs), so a slow line starts the song as soon as without one
+pub(crate) fn starting() -> bool {
+    kept().0.lock().unwrap().values().any(|k| k.busy.iter().any(|b| b.1 - b.0 < 2 * HEAD))
+}
+
+// The rest of a song fetched at once, however slowly the engine takes it (it reads it as it's heard): a line lost a
+// minute later isn't. Its bytes are put with the song's (Kept), where the door's own loop finds them; it ends with the
+// request it's for (what it gives, let go), or its song let go (`n`: cut — the request may be stuck then, its engine not
+// reading). Not on a phone's metered data: a song passed over costs what was heard of it. RUN of it at most, half an hour's
+// sound: the rest of a ten-hour mix comes as it's heard, not all of its 600 MB into a phone's memory at once.
+const RUN: u64 = 32 << 20;
+fn rest(url: &str, vid: &str, n: u64, from: u64, total: u64) -> std::sync::Arc<()> {
+    let request = std::sync::Arc::new(());
+    let end = total.min(from + RUN);
+    if from < total && !crate::phone::metered() {
+        let (wanted, vid) = (std::sync::Arc::downgrade(&request), vid.to_string());
+        let (open, url) = (Open::new(url, &vid), std::cell::RefCell::new(url.to_string()));
+        std::thread::spawn(move || {
+            let (mut at, mut failed) = (from, 0);
+            while at < end && wanted.strong_count() > 0 && !door().0.lock().unwrap().cut.contains(&n) {
+                match open.get(&|a, z, t: Tee| part_anew(&url, &vid, a, z, t), at, (at + PART - 1).min(end - 1), &mut |_, _, _| {}) {
+                    Ok((206, Some(t), b)) if t == total && !b.is_empty() => (at, failed) = (at + b.len() as u64, 0),
+                    Err(_) if failed < 10 => {
+                        failed += 1;
+                        std::thread::sleep(Duration::from_secs(3)); // (the line lost: tried again while it plays)
+                    }
+                    _ => break, // (refused, or another stream's: the door's own loop meets it)
+                }
+            }
+        });
+    }
+    request
+}
+
 // a song played from its kept start: that at once, then the rest from its address, a megabyte at a time — the same
 // stream's, or the start's dropped and the stream ends there, its address refused from then on (the engine's next ask
 // of it, for the rest, would get another stream's bytes: it gives the song up at once instead, and the app asks afresh)
@@ -734,11 +819,10 @@ fn start_then_rest(s: &mut TcpStream, src: Src, mime: &str, ranged: bool, total:
     write!(s, "Content-Type: {mime}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n")?;
     let head = &head[..head.len().min(total as usize)];
     s.write_all(head)?;
-    #[cfg(windows)]
-    STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let Some(url) = src.url().filter(|u| host_ok(u)) else { return Ok(()) };
     let open = early.unwrap_or_else(|| Open::new(&url, id));
     open.start_here(head); // (a jump back into the start: from here, not fetched)
+    let _rest = rest(&url, id, n, head.len() as u64, total);
     let url = std::cell::RefCell::new(url);
     let (mut pos, mut size) = (head.len() as u64, PART);
     while pos < total {
@@ -750,7 +834,7 @@ fn start_then_rest(s: &mut TcpStream, src: Src, mime: &str, ranged: bool, total:
                     push(s, &mut sent, total, start, b);
                 }
             };
-            match open.get(&|a, z, t: Tee| part_anew(&url, id, a, z, Some(t)), pos, (pos + size - 1).min(total - 1), &mut tee) {
+            match open.get(&|a, z, t: Tee| part_anew(&url, id, a, z, t), pos, (pos + size - 1).min(total - 1), &mut tee) {
                 Err(e) if !wait_again(s, since) => return Err(std::io::Error::other(e)),
                 Err(_) => {}
                 Ok(r) => break r,
@@ -790,6 +874,34 @@ fn gave_up(url: &str) -> bool {
     FAILING.lock().unwrap().iter().any(|f| f.0 == url && fresh(f) && f.1.elapsed() >= Duration::from_secs(30))
 }
 
+// addresses whose host said "too many requests" (429): none asked again for ten minutes, by whoever wants it — asking on
+// makes it worse
+static ENOUGH: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+
+fn enough(url: &str) -> bool {
+    let mut e = ENOUGH.lock().unwrap();
+    e.retain(|e| e.1.elapsed() < Duration::from_secs(600));
+    e.iter().any(|e| e.0 == url)
+}
+
+/// Whether the stream at this address of the door's is one of those: its song's waited for, not skipped (main.rs).
+pub fn limited(address: &str) -> bool {
+    address.split(['?', '&']).find_map(|kv| kv.strip_prefix("u=")).is_some_and(|u| enough(&dec(u)))
+}
+
+// it was said now: a stream's of YouTube's, it's limiting this connection — what nobody pressed rests (net.rs), and the
+// song waits instead of being skipped (main.rs). (Said to a start fetched ahead: only the rest, what's pressed still goes)
+fn too_many(url: &str) {
+    ENOUGH.lock().unwrap().push((url.to_string(), Instant::now()));
+    if url.contains(".googlevideo.com/") {
+        if net::unwaited() {
+            net::rest();
+        } else {
+            let _ = net::refused(net::PLAY);
+        }
+    }
+}
+
 // part_again for the door: the bytes handed on (`tee`, first with none, once the host's headers are in) as the host
 // sends them, not when the whole part's here; a part broken part-way asked again from the next byte not got
 fn part_flow(url: &str, from: u64, to: u64, tee: Tee) -> Result<(u16, Option<u64>, Vec<u8>), String> {
@@ -801,6 +913,9 @@ fn part_flow(url: &str, from: u64, to: u64, tee: Tee) -> Result<(u16, Option<u64
         if gave_up(url) {
             last = "its host has failed for 30 s".into();
             break;
+        }
+        if enough(url) {
+            return Ok(if got.is_empty() { (429, None, got) } else { (206, total, got) });
         }
         let (at, had, began) = (from + got.len() as u64, got.len(), Instant::now());
         let want = (to + 1).saturating_sub(from) as usize;
@@ -836,7 +951,11 @@ fn part_flow(url: &str, from: u64, to: u64, tee: Tee) -> Result<(u16, Option<u64
                                     answered();
                                 }
                                 got.extend_from_slice(&chunk[..n.min(want.saturating_sub(got.len()))]);
-                                if let Some(t) = total {
+                                // (a song's header handed on whole, without what Windows can't read past)
+                                if from == 0 {
+                                    netherflow_sound::unedited(&mut got);
+                                }
+                                if let Some(t) = total.filter(|_| from > 0 || got.len() >= 4096) {
                                     tee(from, t, &got);
                                 }
                             }
@@ -851,9 +970,13 @@ fn part_flow(url: &str, from: u64, to: u64, tee: Tee) -> Result<(u16, Option<u64
                     }
                 }
             }
-            Ok((code @ (403 | 404 | 410), ..)) => {
-                if code == 403 && url.contains(".googlevideo.com/") {
-                    crate::flow::refused(); // (as part_again)
+            Ok((code @ (403 | 404 | 410 | 429), ..)) => {
+                // (as part_again — not for what nobody's waiting for: a new id is asked once a song's pressed)
+                if code == 403 && url.contains(".googlevideo.com/") && !net::unwaited() {
+                    crate::flow::refused(url);
+                }
+                if code == 429 {
+                    too_many(url);
                 }
                 // (some of it got: that first — the next ask meets the refusal again, and finds the address anew)
                 return Ok(if got.is_empty() { (code, None, got) } else { (206, total, got) });
@@ -912,16 +1035,30 @@ fn push(s: &mut TcpStream, sent: &mut u64, end: u64, start: u64, b: &[u8]) {
     let _ = s.set_nonblocking(false);
 }
 
-/// Bytes from..=to of a stream, a part that fails asked for again — half as much after a timeout, so a slow line still
-/// gets something through (a song saved on this device is fetched by it too: saved.rs).
+const STILL: u64 = if cfg!(test) { 1 } else { 7 }; // (seconds)
+
+/// Bytes from..=to of a stream — fewer when it stops part-way: what came, the rest asked for from there —, a part that fails
+/// asked for again — half as much after a timeout, so a slow line still gets something through (a song saved on this device
+/// is fetched by it too: saved.rs).
 pub(crate) fn part_again(url: &str, from: u64, to: u64) -> Result<(u16, Option<u64>, Vec<u8>), String> {
     let (mut last, mut to) = (String::new(), to);
-    for k in 0..4 {
-        match net::part(url, from, to) {
+    // (a song's host answers in hundredths of a second: with nothing from it for 7 s that connection is dead, and a new one is
+    // asked — a line that only is slow gives a few bytes in that time, and gets longer at the later tries. An episode's own
+    // host may take its time: half a minute at each)
+    let quick = url.contains(".googlevideo.com/") || url.contains("//api.audius.co/");
+    for (k, secs) in (0..).zip(if quick { [STILL, STILL, 15, 30] } else { [30; 4] }) {
+        if enough(url) {
+            return Ok((429, None, Vec::new()));
+        }
+        match net::part_in(url, from, to, secs, true) {
             Ok(r) if matches!(r.0, 200 | 206) => return Ok(r),
+            Ok(r) if r.0 == 429 => {
+                too_many(url);
+                return Ok(r);
+            }
             Ok(r) if matches!(r.0, 403 | 404 | 410) => {
                 if r.0 == 403 && url.contains(".googlevideo.com/") {
-                    crate::flow::refused(); // (its visitor id no longer trusted: a new one for what's asked next)
+                    crate::flow::refused(url); // (its visitor id not trusted: a new one for what's asked next)
                 }
                 return Ok(r); // (the address gone: the app asks anew)
             }
@@ -938,17 +1075,14 @@ pub(crate) fn part_again(url: &str, from: u64, to: u64) -> Result<(u16, Option<u
 // stream's address (its itag) found anew, kept for the parts after and for the door's later asks of the old one (a seek:
 // not refused again, nor a new id asked each time), and the part asked of it. A 7-day-old id's streams stopped at their
 // first megabyte: each song went quiet ~40 s in, and failed (12 Dec)
-fn part_anew(url: &std::cell::RefCell<String>, id: &str, from: u64, to: u64, mut tee: Option<Tee>) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+fn part_anew(url: &std::cell::RefCell<String>, id: &str, from: u64, to: u64, tee: Tee) -> Result<(u16, Option<u64>, Vec<u8>), String> {
     static ANEW: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new()); // (the last 8 found anew: the old one, the new)
     if let Some(u) = ANEW.lock().unwrap().iter().find(|a| a.0 == *url.borrow()).map(|a| a.1.clone()) {
         *url.borrow_mut() = u;
     }
-    let mut ask = |u: &str| match tee.as_mut() {
-        Some(t) => part_flow(u, from, to, &mut **t),
-        None => part_again(u, from, to),
-    };
+    let mut ask = |u: &str| part_flow(u, from, to, &mut *tee);
     let r = ask(&url.borrow())?;
-    if r.0 != 403 || !url.borrow().contains(".googlevideo.com/") {
+    if r.0 != 403 || net::unwaited() || !url.borrow().contains(".googlevideo.com/") {
         return Ok(r);
     }
     let id = Some(id.to_string()).filter(|i| vid_ok(i)).or_else(|| crate::flow::video_of(&url.borrow()));
@@ -963,17 +1097,36 @@ fn part_anew(url: &std::cell::RefCell<String>, id: &str, from: u64, to: u64, mut
 }
 
 /// Bytes from..=to of a music video's stream, as the door gets them — its address found anew where YouTube stopped
-/// trusting it —: mv.rs's own reader of its parts, which asks for them itself
-pub(crate) fn video_part(url: &str, from: u64, to: u64) -> Result<(u16, Option<u64>, Vec<u8>), String> {
-    part_anew(&std::cell::RefCell::new(url.to_string()), "", from, to, None)
+/// trusting it —, handed on as they come: mv.rs's own reader of its parts, which asks for them itself
+pub(crate) fn video_part(url: &str, from: u64, to: u64, tee: Tee) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+    part_anew(&std::cell::RefCell::new(url.to_string()), "", from, to, tee)
 }
 
-// an episode's stream (shows.rs), straight through: the engine's range asked of its host, and what it answers passed on
-// as it comes — its status, length and range as it says them
-fn through(s: &mut TcpStream, url: &str, mime: &str, range: Range) -> std::io::Result<()> {
+// an episode's stream (shows.rs), or a station's (`live`), straight through: the engine's range asked of its host, and
+// what it answers passed on as it comes — its status, length and range as it says them. "Too many requests": asked once more
+// two seconds later (the player asks again by itself: Windows' own four times, then the app's reload), then not for five;
+// its address stays the same, where a song's is found anew: enough would keep it from playing
+fn through(s: &mut TcpStream, url: &str, mime: &str, range: Range, live: bool, n: u64) -> std::io::Result<()> {
+    static MANY: Mutex<Option<(String, Instant, bool)>> = Mutex::new(None); // (the last address refused, when, and whether twice)
+    let had = MANY.lock().unwrap().clone().filter(|m| m.0 == url && m.1.elapsed() < Duration::from_secs(5));
+    if let Some((_, at, twice)) = &had {
+        if !twice {
+            std::thread::sleep(Duration::from_secs(2).saturating_sub(at.elapsed()));
+        }
+        if *twice || door().0.lock().unwrap().cut.contains(&n) {
+            return reply(s, 404); // (or its song let go meanwhile)
+        }
+    }
     let asked = range.map(|(a, z)| format!("bytes={a}-{}", z.map_or(String::new(), |z| z.to_string())));
-    let (code, head, mut body) = match net::open(url, asked.as_deref()) {
-        Ok((code @ (200 | 206), head, body)) => (code, head, body),
+    let (code, head, mut body) = match net::open(url, asked.as_deref(), live) {
+        Ok((code @ (200 | 206), head, body)) => {
+            MANY.lock().unwrap().take_if(|m| m.0 == url);
+            (code, head, body)
+        }
+        Ok((429, ..)) => {
+            *MANY.lock().unwrap() = Some((url.to_string(), Instant::now(), had.is_some()));
+            return reply(s, 404);
+        }
         Ok((403 | 404 | 410, ..)) => return reply(s, 404),
         Ok((416, ..)) => return reply(s, 416),
         _ => return reply(s, 502),
@@ -993,7 +1146,8 @@ type Get<'a> = &'a dyn Fn(u64, u64, Tee) -> Result<(u16, Option<u64>, Vec<u8>), 
 /// the decoder asked, what its first part's answer was and how long it took.
 pub static VIDEO_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-fn stream(s: &mut TcpStream, get: Get, mime: &str, range: Range, keep: Option<(&str, u64)>) -> std::io::Result<()> {
+// (`song`: a song's address, its video and its number — the rest of it fetched ahead)
+fn stream(s: &mut TcpStream, get: Get, mime: &str, range: Range, keep: Option<(&str, u64)>, song: Option<(&str, &str, u64)>) -> std::io::Result<()> {
     let from = range.map_or(0, |r| r.0);
     // (a quarter of a megabyte first: the engine has its headers and first sound sooner — then a megabyte at a time)
     let t0 = Instant::now();
@@ -1029,7 +1183,7 @@ fn stream(s: &mut TcpStream, get: Get, mime: &str, range: Range, keep: Option<(&
     if said.is_some_and(|t| code != 206 || total != Some(t)) {
         return Ok(());
     }
-    if matches!(code, 403 | 404 | 410) {
+    if matches!(code, 403 | 404 | 410 | 429) {
         return reply(s, 404);
     }
     if code == 200 && from > 0 {
@@ -1044,6 +1198,7 @@ fn stream(s: &mut TcpStream, get: Get, mime: &str, range: Range, keep: Option<(&
         headers(s, mime, range, total)?;
     }
     let n = (first.len() as u64).min(end - from + 1);
+    let _rest = song.filter(|_| code == 206).map(|(url, vid, no)| rest(url, vid, no, from + n, end + 1));
     let wrote = s.write_all(&first[(sent - from).min(n) as usize..n as usize]);
     if let Some((id, era)) = keep.filter(|_| matches!(code, 200 | 206) && from == 0) {
         keep_start(id, total, &first[..first.len().min(HEAD as usize)], era, false); // (for next time)
@@ -1184,6 +1339,45 @@ mod tests {
         assert_eq!(big, 2, "{:?}", fake::asked(url));
     }
 
+    // the rest of a song is fetched at once while the engine has read only its first bytes (it reads them as they're
+    // heard): a line lost a minute later isn't. Let go, nothing more is asked
+    #[test]
+    fn the_rest_of_a_song_is_fetched_at_once() {
+        use std::io::Read;
+        let ask = |url: &str, wait: u64| {
+            let body = vec![7u8; 24 << 20];
+            fake::host(url, move |r, s| {
+                std::thread::sleep(Duration::from_millis(wait));
+                fake::ranged(&body, r, s)
+            });
+            let port = start().unwrap();
+            let a = address(port, url, "audio/webm");
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(c, "GET {} HTTP/1.1\r\nHost: x\r\nRange: bytes=0-\r\n\r\n", &a[a.find("/_fs").unwrap()..]).unwrap();
+            c.read_exact(&mut [0u8; 4096]).unwrap();
+            (a, c)
+        };
+        let url = "https://rr9---rest.googlevideo.com/videoplayback?rest=1";
+        let (_, _c) = ask(url, 0);
+        let (t, last) = (Instant::now(), format!("-{}", (24 << 20) - 1));
+        while !fake::asked(url).iter().any(|r| r.ends_with(&last)) {
+            assert!(t.elapsed() < Duration::from_secs(8), "{:?}", fake::asked(url));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut parts = fake::asked(url);
+        parts.sort();
+        parts.dedup();
+        assert_eq!((parts.len(), fake::asked(url).len()), (25, 25), "{parts:?}"); // (each part once: 256 KB, then a megabyte at a time)
+        let url = "https://rr9---restcut.googlevideo.com/videoplayback?rest=2";
+        let (a, _c) = ask(url, 100);
+        std::thread::sleep(Duration::from_millis(350));
+        cut(&a, "");
+        std::thread::sleep(Duration::from_millis(400));
+        let n = fake::asked(url).len();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(n < 12 && fake::asked(url).len() == n, "{n} {:?}", fake::asked(url));
+    }
+
     // a range broken part-way (its host hangs up mid-answer) is asked again from the next byte not yet got: the engine
     // has the file's bytes, none twice or missing
     #[test]
@@ -1285,6 +1479,128 @@ mod tests {
         let (head, got) = ask_door(port, &address(port, url, "audio/mpeg"), Some("bytes=1000-"));
         assert!(head.starts_with("HTTP/1.1 200") && head.contains("content-length: 3000\r\n") && got == file, "{head}");
         assert_eq!(fake::asked(url), ["bytes=1000-"]);
+    }
+
+    // one reached by way of a counter's host: a seek in it asks the file's own host straight away; refused there later, by
+    // way of the counter again
+    #[test]
+    fn an_episodes_way_is_gone_once() {
+        let (count, end) = ("https://count.example.org/r/pods.example.org/way/ep2.mp3", "https://pods.example.org/way/ep2.mp3");
+        fake::host(end, |r, s| {
+            let gone = r == "bytes=900-" && fake::asked("https://pods.example.org/way/ep2.mp3").iter().filter(|x| *x == r).count() == 1;
+            let _ = write!(s, "HTTP/1.1 {}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd", if gone { "403 Forbidden" } else { "206 Partial Content" });
+        });
+        let to = net::at(end).unwrap(); // (the stand-in's, started by now)
+        fake::host(count, move |_, s| {
+            let _ = write!(s, "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        });
+        crate::shows::door_open(count);
+        let port = start().unwrap();
+        for r in ["bytes=0-", "bytes=500-", "bytes=900-", "bytes=0-"] {
+            let (head, got) = ask_door(port, &address(port, count, "audio/mpeg"), Some(r));
+            assert!(head.starts_with("HTTP/1.1 206") && got == b"abcd", "{head}");
+        }
+        assert_eq!(fake::asked(end), ["bytes=0-", "bytes=500-", "bytes=900-", "bytes=900-", "bytes=0-"]);
+        assert_eq!(fake::asked(count), ["bytes=0-", "bytes=900-", "bytes=0-"], "played again: counted again");
+        for _ in 0..2 {
+            assert!(ask_door(port, &format!("{}&live=1", address(port, count, "audio/mpeg")), Some("bytes=500-")).1 == b"abcd");
+        }
+        assert_eq!(fake::asked(count)[3..], ["bytes=500-", "bytes=500-"], "a station's: never where it led");
+    }
+
+    // a host that says "too many requests": told so once — not by the door's next ask, a download's, nor the start of a
+    // song fetched ahead; an episode's later part neither, by its own address after the one that led to, and asked for again
+    // just once, two seconds on (once more each time it's been served meanwhile)
+    #[test]
+    fn too_many_requests_is_asked_once() {
+        let url = "https://audio-ssl.itunes.apple.com/itunes-assets/many/p.m4a";
+        fake::host(url, |_, s| drop(s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+        let port = start().unwrap();
+        for _ in 0..2 {
+            let (head, _) = ask_door(port, &address(port, url, "audio/mp4"), Some("bytes=0-"));
+            assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+        }
+        assert!(matches!(part_again(url, 0, 99), Ok((429, ..))));
+        assert!(limited(&address_for(port, url, "audio/mp4", "toomanyvid1", true)) && !limited(&address(port, "https://audio-ssl.itunes.apple.com/other.m4a", "audio/mp4")));
+        fetch_start("toomanyvid1", url);
+        assert_eq!(fake::asked(url).len(), 1, "{:?}", fake::asked(url));
+        let (count, end) = ("https://count.example.org/r/pods.example.org/many/ep3.mp3", "https://pods.example.org/many/ep3.mp3");
+        fake::host(end, |r, s| {
+            let _ = write!(s, "HTTP/1.1 {}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd", if r == "bytes=0-" { "206 Partial Content" } else { "429 Too Many Requests" });
+        });
+        let to = net::at(end).unwrap();
+        fake::host(count, move |_, s| {
+            let _ = write!(s, "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        });
+        crate::shows::door_open(count);
+        let t = Instant::now();
+        for r in ["bytes=0-", "bytes=500-", "bytes=0-", "bytes=500-", "bytes=500-", "bytes=500-"] {
+            ask_door(port, &address(port, count, "audio/mpeg"), Some(r));
+        }
+        assert_eq!(fake::asked(end), ["bytes=0-", "bytes=500-", "bytes=0-", "bytes=500-", "bytes=500-"]);
+        assert!(t.elapsed() >= Duration::from_secs(4), "{:?}", t.elapsed());
+        assert_eq!(fake::asked(count), ["bytes=0-", "bytes=0-"], "a later part not round by its own address again");
+    }
+
+    // a release's file, got a piece at a time (an update, the voice packs): by its page's redirect once, each piece after
+    // the first straight from where that led
+    #[test]
+    fn a_files_pieces_go_by_its_page_once() {
+        let (page, end) = ("https://release.example.org/pack.bin", "https://files.example.org/pack.bin");
+        fake::host(end, |r, s| {
+            let _ = write!(s, "HTTP/1.1 206 Partial Content\r\nContent-Range: {}/9\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc", r.replace('=', " "));
+        });
+        let to = net::at(end).unwrap();
+        fake::host(page, move |_, s| {
+            let _ = write!(s, "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        });
+        for (a, z) in [(0, 2), (3, 5), (6, 8)] {
+            assert_eq!(net::part(page, a, z), Ok((206, Some(9), b"abc".to_vec())));
+        }
+        assert_eq!((fake::asked(page), fake::asked(end)), (vec!["bytes=0-2".to_string()], ["bytes=0-2", "bytes=3-5", "bytes=6-8"].map(String::from).to_vec()));
+    }
+
+    // a song to be carried on from its middle: its start and the piece round there are here before the engine asks, which
+    // then asks its host for neither
+    #[test]
+    fn a_song_carried_on_is_here_already() {
+        let url = "https://r1---sn-carry.googlevideo.com/videoplayback?itag=251&carry=1";
+        let file: Vec<u8> = (0..3u32 << 20).map(|i| (i / 7 % 251) as u8).collect();
+        let body = file.clone();
+        fake::host(url, move |r, s| {
+            let (a, z) = parse_range(r).unwrap();
+            let z = z.unwrap().min(body.len() as u64 - 1);
+            let _ = write!(s, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {a}-{z}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len(), z - a + 1);
+            let _ = s.write_all(&body[a as usize..=z as usize]);
+        });
+        warm("carryonvid1", url, 0.5, true);
+        let t0 = Instant::now();
+        let mid = 3 << 19; // (its middle)
+        let from = mid - HEAD / 4 * 3;
+        let has = |at: u64| kept().0.lock().unwrap().get("carryonvid1/251").is_some_and(|k| k.busy.is_empty() && k.have.iter().any(|h| h.0 == at));
+        while !(has(0) && has(from)) {
+            assert!(t0.elapsed().as_secs() < 5, "not fetched");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let open = Open::new(url, "carryonvid1");
+        let (code, total, b) = open.get(&|_, _, _: Tee| panic!("asked again"), mid, mid + HEAD - 1, &mut |_, _, _| {}).unwrap();
+        assert!(code == 206 && total == Some(3 << 20) && b == file[mid as usize..(mid + HEAD) as usize]);
+        assert_eq!(fake::asked(url), [format!("bytes=0-{}", HEAD - 1), format!("bytes={from}-{}", from + 2 * HEAD - 1)]);
+    }
+
+    // a preview asked for as its song's looked for elsewhere: there as it's opened, its bytes asked for once
+    #[test]
+    fn a_previews_start_is_here_already() {
+        let url = "https://audio-ssl.itunes.apple.com/itunes-assets/warm/p.m4a";
+        fake::host(url, |r, s| fake::ranged(&[5; 9000], r, s));
+        warm("", url, 0., false);
+        let t0 = Instant::now();
+        while kept().0.lock().unwrap().get(url).is_none_or(|k| k.total.is_none() || !k.busy.is_empty()) {
+            assert!(t0.elapsed().as_secs() < 5, "not fetched");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let r = Open::new(url, "").get(&|_, _, _: Tee| panic!("asked again"), 0, HEAD - 1, &mut |_, _, _| {}).unwrap();
+        assert_eq!((r.0, r.1, r.2.len(), fake::asked(url).len()), (206, Some(9000), 9000, 1));
     }
 
     // a request's line and headers are read 16 KB at most before its key is checked: one that goes on is refused there
@@ -1394,6 +1710,24 @@ mod tests {
             assert!(when < Duration::from_millis(1200) && early == song[500..1000], "{when:?} {}", early.len());
             assert!(a.join().unwrap() == song && b.unwrap().2 == song[500..]);
         });
+    }
+
+    // a music video's bytes wait while a song's first ones come
+    #[test]
+    fn a_videos_bytes_make_way_for_a_songs_first() {
+        let url = "https://rr1---sn-way.googlevideo.com/videoplayback?itag=136&id=way1";
+        fake::host(url, |range, s| fake::ranged(&[7; 9000], range, s));
+        let (song, t0) = (Open::new("test://way", ""), Instant::now());
+        std::thread::scope(|s| {
+            let slow = |_, _, _: Tee| {
+                std::thread::sleep(Duration::from_millis(400));
+                Ok::<_, String>((206u16, Some(100u64), vec![1; 100]))
+            };
+            s.spawn(move || song.get(&slow, 0, HEAD - 1, &mut |_, _, _| ()).unwrap());
+            std::thread::sleep(Duration::from_millis(100));
+            assert_eq!(crate::extreme::mv::fetch(url, true)(0, 8999, &mut |_| ()), Ok(9000));
+        });
+        assert!(t0.elapsed() >= Duration::from_millis(400), "{:?}", t0.elapsed());
     }
 
     // an Audius upload plays while it comes: its first bytes before its last are sent, its address asked once

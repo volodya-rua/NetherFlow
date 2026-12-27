@@ -5,7 +5,7 @@
 mv "$T/p" "$T/p-before-left-h"
 # the colour faces in the mood's colours, as the page's moodPalette turns them: Voxel's in Ember's hue, then Glaze's in
 # Ruby's — each mood's a face of its own (shots/left-h-voxel-ember.png, shots/left-h-glaze-ruby.png)
-go "set:Mood=Ember,set:Lyrics font=Voxel,find:crystal clear,look,look,look,result:0,look,look,look,seek:0.1,look,look,set:Mood=Ruby,set:Lyrics font=Glaze,look,look" 9 \
+go "set:Lyrics animation=Classic,set:Mood=Ember,set:Lyrics font=Voxel,find:crystal clear,look,look,look,result:0,look,look,look,seek:0.1,look,look,set:Mood=Ruby,set:Lyrics font=Glaze,look,look" 9 \
     'fonts Voxel |' '| tinted 1 for #ff4a1c #ffb21e |' 'fonts Glaze |'
 grep -qE "fonts Glaze .*\| tinted [2-9] for #e0115f #ff8fab \|" "$T/log" || { echo "FAILED, run $n: Glaze wasn't given Ruby's colours"; grep "^   fonts" "$T/log" | tail -2; exit 1; }
 # Disco's wider word gaps beyond the sung line — the line after it, the cover view's line —, and Waltz's sweep, wider either

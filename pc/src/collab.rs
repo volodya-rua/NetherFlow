@@ -477,6 +477,9 @@ impl App {
     /// Once, as the app starts (the page's collabStart): each playlist edited together connected, a little apart — what
     /// changed while away taken in — and this copy's changes sent five seconds on.
     pub fn collab_start(&mut self) {
+        if !self.store.library_says("\"collab\"") {
+            return; // (none: not the whole library made from its words again to find that)
+        }
         let t = self.t;
         let kept = self.store.shared("netherflow.library");
         for p in kept["playlists"].as_array().into_iter().flatten() {
@@ -639,6 +642,9 @@ impl App {
     /// Every frame: what's due — a copy sent, a connection made again, a join that found nothing — and a frame asked for
     /// when the next is.
     pub fn collab_tick(&mut self, ctx: &egui::Context) {
+        if !self.about_agreed() {
+            return; // (new terms not agreed to yet: nothing's sent; what's due goes once they are)
+        }
         let t = self.t;
         if self.collab.joining.as_ref().is_some_and(|j| t >= j.1) {
             self.collab_join_next();
@@ -807,6 +813,9 @@ impl App {
         if let Some(id) = self.collab_list_of(&code) {
             let ctx = self.ctx.clone();
             return self.act(&ctx, crate::Act::Open(crate::View::Playlist(id)));
+        }
+        if !self.about_agreed() {
+            return self.say("Agree to the terms first, then open the link again"); // (nothing's asked of a relay before)
         }
         self.say("Joining the playlist…");
         // ponytail: one join at a time (another link opened meanwhile: that one's let go); the page waits on each

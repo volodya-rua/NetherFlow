@@ -134,7 +134,7 @@ impl App {
             .collect();
         if !items.is_empty() {
             b.push(json!({ "k": "grid", "items": items }));
-            b.push(text("Tap to use. Hold to delete or read its licence.", "note"));
+            b.push(text(crate::phone::or_tv("Tap to use. Hold to delete or read its licence.", "OK: used. OK held: delete it, or read its licence."), "note"));
         }
         json!({ "key": "gallery", "t": "Gallery", "full": true, "blocks": b })
     }

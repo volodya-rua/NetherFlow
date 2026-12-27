@@ -44,10 +44,27 @@ object Core {
         Ui.ppp = ppp
         Phone.start(a.applicationContext)
         nativeStart(a.applicationContext, a.filesDir.path, ppp)
+        if (tv) nativeSend("tv", if (hears) "1" else "deaf")
     }
 
     fun press(word: String) { if (word.isNotEmpty()) nativeSend("do", word) }
     fun press(word: String, value: String) { if (word.isNotEmpty()) nativeSend("do", "$word=$value") }
+    /** Likely pressed next, a finger or the remote on it for a moment now: what it would play or open is made ready (Rust's ahead.rs). */
+    fun near(word: String) = nativeSend("near", word)
+
+    /** This is a TV (Android TV, Google TV, a TV box, a Fire TV): the one place that says so, told to Rust too. */
+    @Volatile var tv = false; private set
+    var debug = false; private set
+    private var hears = true // (something to speak into, and to know the words by)
+    // (a test build only: `am start … --ez nfTv true` makes a phone's emulator one)
+    fun seeTv(a: MainActivity) {
+        val pm = a.packageManager
+        debug = a.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        tv = a.getSystemService(android.app.UiModeManager::class.java).currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+            || pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) || pm.hasSystemFeature("amazon.hardware.fire_tv")
+            || debug && a.intent?.getBooleanExtra("nfTv", false) == true
+        hears = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_MICROPHONE) && android.speech.SpeechRecognizer.isRecognitionAvailable(a)
+    }
 
     private fun ui(f: (MainActivity) -> Unit) { main.post { act?.let(f) } }
 
@@ -58,6 +75,7 @@ object Core {
         when (kind) {
             "theme", "now", "page", "sheet", "ahead", "lay", "toast" -> reader.execute { Ui.take(kind, data) }
             "player" -> main.post { Ui.asked++ }
+            "low" -> main.post { Ui.low++ }
             "edit" -> main.post { Lay.edit = true }
             "drawn" -> main.post { Ui.drawn = true }
             "intro" -> main.post { Ui.intro = data == "1" }

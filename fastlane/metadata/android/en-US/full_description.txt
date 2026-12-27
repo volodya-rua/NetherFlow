@@ -16,7 +16,7 @@ NetherFlow is a free, open-source music player with a look of its own. Search an
 <li>Equalizer with presets, a volume booster and headphone correction for 6,000+ headphones (AutoEQ)</li>
 <li>Autoplay and Smooth mix: songs like the one playing carry on, and blend into each other on the beat</li>
 <li>Sing: karaoke, with the voice turned down as far as you like and the lyrics large</li>
-<li>Import playlists from Spotify, Apple Music or YouTube by pasting the link</li>
+<li>Import playlists from Spotify, Apple Music, YouTube, ListenBrainz or Audius by pasting the link, or from a playlist file or a pasted list of songs</li>
 <li>Listen together: up to 30 people hear the same song at the same moment, end-to-end encrypted</li>
 <li>Share a playlist with a QR code or a link, or edit one together, live and end-to-end encrypted</li>
 <li>Sync your library between your devices, encrypted, with one code and no account</li>
@@ -25,7 +25,7 @@ NetherFlow is a free, open-source music player with a look of its own. Search an
 <li>No account, no ads of its own, no tracking of what you do. Each install is counted once, with nothing about you (untick Count me once to skip it)</li>
 </ul>
 
-For 64-bit phones and tablets with Android 8.0 or newer. It installs as a new app beside NetherFlow 1.6.5, not as an update of it. Android TV and Google TV stay on 1.6.5.
+For 64-bit phones and tablets with Android 8.0 or newer. It installs as a new app beside NetherFlow 1.6.5, not as an update of it. Android TV and Google TV have a file of their own.
 
 <b>A HuCla build (Human × Claude)</b>
 The idea and the vision are mine (Volodya.rua): what NetherFlow does, how it looks, how it feels. Most of the code is written by Claude, Anthropic's AI. I test every build and put it out.

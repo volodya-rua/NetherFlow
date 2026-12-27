@@ -45,11 +45,21 @@ kwant knock-b "   room Guest | code $code | members 2"
 kwant knock-a "   room Host | code $code | members 2"
 grep -q ' in clear!' "$T/net.log" && { echo "FAILED, run $n: a request went through the relay unsealed"; exit 1; }
 echo "ok $n: Ben asked, Ana accepted: both in session $code"
+# (the terms not agreed to yet: her song opens, nobody's asked — no name, nothing sent)
+kgo knock-n "look,look,look,look,look,look" 5 --agreement "$LINK"
+kwant knock-n 'link listen Ana'
+! grep -q 'knock offer\|knock asked' "$T/log-knock-n" || { echo "FAILED, run $n: a request offered before the terms were agreed to"; exit 1; }
+# (nor a friend's session joined or a playlist edited together from their links: no relay hears of it)
+relays=$(grep -c '/mqtt' "$T/net.log")
+kgo knock-t "look,openlink:https://volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ,look,look,look,look" 7 --agreement
+kwant knock-t 'status Agree to the terms first'
+kgo knock-e "look,openlink:https://volodya-rua.github.io/NetherFlow/p/#e.ABCDEFGHJKLMNPQR,look,look,look,look" 7 --agreement
+[ "$relays" -gt 0 ] && [ "$(grep -c '/mqtt' "$T/net.log")" = "$relays" ] || { echo "FAILED, run $n: a relay was asked before the terms were agreed to"; grep '/mqtt' "$T/net.log" | tail -3; exit 1; }
 
 # ---------- rejected ----------
 n=$((n + 1))
-ana knock-ar "wait:knock from,look,wait:knock from,knock:reject,$(for i in $(seq 12); do printf 'look,'; done)look" 24
-kgo knock-br "look,look,knock:yes,wait:knock answer,$(for i in $(seq 6); do printf 'look,'; done)look" 16 "$LINK"
+ana knock-ar "wait:knock from,look,wait:knock from,knock:reject,$(for i in $(seq 12); do printf 'look,'; done)look" 34
+kgo knock-br "look,look,knock:yes,wait:knock answer,$(for i in $(seq 30); do printf 'look,'; done)look" 28 "$LINK"
 both
 kwant knock-ar 'knock rejected '
 kwant knock-br 'knock answer no' '| ask said Ana said no to listening together.' '   room Off'

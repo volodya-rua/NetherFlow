@@ -32,7 +32,7 @@ pub fn draw(st: &mut St, fx: &Fx, ink: &mut Ink, said: &mut String) {
     if n == 0 {
         return;
     }
-    let px = (0.045 * s.win.y).clamp(22., 54.) * s.ls;
+    let px = (if crate::phone::tv() { 0.06 } else { 0.045 } * s.win.y).clamp(22., 54.) * s.ls; // (a TV: read from the sofa)
     let w = s.room.width().min(24. * px); // (a line no longer than reads easily)
     let (lh, gap) = (1.2 * px, 0.62 * px);
     let fam = if crate::fonts::now().script { Fam::Lyr(0) } else { Fam::Sans }; // (a script of its own: the lyrics' face for it)

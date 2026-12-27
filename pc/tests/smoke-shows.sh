@@ -18,11 +18,13 @@ NET= go "podcasts,look,look" 2.5 "shows Podcasts | find \"\" | found - | mine 0 
 NET= go "audiobooks,look,look" 2.5 "shows Audiobooks | find \"\" | found - | mine 0 | new - | top You're offline: Explore needs the internet."
 NET= go "concerts,look,look" 2.5 "shows Live concerts | find \"\" | found - | mine 0 | new - | top You're offline: Explore needs the internet."
 # Podcasts: a show found by name, its page, its newest episode played (the page closes), then paused — where it was left
-# is kept
+# is kept; nothing of it is asked of YouTube or Audius: not the episode after it, nor songs like it
+rm -f "$T/net.log"
 go "podcasts,look,showfind:made-up,look,look,showfound:0,look,look,showep:0$LOOKS,pause,look,look,look" 13 \
     'shows Podcasts | find "made-up" | found 2 | mine 0 | new - | top 6' 'podcast "Made-up show" | episodes 12 | go Play latest (1) | following false' \
     'episode Episode 12: Endings | podcast | from 0 | audio/mpeg | https://media.standin.example/made-up-show/12.mp3' 'status ◆ podcast | from Some(Podcasts)' 'page None'
 got_to "Episode 12: Endings" 5
+! grep -E "music.youtube.com|www.youtube.com|api.audius.co" "$T/net.log" || { echo "FAILED, run $n: an episode was looked for as a song"; exit 1; }
 # the player's "from": the show — its last episode (the twelfth row, far down) played, then the link: the show's page again, the
 # episode in sight (scrolled down), once
 go "podcasts,look,showfind:made-up,look,look,showfound:0,look,look,showep:11,look,look,openfrom,look,look,look,look" 9 \
@@ -34,6 +36,11 @@ go "podcasts,showfind:made-up,look,look,showfound:0,look,look,showfollow,look,ba
     'go Continue (1) | following false' 'go Continue (1) | following true' 'shows Podcasts | find "" | found - | mine 1 | new 5 | top 6' \
     'status ◆ podcast | from 00:' 'page None'
 got_to "Episode 12: Endings" 6
+# (an episode whose host says "too many requests" twice: asked again two seconds later, no more, then on to the next, which
+# plays; pressed again a while later, it plays — not kept from it, as a song's address that said so is)
+echo 2 > "$T/ep-429"
+go "podcasts,look,showfind:made-up,look,look,showfound:0,look,look,showep:3,look,wait:Episode 8: ,rest:4,podcasts,showfind:made-up,look,look,showfound:0,look,look,showep:3$LOOKS,pause,look" 21 "failed Episode 9: Neighbours | wouldn't load" 'status ◆ podcast | from Some(Podcasts)'
+got_to "Episode 9: Neighbours" 3
 # Audiobooks: a book found, its chapters in order, the first played and paused — the book is in Your books now
 go "audiobooks,look,showfind:voyage,look,look,showfound:0,look,look,showep:0$LOOKS,pause,look,look,look" 13 \
     'shows Audiobooks | find "voyage" | found 1 | mine 0 | new - | top 3' 'audiobook "The Made-up Voyage" | chapters 6 | go Start listening (1) | in your books false' \

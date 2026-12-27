@@ -30,7 +30,7 @@ grep "^   page " "$T/log" | tail -n 1 | grep -qF "page Some(Import)" || { echo "
 go "importpage,scan,scanpic:$LD/pic.gif,look,look,scanpic:$LD/standin.py,look,look,scanpic:$LD/pic-qr-other.png,look,look,scanpic:$LD/pic-qr.png,look,look,look,look,look,look" 8 \
     'scan said No QR code found: try a sharper picture.' "scan said Couldn't read that picture." \
     "scan said Not opened: that isn't a music link NetherFlow knows." \
-    'scan opened https://open.spotify.com/album/roadalbum0000000000000' 'bridge said Imported Crystal Clear: 11 songs, ready to play'
+    'scan opened https://open.spotify.com/album/roadalbum0000000000000' 'bridge said Crystal Clear: 11 of 11 songs are in'
 # Everything from Spotify: the person's own download of their data (made here as Spotify makes it: its library's two
 # files among others — what was played, the account's details — that are never opened: not even JSON)
 python - "$T/spot" <<'EOF'

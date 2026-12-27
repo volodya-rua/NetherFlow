@@ -1,10 +1,10 @@
 // NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
 // The intro, at every start of the app (a test run's only where it asks) and from About's "Play the intro": about 7 s
 // over the whole window, the app starting behind it. Every colour of it is the logo's own (its palette: PALETTES).
-// Act 1, four molten arcs sweep in from all sides of the dark, circling and settling into the logo's own ring, thinner
-// lines drawing its label's ring, its hole's and its grooves; the ring melts down into its drips and its drop, and the
-// record itself — the app's real logo, crisp — is poured in from its top, each line cooling into the record's own as it
-// passes; a shine passes over it and we go into its hole, its heat all about us; Act 2, "NetherFlow" in dark glass,
+// Act 1, the logo spun out of light: glowing threads by the hundred, silk in a slow wind, are drawn into a whirl round a
+// dark eye and lay themselves down as the grooves of a record; as the last of them are reeled in, black and crimson
+// liquid lies about it in folds of satin; its rings close, its colours soak out through the grooves, it melts down into
+// its drips and its drop, and it's the app's real logo, crisp; we go into its hole, its heat all about us; Act 2, "NetherFlow" in dark glass,
 // huge and close, in a universe as the camera pulls back: near-black deep space full of small stars (the nearer passing
 // quicker), the floor's fiery light low at its edges and along its horizon, faint beams rising from it, the name's
 // faces catching that light; by day (6:00 - 17:59 on this computer's clock as it starts) every move the same in a lit
@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-const LEN: f32 = 7.1; // (wgsl/intro.wgsl: SHIFT, the arcs' time, more than the 6.5 s it was)
+const LEN: f32 = 7.1; // (wgsl/intro.wgsl: SHIFT, the logo's part longer than the 6.5 s had it)
 const CALM: f32 = 1.5;
 const SKIP: f32 = 0.25;
 const WORD: &str = "NetherFlow";
@@ -209,6 +209,13 @@ pub fn draw(ctx: &egui::Context) {
     s.steady = if quick { s.steady + 1 } else { 0 };
     s.last = Some(now);
     let ready = s.t0.is_some() || (GPU.get().is_some() && (s.steady >= 3 || held().is_some()));
+    // (the skip's fade: eased out, from wherever it was — the dark before it too)
+    let gone = s.skip.map_or(0., |k| (k.elapsed().as_secs_f32() / SKIP).min(1.));
+    if gone >= 1. {
+        s.asked = None;
+        return;
+    }
+    let a = 1. - gone * gone * (3. - 2. * gone);
     if !ready {
         if asked.elapsed().as_secs_f32() > if cfg!(target_os = "android") { 3.5 } else { 2.5 } && held().is_none() {
             s.asked = None; // (a slow computer, or a very slow start: the app as it is — a test's held picture waits)
@@ -216,19 +223,16 @@ pub fn draw(ctx: &egui::Context) {
         }
         // (dark till it's made: the ground Act 1 begins on, the calm one's by night and by day)
         let c = PALETTES[palette()].1[if !s.calm { 0 } else if s.day { 2 } else { 1 }];
-        ctx.layer_painter(layer).rect_filled(screen, 0., egui::Color32::from_rgb(c[0], c[1], c[2]));
+        ctx.layer_painter(layer).rect_filled(screen, 0., egui::Color32::from_rgb(c[0], c[1], c[2]).gamma_multiply(a));
         ctx.request_repaint();
         return;
     }
     let t0 = *s.t0.get_or_insert_with(Instant::now);
     let t = held().unwrap_or(t0.elapsed().as_secs_f32());
-    let gone = s.skip.map_or(0., |k| (k.elapsed().as_secs_f32() / SKIP).min(1.));
-    if (held().is_none() && t >= len) || gone >= 1. {
+    if held().is_none() && t >= len {
         s.asked = None;
         return;
     }
-    // (the skip's fade: eased out, from wherever it was)
-    let a = 1. - gone * gone * (3. - 2. * gone);
     let (calm, day) = (s.calm, s.day);
     drop(s);
     let p = ctx.layer_painter(layer);
@@ -387,21 +391,20 @@ fn mask(win_w: u32) -> Option<Mask> {
     Some(Mask { w, h, px })
 }
 
-/// The record's size in a window (px): 62 % of its height, or of its width by the record's own shape where that's less.
+/// The record's size in a window (px): 72 % of its height, or of its width by the record's own shape where that's less.
 const PIC: [f32; 2] = [610., 1113.]; // (wgsl/intro.wgsl has it too)
 fn fit(w: u32, h: u32) -> [u32; 2] {
-    let t = (0.62 * h as f32).min(0.62 * w as f32 * PIC[1] / PIC[0]).max(8.);
+    let t = (0.72 * h as f32).min(0.72 * w as f32 * PIC[1] / PIC[0]).max(8.);
     [(t * PIC[0] / PIC[1]).round() as u32, t.round() as u32]
 }
 
-/// The record (assets/record.png: the app's logo, the big one it was drawn from), at the size it's shown: its colours
-/// times how much of it there is.
+/// The record (assets/record.jpg: the app's logo, half as large again as PIC, so a phone's and a 4K screen's is crisp too;
+/// its colours times how much of it there is, which is record-a.png), at the size it's shown.
 fn record([w, h]: [u32; 2]) -> Option<Mask> {
-    let mut i = image::load_from_memory(include_bytes!("../assets/record.png")).ok()?.into_rgba8();
-    for p in i.pixels_mut() {
-        for c in 0..3 {
-            p[c] = ((p[c] as u32 * p[3] as u32 + 127) / 255) as u8;
-        }
+    let mut i = image::load_from_memory(include_bytes!("../assets/record.jpg")).ok()?.into_rgba8();
+    let much = image::load_from_memory(include_bytes!("../assets/record-a.png")).ok()?.into_luma8();
+    for (p, a) in i.pixels_mut().zip(much.pixels()) {
+        *p = image::Rgba([p[0].min(a[0]), p[1].min(a[0]), p[2].min(a[0]), a[0]]);
     }
     Some(Mask { w, h, px: image::imageops::resize(&i, w, h, image::imageops::FilterType::CatmullRom).into_raw() })
 }
@@ -538,7 +541,7 @@ pub fn cost() -> Option<f32> {
     let view = rs.device.create_texture(&wgpu::TextureDescriptor { label: Some("intro-cost"), size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: rs.target_format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] }).create_view(&Default::default());
     let run = |act: usize, t: f32, n: u32| {
         let (fw, fh) = (w as f32, h as f32);
-        let g = Globals { res: [fw, fh], bres: [fw * 0.65, fw * 0.25], c0: [fw * 0.5, fh * 0.47, 1., 0.], c1: [fh * 0.26, fh * 0.48, 1., fh * 0.48 / PIC[1]], f: [1., 0., 0., 0.], time: t, oct: 5., ..Default::default() };
+        let g = Globals { res: [fw, fh], bres: [fw * 0.65, fw * 0.25], c0: [fw * 0.5, fh * 0.47, 1., 0.], c1: [fh * 0.30, fh * 0.56, 1., fh * 0.56 / PIC[1]], f: [1., 0., 0., 0.], time: t, oct: 5., ..Default::default() };
         rs.queue.write_buffer(&gpu.buf, 0, bytemuck::bytes_of(&g));
         let mut enc = rs.device.create_command_encoder(&Default::default());
         for _ in 0..n {
@@ -555,8 +558,8 @@ pub fn cost() -> Option<f32> {
     };
     let n = (80. / run(1, 5.2, 2)).ceil().clamp(2., 60.) as u32;
     run(1, 5.2, n); // (the graphics at their quickest from here on)
-    // (its dearest moments: the arcs landing, the record's hole, the name)
-    let ms = [(0, 1.1), (0, 3.5), (1, 5.2)].map(|(k, t)| run(k, t, n.div_ceil(3)));
+    // (its dearest moments: the silk, the threads reeled in off the satin, the name)
+    let ms = [(0, 0.3), (0, 1.4), (1, 5.2)].map(|(k, t)| run(k, t, n.div_ceil(3)));
     crate::android::log(&format!("the film's moments: {:.1?} ms a million pixels", ms.map(|ms| ms / (w * h) as f32 * 1e6)));
     let ms = ms.into_iter().fold(0., f32::max);
     Some(ms / (w * h) as f32 * 1e6)
@@ -632,7 +635,8 @@ mod tests {
     // (by hand: NETHERFLOW_FILM=<folder> cargo test -- --ignored intro::tests::film — the film as it plays, 60 pictures a
     // second, drawn out of sight over black (the app's place) as paint() draws it: by night, by day, and the calm one by
     // night and by day, each a folder of them in <folder>. NETHERFLOW_FILM_SIZE=WxH (1920x1080), NETHERFLOW_PHONE=2.625 a
-    // phone's, NETHERFLOW_WGSL another program without a build)
+    // phone's, NETHERFLOW_WGSL another program without a build; NETHERFLOW_FILM_PART=<pictures a second>,<from>,<to> only
+    // the night's between those seconds)
     #[cfg(windows)]
     #[test]
     #[ignore]
@@ -653,10 +657,13 @@ mod tests {
         let view = tex.create_view(&Default::default());
         let row = (w * 4).div_ceil(256) * 256;
         let buf = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
-        for (dir, calm, day) in [("night", false, false), ("day", false, true), ("calm-night", true, false), ("calm-day", true, true)] {
+        let part: Vec<f32> = std::env::var("NETHERFLOW_FILM_PART").map_or(Vec::new(), |v| v.split(',').filter_map(|x| x.parse().ok()).collect());
+        let whole = [("night", false, false), ("day", false, true), ("calm-night", true, false), ("calm-day", true, true)];
+        for (dir, calm, day) in whole.into_iter().take(if part.len() == 3 { 1 } else { 4 }) {
             std::fs::create_dir_all(out.join(dir)).unwrap();
-            for i in 0..(if calm { CALM } else { LEN } * 60.).round() as u32 {
-                let pass = Pass { t: i as f32 / 60., a: 1., calm, day };
+            let (fps, from, to) = if let [f, a, b] = part[..] { (f, a, b) } else { (60., 0., if calm { CALM } else { LEN }) };
+            for i in 0..((to - from) * fps).round() as u32 {
+                let pass = Pass { t: from + i as f32 / fps, a: 1., calm, day };
                 q.write_buffer(&gpu.buf, 0, bytemuck::bytes_of(&pass.numbers(w, h, Some([name.w as f32, name.h as f32]), 1., true)));
                 let mut enc = d.create_command_encoder(&Default::default());
                 {

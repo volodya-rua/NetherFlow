@@ -34,7 +34,7 @@ impl App {
             b.push(btns(vec![json!({ "t": word, "icon": icon, "do": self.tap(Act::Eq(eq::Act::Keep)), "main": true }), btn("Cancel", "X", self.tap(Act::Eq(eq::Act::Name(None))))]));
         }
         if !mine.is_empty() {
-            b.push(text("Hold a preset for more.", "note"));
+            b.push(text(crate::phone::or_tv("Hold a preset for more.", "Hold OK on a preset for more."), "note"));
         }
         let bands: Vec<Value> = LABELS.iter().zip(g).map(|(t, v)| json!({ "t": t, "v": v })).collect();
         b.push(json!({ "k": "eq", "bands": bands, "from": -12, "to": 12, "do": "eqb" }));
@@ -86,7 +86,7 @@ impl App {
         // the rows under the curve, each its choices
         b.push(title("Sound"));
         let knobs = self.tune_knobs();
-        for r in ROWS {
+        for r in ROWS.iter().filter(|r| r.0 != "Feel the bass" || !crate::phone::tv()) {
             let mut note = r.2.to_string();
             let (mut name, mut opts) = (r.0, r.1.to_vec());
             match r.0 {

@@ -30,6 +30,9 @@ LIB=netherflow-relay.netherflow.workers.dev/l/7f712a89b12ffde1114e6a9cf93267da
 sync_go sync-a "newlist:Road songs,addall:0,like,sync:on=$CODE,$(sync_looks 6)" 4.6 \
     'liked 1 | lists ["Road songs (8)"]' 'sync ABCD-EFGH-JKMN-PQRS | busy false | synced true | ver 1 | runs 1 | say -'
 [ "$(grep -c "^GET $LIB" "$T/net.log") $(grep -c "^PUT $LIB" "$T/net.log")" = "1 1" ] || sync_fail "turned on, the copy wasn't asked for and put, once each"
+# (new terms not agreed to yet: the relay's asked nothing, however long it's open)
+NET="$NET --agreement" sync_go sync-a "$(sync_looks 12)" 6 'sync ABCD-EFGH-JKMN-PQRS | busy false | synced true | ver 0 | runs 0'
+[ "$(grep -c "^GET $LIB" "$T/net.log") $(grep -c "^PUT $LIB" "$T/net.log")" = "1 1" ] || sync_fail "the library was synced before the terms were agreed to"
 # joined on another device by its code, typed as a person types it: the library there, and how much of it came
 sync_go sync-b "sync:join=abcd-efgh-jkmn-pqrs,$(sync_looks 5)" 3.8 \
     'said Synced everywhere: 1 liked songs and 1 playlists here' 'liked 1 | lists ["Road songs (8)"]' 'sync ABCD-EFGH-JKMN-PQRS | busy false | synced true | ver 2'

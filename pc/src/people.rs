@@ -414,8 +414,17 @@ impl App {
     /// links (nothing done).
     pub fn people_open_shared(&mut self, ctx: &egui::Context, link: &str) -> bool {
         let _ = ctx;
-        match share::kind(link) {
-            None => return false,
+        let Some(link) = crate::links::own(link) else { return false };
+        self.phone.low = true; // (a phone's song page down: what the link opens is seen — a song's own: the player up, below)
+        if link.is_empty() || crate::links::is_link(&link) {
+            self.open_nf_link(&link);
+            return true;
+        }
+        match share::kind(&link) {
+            None => {
+                self.phone.low = false;
+                return false;
+            }
             // (a session's link: the player, its panel open, joining it — a session already on, left first)
             Some(share::Kind::Together(code)) => {
                 (self.page, self.panel, self.scroll) = (None, Some(crate::Panel::Together), 0.);
@@ -424,9 +433,10 @@ impl App {
             Some(share::Kind::Collab(code)) => self.collab_join(&code), // (a playlist edited together's: collab.rs)
             Some(k) => {
                 // (a song's own link has its song in it: no need to ask anyone to know it's one)
-                let one = matches!(k, share::Kind::Long(_)) && share::read(link).is_ok_and(|r| r.one);
+                let one = matches!(k, share::Kind::Long(_)) && share::read(&link).is_ok_and(|r| r.one);
+                self.phone.low = !one;
                 // (made into a playlist here before: that one open at once, and the link read meanwhile for what's new)
-                match self.lib.playlists.iter().find(|p| !one && share::after_hash(&p.src).is_some() && share::after_hash(&p.src) == share::after_hash(link)).map(|p| (p.id.clone(), p.name.clone())) {
+                match self.lib.playlists.iter().find(|p| !one && share::after_hash(&p.src).is_some() && share::after_hash(&p.src) == share::after_hash(&link)).map(|p| (p.id.clone(), p.name.clone())) {
                     Some((id, name)) => {
                         let ctx = self.ctx.clone();
                         self.act(&ctx, crate::Act::Open(crate::View::Playlist(id)));
@@ -434,7 +444,7 @@ impl App {
                     }
                     None => self.say(if one { "Opening the song…" } else { "Reading the playlist…" }),
                 }
-                let (link, tx, ctx) = (link.to_string(), self.tx.clone(), self.ctx.clone());
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
                 std::thread::spawn(move || {
                     let r = share::read(&link).map(|r| {
                         let t = share::tracks(&r);
@@ -473,8 +483,11 @@ impl App {
             };
             self.people.opened = format!("song {}", t.title);
             if let Some(t) = self.pl.play_list(&[t], 0) {
-                self.page = None;
+                if !crate::phone::on() {
+                    self.page = None; // (a phone's stays under its player: another page there takes that down again — start_page)
+                }
                 self.start(t, 0.);
+                self.phone.open = crate::phone::on() && self.open_player(); // (what the link opened: a phone's player, up over the page)
             }
             return;
         }

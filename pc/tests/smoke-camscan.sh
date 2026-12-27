@@ -27,7 +27,7 @@ cmgo tests/pic-qr-lib.png "syncpanel,look,sync:scan,$(cmlooks 8)" 6 'scan camera
 mkdir -p "$T/camdir" && cp tests/pic-qr-other.png "$T/camdir/a.png" && cp tests/pic-qr.png "$T/camdir/b.png"
 cmgo "$T/camdir" "importpage,scan,$(cmlooks 10)" 7 \
     "scan said Not opened: that isn't a music link NetherFlow knows." \
-    'scan opened https://open.spotify.com/album/roadalbum0000000000000' 'bridge said Imported Crystal Clear: 11 songs, ready to play'
+    'scan opened https://open.spotify.com/album/roadalbum0000000000000' 'bridge said Crystal Clear: 11 of 11 songs are in'
 [ "$(grep -cF "scan said Not opened: that isn't a music link" "$T/log")" = 1 ] || { echo "FAILED: the camera's same code was said more than once"; exit 1; }
 # live in its square while it looks; Esc: the scanner shut, the camera let go
 CMMORE="--shot $T/camscan.png --at 3" cmgo tests/pic-qr-other.png "importpage,scan,$(cmlooks 6)" 4 'camera live'

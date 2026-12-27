@@ -3,8 +3,9 @@
 // audio is fetched whole from its upload's stream, just as it's served and as the app plays it — the best there is, a
 // megabyte at a time — and written beside the store, in the profile's folder: saved/<the song's id>.webm (or .m4a),
 // its cover and lyrics beside it. Nothing is recorded and nothing is made again in another kind; an upload that's gone, or that
-// asks for an age check, isn't saved, and the app says why. Three come at once, as on the page; a batch says how it
-// went once, at its end. What's saved is kept as a list in the store ('netherflow.saved': the page keeps its own in
+// asks for an age check, isn't saved, and the app says why. Three come at once, as on the page, the next two looked up
+// meanwhile (Line); a song is saved the moment its sound is whole, and its lyrics join it when they come; a batch says how
+// it went once, at its end. What's saved is kept as a list in the store ('netherflow.saved': the page keeps its own in
 // IndexedDB), what was still to come under the page's own 'netherflow.dlpending', carried on at the next start.
 // This file is that part's own — its presses, what its threads say back, what it remembers, and the places the rest of
 // the app calls (main.rs, screen.rs, pages.rs, settings.rs).
@@ -17,12 +18,17 @@ use crate::{flow, icons, net, stream, uploads, App, View};
 use eframe::egui::epaint::RectShape;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Pos2, Rect, Stroke};
 use serde_json::{json, Value};
-use std::collections::{HashSet, VecDeque};
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::Duration;
 
 const AT_ONCE: usize = 3; // (the page's DL_AT_ONCE: many more, and their host starts to slow them down)
+// (the songs after those whose upload and address are found meanwhile: their bytes start the moment a place is free. Two,
+// so one of the three questions YouTube is asked at once — net.rs — is left for a song pressed)
+const AHEAD: usize = 2;
 const PART: u64 = 1 << 20;
 const KEPT: &str = "netherflow.saved";
 const PENDING: &str = "netherflow.dlpending";
@@ -65,6 +71,10 @@ pub enum Act {
 pub enum Msg {
     /// A song's saving is over: which try of it, and how it went.
     Done(u64, End),
+    /// A song's lyrics looked for (its id), to keep with it: none when there are none, or nobody answered.
+    Lyrics(String, Option<String>),
+    /// The first stream has come past its first megabyte (Line): the next songs are looked up.
+    Sure,
     /// A minute's gone by: what waits for the internet is tried, liked songs are saved by themselves.
     Minute,
     /// Files that are exact copies of another saved song's (tidy): each, and the one kept in its place.
@@ -73,14 +83,14 @@ pub enum Msg {
 
 /// How a song's saving went.
 pub enum End {
-    /// All of it came: where it was written (and its cover), the name its file takes, both files' bytes, its upload
-    /// and its length there; its lyrics, to keep with it (lyrics.rs's to_keep).
-    Whole { part: PathBuf, cover: Option<PathBuf>, file: String, size: u64, vid: String, off: String, dur: f64, lyrics: Option<String>, mv: Option<(PathBuf, Mv)> },
+    /// All of it came: where it was written (and its cover), the name its file takes, its bytes, its upload and its
+    /// length there.
+    Whole { part: PathBuf, cover: Option<PathBuf>, file: String, size: u64, vid: String, off: String, dur: f64, mv: Option<(PathBuf, Mv)> },
     /// Its upload is saved here already, for another of the user's songs (the same song liked twice, under two names):
-    /// that file plays it too — nothing downloaded. Its own cover, and lyrics.
-    Same { file: String, vid: String, dur: f64, cover: Option<PathBuf>, lyrics: Option<String> },
+    /// that file plays it too — nothing downloaded. Its own cover.
+    Same { file: String, vid: String, dur: f64, cover: Option<PathBuf> },
     Stopped,
-    /// No internet: it waits, and carries on when it's back.
+    /// No internet, or YouTube limiting this connection: it waits, and carries on when it's back.
     NoNet,
     /// It couldn't be saved: why, in the page's own words.
     Failed(String),
@@ -99,6 +109,7 @@ struct Kept {
     dur: f64,
     mv: Option<Mv>,
     old: bool, // (the current app's, saved its old way — recorded in real time, it can stutter: Save again, better quality)
+    due: bool, // (its lyrics are still to come: being looked for, or — the app closed meanwhile — once more at its next start)
 }
 
 /// A saved song's music video, saved with it (Settings › Download music videos — the user's word, 15 Dec: "add a new
@@ -121,15 +132,80 @@ pub struct Mv {
 const VIDEOS: &str = "netherflow.dlvideo";
 
 /// A song on its way here: which try of it this is (the answer of one given up is dropped), how much of it has come
-/// (in thousandths), and the word that stops it.
+/// (in thousandths), the word that stops it, and whether it has a place its bytes come in (Line).
 struct Job {
     n: u64,
     t: Track,
     got: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
+    on: Arc<AtomicBool>,
     again: bool, // (it waited for the internet and is tried by itself, a minute on: still none isn't said twice)
     lyrics: bool, // (its lyrics kept with it: the page's withLyrics)
+    words: Option<Option<String>>, // (those, or that there are none: found before its sound was whole)
     upgrade: bool, // (saved again in place of its old copy: Save again, better quality)
+    many: bool, // (one of more than a few pressed at once, left by a run before, or refused once: it waits for room in the hour — net::room_in)
+}
+
+/// The places songs' bytes come in, AT_ONCE of them. A song looked up ahead waits here for its own: the first in line goes
+/// on the moment one is free.
+#[derive(Default)]
+struct Line {
+    places: Mutex<(usize, BTreeSet<u64>)>, // (how many are taken; who waits)
+    free: Condvar,
+    till: AtomicU64, // (a song pressed isn't heard yet: till when — ms of the clock — the next bytes here wait for it)
+    sure: AtomicBool, // (a stream has come past its first megabyte, where one YouTube doesn't trust stops — flow::refused —: songs looked up now aren't looked up for nothing)
+}
+
+impl Line {
+    // a song's place given up, once: its bytes are in, its thread's over, or it's stopped (its thread, waiting on a host, may
+    // see that much later)
+    fn leave(&self, on: &AtomicBool) {
+        if on.swap(false, Relaxed) {
+            self.places.lock().unwrap().0 -= 1;
+            self.free.notify_all();
+        }
+    }
+}
+
+// a song's place there, its own till it's given up (its thread over: Drop)
+struct Seat {
+    line: Arc<Line>,
+    n: u64,
+    stop: Arc<AtomicBool>,
+    on: Arc<AtomicBool>,
+}
+
+impl Seat {
+    // the line left to a song pressed, till it's heard (saved_tick)
+    fn give_way(&self) {
+        while (crate::epoch_ms() as u64) < self.line.till.load(Relaxed) && !self.stop.load(Relaxed) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    // waited for, in its turn (one it has: at once); false: the song was stopped meanwhile
+    fn take(&self) -> bool {
+        let mut p = self.line.places.lock().unwrap();
+        p.1.insert(self.n);
+        while !self.on.load(Relaxed) && !self.stop.load(Relaxed) && (p.0 >= AT_ONCE || p.1.first() != Some(&self.n)) {
+            p = self.line.free.wait_timeout(p, Duration::from_millis(250)).unwrap().0; // (its stop isn't told here: looked at now and then)
+        }
+        p.1.remove(&self.n);
+        let go = !self.stop.load(Relaxed);
+        if go && !self.on.swap(true, Relaxed) {
+            p.0 += 1;
+        }
+        self.line.free.notify_all(); // (the next in line looks again)
+        drop(p);
+        self.give_way();
+        go
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        self.line.leave(&self.on);
+    }
 }
 
 /// Save for offline's question, open (the page's saveChoice): for which songs, by which button, and the song's options
@@ -156,6 +232,10 @@ pub struct State {
     cur: Vec<Job>,
     queue: VecDeque<Job>,
     waiting: Vec<Job>,
+    line: Arc<Line>,
+    left: Vec<u64>, // (the jobs written down as still to come, in their order: saved_left)
+    asked: HashSet<String>, // (the songs whose lyrics are being looked for: three at a time)
+    loaded: (u64, f64), // (the song pressed last — which load of the app's — and where it began)
     done: Vec<String>,
     failed: Vec<(String, String)>,
     tries: u64,
@@ -164,17 +244,27 @@ pub struct State {
     swept: bool,
     last: String, // (the tests' log: what happened last)
     ask: Option<Ask>,
+    held: bool, // (the rest of a long list waiting for room in YouTube's hour: said once)
 }
 
 impl State {
-    // every song on its way here, in the page's order: coming now (0), waiting its turn (1), waiting for the internet (2)
+    // every song on its way here, in the page's order: coming now (0), waiting its turn (1: the first of them looked up
+    // meanwhile), waiting for the internet (2)
     fn jobs(&self) -> impl Iterator<Item = (u8, &Job)> {
-        self.cur.iter().map(|j| (0, j)).chain(self.queue.iter().map(|j| (1, j))).chain(self.waiting.iter().map(|j| (2, j)))
+        let ahead = |i: usize, j: &Job| i >= AT_ONCE && !j.on.load(Relaxed) && j.got.load(Relaxed) == 0;
+        self.cur.iter().enumerate().map(move |(i, j)| (u8::from(ahead(i, j)), j)).chain(self.queue.iter().map(|j| (1, j))).chain(self.waiting.iter().map(|j| (2, j)))
     }
 
-    /// Songs coming now: their share grows with no word of it to the window, which draws on while they come (main.rs).
+    /// Songs coming now, or their lyrics: their share grows with no word of it to the window, which draws on while they come
+    /// (main.rs), and a phone stays awake for them (mood.rs).
     pub fn coming(&self) -> bool {
-        !self.cur.is_empty()
+        !self.cur.is_empty() || !self.asked.is_empty()
+    }
+
+    /// Songs waiting for the internet, one of them tried each minute, or for room in YouTube's hour: the computer doesn't
+    /// fall asleep on them (mood.rs).
+    pub fn waits(&self) -> bool {
+        !self.waiting.is_empty() || !self.queue.is_empty()
     }
 
     fn job(&self, id: &str) -> Option<(u8, &Job)> {
@@ -193,6 +283,9 @@ fn name_of(id: &str) -> String {
     id.bytes().map(|b| if b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' { (b as char).to_string() } else { format!("_{b:02X}") }).collect()
 }
 
+// (a kept song's mark: its lyrics still to come)
+const DUE: &str = "lyricsDue";
+
 fn kept_json(k: &Kept) -> Value {
     let mut v = json!({ "track": track_json(&k.t), "file": k.file, "size": k.size, "savedAt": k.at, "ytId": k.vid, "offKey": k.off, "dur": k.dur });
     if let Some(m) = &k.mv {
@@ -200,6 +293,9 @@ fn kept_json(k: &Kept) -> Value {
     }
     if k.old {
         v["old"] = json!(true);
+    }
+    if k.due {
+        v[DUE] = json!(true);
     }
     v
 }
@@ -229,7 +325,7 @@ fn kept_from(v: &Value) -> Option<Kept> {
     let name = name_of(&t.id);
     let kinds = kinds_of(&t);
     let file = v["file"].as_str().filter(|f| f.rsplit_once('.').is_some_and(|(n, x)| named(n) && kinds.contains(&x)))?.to_string();
-    Some(Kept { t, file, size: v["size"].as_u64().unwrap_or(0), at: v["savedAt"].as_u64().unwrap_or(0), vid: v["ytId"].as_str().unwrap_or("").into(), off: v["offKey"].as_str().unwrap_or("").into(), dur: v["dur"].as_f64().unwrap_or(0.), mv: mv_from(&v["mv"], &name), old: v["old"] == true })
+    Some(Kept { t, file, size: v["size"].as_u64().unwrap_or(0), at: v["savedAt"].as_u64().unwrap_or(0), vid: v["ytId"].as_str().unwrap_or("").into(), off: v["offKey"].as_str().unwrap_or("").into(), dur: v["dur"].as_f64().unwrap_or(0.), mv: mv_from(&v["mv"], &name), old: v["old"] == true, due: v[DUE] == true })
 }
 
 // a download still to come, kept as the page's DL_PENDING keeps it: the song, and whether its lyrics are kept with it
@@ -239,6 +335,13 @@ fn pending_json(j: &Job) -> Value {
 }
 fn pending_from(v: &Value) -> Option<(Track, bool)> {
     Some((track_from(&v["t"])?, v["withLyrics"] == true))
+}
+
+// of the jobs written down, which are still there: none said when others are since, or in another order
+fn stay(was: &[u64], now: &[u64]) -> Option<Vec<bool>> {
+    let mut rest = now.iter().peekable();
+    let stays = was.iter().map(|n| rest.next_if_eq(&n).is_some()).collect();
+    rest.peek().is_none().then_some(stays)
 }
 
 /// A size as the page says it: "12 MB", "1.4 GB".
@@ -265,9 +368,17 @@ fn words_of(k: u8, j: &Job) -> String {
         (0, 1000..) => "Finishing".into(),
         (0, got) => format!("Downloading | {}", Some(pct(&j.t, got)).filter(|p| !p.is_empty()).unwrap_or("starting".into())),
         (1, _) if j.upgrade => "Waiting | downloading again in better quality".into(),
-        (1, _) => "Waiting".into(),
-        _ => "Waiting for the internet".into(),
+        _ => match net::room_in().filter(|_| k == 2 || j.many) {
+            Some(s) => format!("{} | goes on in {} min", waits_for(), (s / 60.).ceil().max(1.)),
+            None if k == 2 => waits_for().into(),
+            None => "Waiting".into(),
+        },
     }
+}
+
+// what a song that couldn't be asked for waits for: YouTube (the hour full, or its rest after a refusal), or the internet
+fn waits_for() -> &'static str {
+    if net::room_in().is_some() { "Waiting for YouTube" } else { "Waiting for the internet" }
 }
 
 // a failure's words without its kind ("unplayable: Video unavailable": "Video unavailable") — what the page says
@@ -360,14 +471,14 @@ fn give_up(part: &Path, e: &End) {
 // came. Only what the stream's own host sends is written: nothing is recorded, nothing is changed. `again`: its address
 // asked for afresh (an upload's: they're good for hours, not for ever). What a try before left (left_of) is carried on
 // from, not fetched again: its first megabyte asked from a little before where it got to, and those bytes compared — not
-// the same stream's (another upload since, a file cut short), it begins afresh.
-fn whole(url: &str, to: &Path, got: &AtomicU32, stop: &AtomicBool, again: &dyn Fn() -> Option<String>) -> Result<u64, End> {
+// the same stream's (another upload since, a file cut short), it begins afresh. `came`: how much has, of how much.
+fn whole(url: &str, to: &Path, came: &dyn Fn(u64, u64), stop: &AtomicBool, again: &dyn Fn() -> Option<String>) -> Result<u64, End> {
     use std::io::{Read, Seek, SeekFrom, Write};
     let no = || End::Failed("it didn't download".into());
     let left = left_of(to);
     let mut f = if left != to && std::fs::rename(&left, to).is_ok() { std::fs::OpenOptions::new().read(true).write(true).open(to) } else { std::fs::File::create(to) }.map_err(disk)?;
     let mut at = f.seek(SeekFrom::End(0)).map_err(disk)?;
-    let (mut url, mut size, mut asked, mut check) = (url.to_string(), None, false, at > 0);
+    let (mut url, mut size, mut asked, mut check) = (url.to_string(), None, 0, at > 0);
     loop {
         if stop.load(Relaxed) {
             return Err(End::Stopped);
@@ -382,19 +493,34 @@ fn whole(url: &str, to: &Path, got: &AtomicU32, stop: &AtomicBool, again: &dyn F
         }
         // (no answer at all: the internet's gone, and it waits; an answer that isn't the stream: this upload won't come)
         let (code, all, b) = got_part.map_err(|e| if e.starts_with("HTTP ") { no() } else { End::NoNet })?;
-        // (its address gone partway: the same upload's asked for anew, once, and the rest fetched from where it got to —
-        // the next upload might be another version of the song)
-        if matches!(code, 403 | 404 | 410) && at > 0 && !asked {
-            if let Some(u) = again() {
-                (url, asked) = (u, true);
-                continue;
+        // ("too many requests": never asked again now — YouTube limiting this connection, the song waits with the rest)
+        if code == 429 {
+            return Err(if net::resting() { End::NoNet } else { no() });
+        }
+        // (its address gone partway, or refused from its first byte — YouTube doesn't trust the visitor id it was found
+        // with: flow::refused —: the same upload's asked for anew, as playing does (stream.rs: part_anew), and the rest
+        // fetched from where it got to — the next upload might be another version of the song. Once; three times where it's
+        // the id, a new one being refused too now and then; and where no id does, YouTube rests, and the song waits)
+        if matches!(code, 403 | 404 | 410) {
+            let id = code == 403 && url.contains(".googlevideo.com/");
+            if id && flow::in_vain() {
+                net::rest();
+                return Err(End::NoNet);
+            }
+            if asked < if id { 3 } else { 1 } {
+                if let Some(u) = again() {
+                    (url, asked) = (u, asked + 1);
+                    continue;
+                }
             }
         }
         let mut b = &b[..];
         let first = std::mem::take(&mut check);
         if first {
-            // (its bytes up to where it got to, as this answer has them — one sent whole has them from its start)
+            // (its bytes up to where it got to, as this answer has them — one sent whole has them from its start; of one that
+            // stopped before them, a kilobyte at least: on from there)
             let (skip, n) = (if code == 200 { from as usize } else { 0 }, (at - from) as usize);
+            let n = if code == 206 && b.len() >= 1 << 10 { n.min(b.len()) } else { n };
             let mut was = vec![0; n];
             let ok = matches!(code, 200 | 206) && b.len() >= skip + n && f.seek(SeekFrom::Start(from)).and_then(|_| f.read_exact(&mut was)).is_ok() && b[skip..skip + n] == was[..];
             if !ok {
@@ -402,10 +528,14 @@ fn whole(url: &str, to: &Path, got: &AtomicU32, stop: &AtomicBool, again: &dyn F
                 f.set_len(0).and_then(|_| f.seek(SeekFrom::Start(0))).map_err(disk)?;
                 continue;
             }
-            f.seek(SeekFrom::End(0)).map_err(disk)?;
+            at = from + n as u64;
+            f.seek(SeekFrom::Start(at)).map_err(disk)?;
             b = &b[skip + n..];
-            if b.is_empty() && all.is_some_and(|t| at >= t) {
-                break; // (it had all come)
+            if b.is_empty() {
+                if all.is_some_and(|t| at >= t) {
+                    break; // (it had all come)
+                }
+                continue;
             }
         }
         if !(code == 206 || (code == 200 && (from == 0 || first))) || b.is_empty() || size.zip(all).is_some_and(|(s, a)| s != a) {
@@ -425,44 +555,43 @@ fn whole(url: &str, to: &Path, got: &AtomicU32, stop: &AtomicBool, again: &dyn F
         if total == 0 {
             return Err(no());
         }
-        got.store((at.min(total) * 1000 / total) as u32, Relaxed);
         if at >= total {
             break;
         }
+        came(at, total);
     }
+    came(at, at);
     f.sync_all().map_err(disk)?;
     Ok(at)
 }
 
 // A song saved, on a thread of its own (the page's saveOne and downloadSong): its uploads, as the app finds them to
 // play; the first of them (three at most) whose stream comes whole — always the best there is, whatever Sound ›
-// Quality says — then its cover. An upload that's gone, or that asks for an age check, is never got round: the next
-// one, or the song isn't saved and says why. An upload saved here already for another of the user's songs (`have`: each
-// one's upload, file and length) isn't downloaded again: that file plays this song too.
-#[allow(clippy::too_many_arguments)]
-fn fetch(t: &Track, known: &[Yt], dir: &Path, n: u64, got: &AtomicU32, stop: &AtomicBool, video: Option<u32>, have: &[(String, String, f64)]) -> End {
+// Quality says —, its bytes once it has a place for them (`seat`). An upload that's gone, or that asks for an age check, is
+// never got round: the next one, or the song isn't saved and says why. An upload saved here already for another of the
+// user's songs (`have`: each one's upload, file and length) isn't downloaded again: that file plays this song too.
+fn fetch(t: &Track, known: &[Yt], dir: &Path, seat: &Seat, came: &dyn Fn(u64, u64), video: Option<u32>, have: &[(String, String, f64)]) -> End {
     if !net::on() {
         return End::NoNet;
     }
     if !t.ep.is_empty() {
-        return episode(t, dir, n, got, stop);
+        return episode(t, dir, seat, came);
     }
     let same = |id: &str| {
         let (vid, file, dur) = have.iter().find(|h| h.0 == id && dir.join(&h.1).is_file())?;
-        Some(End::Same { file: file.clone(), vid: vid.clone(), dur: *dur, cover: cover_of(t, dir, n).map(|c| c.0), lyrics: None })
+        Some(End::Same { file: file.clone(), vid: vid.clone(), dur: *dur, cover: None })
     };
     if let Some(e) = uploads::known_for(t, known).and_then(|v| same(&v)) {
         return e;
     }
     // (the artist's own upload on Audius when it's there — ahead.rs: the page's audiusFor —; else YouTube's best)
     if let Some(a) = crate::ahead::audius_for(t) {
-        return fetch_audius(t, &a, dir, n, got, stop);
+        return fetch_audius(t, &a, dir, seat, came);
     }
     let vids = match uploads::videos_for(t, known) {
         Ok(v) if v.is_empty() => return End::Failed("it isn't on YouTube".into()),
         Ok(v) => v,
-        Err(e) if flow::kind(&e) == "limited" => return End::Failed(said(&e)),
-        Err(_) => return End::NoNet, // (nobody answered)
+        Err(_) => return End::NoNet, // (nobody answered, or YouTube is limiting this connection)
     };
     if let Err(e) = std::fs::create_dir_all(dir) {
         return disk(e);
@@ -471,17 +600,23 @@ fn fetch(t: &Track, known: &[Yt], dir: &Path, n: u64, got: &AtomicU32, stop: &At
     let name = name_of(&t.id);
     let mut last = End::Failed("it didn't download".into());
     for v in vids.iter().take(3) {
-        if stop.load(Relaxed) {
+        if seat.stop.load(Relaxed) {
             return End::Stopped;
         }
         if let Some(e) = same(&v.id) {
             return e;
         }
-        let s = match flow::audio(&v.id, "best", &can) {
+        // (its address found, its place waited for — and its address as it is then: kept, or asked for anew where YouTube has
+        // stopped trusting what it was found with meanwhile, flow::refused)
+        let find = || flow::audio(&v.id, "best", &can);
+        let found = find();
+        if found.is_ok() && !seat.take() {
+            return End::Stopped;
+        }
+        let s = match found.and_then(|_| find()) {
             Ok(s) => s,
             Err(e) => match flow::kind(&e) {
-                "network" => return End::NoNet,
-                "limited" => return End::Failed(said(&e)), // (another would be refused the same way)
+                "network" | "limited" => return End::NoNet, // (another would be refused the same way)
                 _ => {
                     last = End::Failed(said(&e));
                     continue;
@@ -492,18 +627,16 @@ fn fetch(t: &Track, known: &[Yt], dir: &Path, n: u64, got: &AtomicU32, stop: &At
             continue; // (only from the streams' own hosts, as the app's door to them)
         }
         let file = format!("{name}.{}", if s.mime.contains("webm") { "webm" } else { "m4a" });
-        let part = dir.join(format!("{file}.{n}.part"));
+        let part = dir.join(format!("{file}.{}.part", seat.n));
         let again = || {
             flow::forget(&v.id);
-            flow::audio(&v.id, "best", &can).ok().filter(|a| a.itag == s.itag && stream::host_ok(&a.url)).map(|a| a.url)
+            find().ok().filter(|a| a.itag == s.itag && stream::host_ok(&a.url)).map(|a| a.url)
         };
-        match whole(&s.url, &part, got, stop, &again) {
+        match whole(&s.url, &part, came, &seat.stop, &again) {
             Ok(size) => {
-                got.store(1000, Relaxed);
-                let cover = cover_of(t, dir, n);
                 let dur = [s.dur, v.dur, t.dur].into_iter().find(|d| *d > 0.).unwrap_or(0.);
-                let mv = video.and_then(|h| save_mv(t, dir, &name, n, h, stop)); // (Download music videos On: its video too)
-                return End::Whole { part, size: size + cover.as_ref().map_or(0, |c| c.1), cover: cover.map(|c| c.0), file, vid: v.id.clone(), off: String::new(), dur, lyrics: None, mv };
+                let mv = video.and_then(|h| save_mv(t, dir, &name, seat, h)); // (Download music videos On: its video too)
+                return End::Whole { part, size, cover: None, file, vid: v.id.clone(), off: String::new(), dur, mv };
             }
             Err(e) => {
                 give_up(&part, &e);
@@ -515,24 +648,24 @@ fn fetch(t: &Track, known: &[Yt], dir: &Path, n: u64, got: &AtomicU32, stop: &At
             }
         }
     }
-    last
+    if net::limited_playing() || net::resting() { End::NoNet } else { last } // (YouTube limiting this connection meanwhile: no fault of the song's)
 }
 
 // A saved song's music video (Settings › Download music videos): found as Extreme lyrics' Music video finds it — the
 // song's official video, no taller than Video quality says —, then fetched whole as the song was, from the streams' own
 // hosts only. None: none found, or it didn't come whole — the song is saved all the same, its video streamed as before.
-fn save_mv(t: &Track, dir: &Path, name: &str, n: u64, height: u32, stop: &AtomicBool) -> Option<(PathBuf, Mv)> {
+fn save_mv(t: &Track, dir: &Path, name: &str, seat: &Seat, height: u32) -> Option<(PathBuf, Mv)> {
     let (f, v) = crate::extreme::mv::stream_for(t, height).ok().flatten()?;
-    if !stream::host_ok(&v.url) || stop.load(Relaxed) {
+    if !stream::host_ok(&v.url) || seat.stop.load(Relaxed) {
         return None;
     }
     let ext = if v.mime.contains("webm") { "webm" } else { "mp4" };
-    let part = dir.join(format!("{name}.mv.{ext}.{n}.part"));
+    let part = dir.join(format!("{name}.mv.{ext}.{}.part", seat.n));
     let again = || {
         flow::forget(&f.id);
         crate::extreme::mv::stream_for(t, height).ok().flatten().filter(|(g, w)| g.id == f.id && w.itag == v.itag && stream::host_ok(&w.url)).map(|x| x.1.url)
     };
-    match whole(&v.url, &part, &AtomicU32::new(0), stop, &again) {
+    match whole(&v.url, &part, &|_, _| seat.give_way(), &seat.stop, &again) {
         Ok(_) => Some((part, Mv { file: format!("{name}.mv.{ext}"), id: f.id, title: f.title, dur: f.dur, itag: v.itag, mime: v.mime, w: v.w, h: v.h, fps: v.fps })),
         Err(_) => {
             let _ = std::fs::remove_file(&part);
@@ -542,23 +675,18 @@ fn save_mv(t: &Track, dir: &Path, name: &str, n: u64, height: u32, stop: &Atomic
 }
 
 // A song saved from Audius (the page's fetchAudius): the artist's own upload's file, straight from there — its own MP3,
-// 320 kbps, a megabyte at a time —, then its cover. Audius not sending it: not saved, and why.
-fn fetch_audius(t: &Track, a: &crate::ahead::Au, dir: &Path, n: u64, got: &AtomicU32, stop: &AtomicBool) -> End {
+// 320 kbps, a megabyte at a time. Audius not sending it: not saved, and why.
+fn fetch_audius(t: &Track, a: &crate::ahead::Au, dir: &Path, seat: &Seat, came: &dyn Fn(u64, u64)) -> End {
     if let Err(e) = std::fs::create_dir_all(dir) {
         return disk(e);
     }
-    let name = name_of(&t.id);
-    let file = format!("{name}.mp3");
-    let part = dir.join(format!("{file}.{n}.part"));
-    match whole(&a.url, &part, got, stop, &|| None) {
-        Ok(size) => {
-            got.store(1000, Relaxed);
-            let cover = Some(search::art_url(&t.art, 600)).filter(|u| !u.is_empty()).and_then(|u| net::bytes(&u).ok()).and_then(|b| {
-                let to = dir.join(format!("{name}.cover.{n}.part"));
-                std::fs::write(&to, &b).ok().map(|_| (to, b.len() as u64))
-            });
-            End::Whole { part, size: size + cover.as_ref().map_or(0, |c| c.1), cover: cover.map(|c| c.0), file, vid: String::new(), off: crate::lyrics::au_key(&a.url), dur: if a.dur > 0. { a.dur } else { t.dur }, lyrics: None, mv: None }
-        }
+    if !seat.take() {
+        return End::Stopped;
+    }
+    let file = format!("{}.mp3", name_of(&t.id));
+    let part = dir.join(format!("{file}.{}.part", seat.n));
+    match whole(&a.url, &part, came, &seat.stop, &|| None) {
+        Ok(size) => End::Whole { part, size, cover: None, file, vid: String::new(), off: crate::lyrics::au_key(&a.url), dur: if a.dur > 0. { a.dur } else { t.dur }, mv: None },
         Err(e) => {
             give_up(&part, &e);
             if let End::Failed(_) = e { End::Failed("Audius didn't send it".into()) } else { e }
@@ -566,11 +694,9 @@ fn fetch_audius(t: &Track, a: &crate::ahead::Au, dir: &Path, n: u64, got: &Atomi
     }
 }
 
-// a saved song's cover, beside it (one that doesn't come never holds the song's save up: saved without it)
-fn cover_of(t: &Track, dir: &Path, n: u64) -> Option<(PathBuf, u64)> {
-    let b = Some(search::art_url(&t.art, 600)).filter(|u| !u.is_empty()).and_then(|u| net::bytes(&u).ok())?;
-    let to = dir.join(format!("{}.cover.{n}.part", name_of(&t.id)));
-    std::fs::write(&to, &b).ok().map(|_| (to, b.len() as u64))
+// a saved song's cover, to keep beside it (one that doesn't come: saved without it)
+fn cover_of(t: &Track) -> Option<Vec<u8>> {
+    Some(search::art_url(&t.art, 600)).filter(|u| !u.is_empty()).and_then(|u| net::bytes(&u).ok())
 }
 
 // An episode, a book's chapter, a concert's song (the page's fetchEpisode): its own file from its own host, whole —
@@ -579,19 +705,22 @@ fn cover_of(t: &Track, dir: &Path, n: u64) -> Option<(PathBuf, u64)> {
 // (the kinds an episode's file is kept as, by its address's ending — else mp3)
 const EP_KINDS: &[&str] = &["mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav", "flac"];
 
-fn episode(t: &Track, dir: &Path, n: u64, got: &AtomicU32, stop: &AtomicBool) -> End {
+fn episode(t: &Track, dir: &Path, seat: &Seat, came: &dyn Fn(u64, u64)) -> End {
     if t.no_save {
         return End::Failed("kept for streaming only: it can't be saved".into());
     }
     if let Err(e) = std::fs::create_dir_all(dir) {
         return disk(e);
     }
+    if !seat.take() {
+        return End::Stopped;
+    }
     let ext = t.ep.split(['?', '#']).next().and_then(|u| u.rsplit('/').next()?.rsplit_once('.')).map(|(_, x)| x.to_ascii_lowercase());
     let file = format!("{}.{}", name_of(&t.id), ext.filter(|x| EP_KINDS.contains(&x.as_str())).unwrap_or_else(|| "mp3".into()));
-    let part = dir.join(format!("{file}.{n}.part"));
+    let part = dir.join(format!("{file}.{}.part", seat.n));
     let mut tries = 0;
     let size = loop {
-        match whole(&t.ep, &part, got, stop, &|| None) {
+        match whole(&t.ep, &part, came, &seat.stop, &|| None) {
             Ok(size) => break size,
             Err(e) => {
                 give_up(&part, &e);
@@ -599,12 +728,12 @@ fn episode(t: &Track, dir: &Path, n: u64, got: &AtomicU32, stop: &AtomicBool) ->
                     return e;
                 }
                 tries += 1;
-                got.store(0, Relaxed);
+                came(0, 1);
                 for _ in 0..30 * tries {
-                    if stop.load(Relaxed) {
+                    if seat.stop.load(Relaxed) {
                         return End::Stopped;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    std::thread::sleep(Duration::from_millis(100));
                 }
             }
         }
@@ -616,9 +745,12 @@ fn episode(t: &Track, dir: &Path, n: u64, got: &AtomicU32, stop: &AtomicBool) ->
         let _ = std::fs::remove_file(&part);
         return End::Failed("its host sent a page, not the audio".into());
     }
-    got.store(1000, Relaxed);
-    let cover = cover_of(t, dir, n);
-    End::Whole { part, size: size + cover.as_ref().map_or(0, |c| c.1), cover: cover.map(|c| c.0), file, vid: String::new(), off: String::new(), dur: t.dur, lyrics: None, mv: None }
+    End::Whole { part, size, cover: None, file, vid: String::new(), off: String::new(), dur: t.dur, mv: None }
+}
+
+// a file's bytes (0: it isn't there)
+fn len(f: &Path) -> u64 {
+    std::fs::metadata(f).map_or(0, |m| m.len())
 }
 
 // A song's copy in place (Whole, Same), its own cover and lyrics beside it: listed, the newest first — an old copy of it
@@ -658,7 +790,7 @@ fn here(dir: &Path, t: &Track) -> Option<Kept> {
     let m = std::fs::metadata(dir.join(&file)).ok()?;
     let cover = std::fs::metadata(dir.join(format!("{name}.cover"))).map_or(0, |c| c.len());
     let at = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
-    Some(Kept { t: t.clone(), file, size: m.len() + cover, at, vid: uploads::known_for(t, &[]).unwrap_or_default(), off: String::new(), dur: t.dur, mv: None, old: false })
+    Some(Kept { t: t.clone(), file, size: m.len() + cover, at, vid: uploads::known_for(t, &[]).unwrap_or_default(), off: String::new(), dur: t.dur, mv: None, old: false, due: false })
 }
 
 // Files that are exact copies of another one saved here (one upload saved for two songs — liked twice, under two names,
@@ -697,13 +829,13 @@ impl App {
         let left: Vec<(Track, bool)> = self.store.json(PENDING).as_array().map(|a| a.iter().filter_map(pending_from).collect()).unwrap_or_default();
         // (one being saved again when the app closed: saved again still — the page's upgrade, kept with what's to come)
         let again: Vec<String> = self.store.json(PENDING).as_array().into_iter().flatten().filter(|v| v["upgrade"] == true).filter_map(|v| v["t"]["id"].as_str().map(String::from)).collect();
-        self.saved_queue(left);
+        self.saved_queue(left, false);
         for id in again {
-            self.saved_again(&id);
+            self.saved_again(&id, false);
         }
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_secs(60));
+            std::thread::sleep(Duration::from_secs(60));
             if tx.send(crate::Msg::Saved(Msg::Minute)).is_err() {
                 return;
             }
@@ -735,7 +867,7 @@ impl App {
             }
             Act::Again(id) => {
                 self.menu = None;
-                if let Some(t) = self.saved_again(&id) {
+                if let Some(t) = self.saved_again(&id, true) {
                     self.say(format!("Saving {t} again"));
                 }
             }
@@ -747,7 +879,7 @@ impl App {
 
     pub fn saved_msg(&mut self, m: Msg) {
         match m {
-            Msg::Done(n, end) => {
+            Msg::Done(n, mut end) => {
                 let Some(i) = self.saved.cur.iter().position(|j| j.n == n) else {
                     // (stopped meanwhile: what it had written is dropped — never a file another song plays)
                     match end {
@@ -766,11 +898,19 @@ impl App {
                 let title = job.t.title.clone();
                 let mut quiet = false;
                 let at = crate::epoch_ms() as u64;
+                // (its upload saved for another of the user's songs as it came: that file plays this one too — no second copy)
+                if let End::Whole { part, cover, size, vid, dur, mv, .. } = &mut end {
+                    if let Some(k) = s.list.iter().find(|k| !k.old && !vid.is_empty() && k.vid == *vid && k.t.id != job.t.id && len(&s.dir.join(&k.file)) == *size) {
+                        let _ = std::fs::remove_file(part);
+                        let _ = mv.take().map(|m| std::fs::remove_file(m.0));
+                        end = End::Same { file: k.file.clone(), vid: k.vid.clone(), dur: *dur, cover: cover.take() };
+                    }
+                }
                 match end {
                     // (whole: only now does it take its name — a file half-written is never played)
-                    End::Whole { part, cover, file, size, vid, off, dur, lyrics, mv } => match std::fs::rename(&part, s.dir.join(&file)) {
+                    End::Whole { part, cover, file, size, vid, off, dur, mv } => match std::fs::rename(&part, s.dir.join(&file)) {
                         Ok(()) => {
-                            // (its video, saved with it: named as the song's, its bytes counted with the song's)
+                            // (its video, saved with it: named as the song's; its bytes and its cover's counted with the song's)
                             let mv = mv.and_then(|(p, m)| match std::fs::rename(&p, s.dir.join(&m.file)) {
                                 Ok(()) => Some(m),
                                 Err(_) => {
@@ -778,9 +918,9 @@ impl App {
                                     None
                                 }
                             });
-                            let size = size + mv.as_ref().and_then(|m| std::fs::metadata(s.dir.join(&m.file)).ok()).map_or(0, |x| x.len());
-                            place(s, Kept { t: job.t, file, size, at, vid, off, dur, mv, old: false }, job.upgrade, cover, lyrics);
-                            self.saved_keep();
+                            let size = size + cover.as_deref().map_or(0, len) + mv.as_ref().map_or(0, |m| len(&s.dir.join(&m.file)));
+                            place(s, Kept { t: job.t, file, size, at, vid, off, dur, mv, old: false, due: job.lyrics && job.words.is_none() }, job.upgrade, cover, job.words.flatten());
+                            self.saved_new();
                         }
                         Err(e) => {
                             let _ = std::fs::remove_file(part);
@@ -791,23 +931,25 @@ impl App {
                         }
                     },
                     // (its upload saved here already, for another of the user's songs: that file is this one's too)
-                    End::Same { file, vid, dur, cover, lyrics } => {
-                        let size = std::fs::metadata(s.dir.join(&file)).map_or(0, |m| m.len()) + cover.as_ref().and_then(|c| std::fs::metadata(c).ok()).map_or(0, |m| m.len());
-                        place(s, Kept { t: job.t, file, size, at, vid, off: String::new(), dur, mv: None, old: false }, job.upgrade, cover, lyrics);
-                        self.saved_keep();
+                    End::Same { file, vid, dur, cover } => {
+                        let size = len(&s.dir.join(&file)) + cover.as_deref().map_or(0, len);
+                        place(s, Kept { t: job.t, file, size, at, vid, off: String::new(), dur, mv: None, old: false, due: job.lyrics && job.words.is_none() }, job.upgrade, cover, job.words.flatten());
+                        self.saved_new();
                     }
                     End::NoNet => {
                         quiet = job.again;
                         job.got.store(0, Relaxed);
-                        s.last = format!("{title} waits for the internet");
-                        s.waiting.push(job);
+                        s.last = format!("{title} {}", waits_for().replacen("Waiting", "waits", 1));
+                        if net::resting() {
+                            s.queue.iter_mut().for_each(|j| j.many = true); // (YouTube refused: what was pressed before that waits with it)
+                        }
+                        s.waiting.push(Job { many: true, words: job.words.filter(Option::is_some), ..job }); // (no lyrics found says little with no internet: looked for again)
                     }
                     End::Failed(why) => {
                         s.last = format!("{title} failed: {why}");
                         if !job.upgrade {
-                            // (not tried by itself again: FAILS — unless it was the device that was full, or YouTube limiting
-                            // the connection for a while)
-                            if why != "the device is full" && why != said(net::LIMITED) {
+                            // (not tried by itself again: FAILS — unless it was the device that was full)
+                            if why != "the device is full" {
                                 s.fails.insert(job.t.id.clone());
                             }
                             s.failed.push((title, why)); // (saved again and failed: its old copy's still there, as the page leaves it)
@@ -820,15 +962,45 @@ impl App {
                     self.saved_idle();
                 }
                 self.saved_pump();
+                self.keep_pace(); // (what YouTube was asked, or its refusal: the app started again goes on from there)
             }
+            Msg::Lyrics(id, found) => {
+                let s = &mut self.saved;
+                s.asked.remove(&id);
+                if found.is_none() && net::offline() {
+                    return; // (nobody was reached: still to come)
+                }
+                if let Some(j) = s.cur.iter_mut().find(|j| j.lyrics && j.t.id == id) {
+                    j.words = Some(found); // (its sound's still coming: beside it once it's here)
+                } else if let Some(k) = s.list.iter_mut().find(|k| k.due && k.t.id == id) {
+                    k.due = false;
+                    if let Some(l) = found {
+                        let _ = std::fs::write(s.dir.join(format!("{}.lyrics", name_of(&id))), l);
+                    }
+                    // (its mark alone taken off, where it's kept: saved_keep writes every song's down anew)
+                    self.store.edit(KEPT, |v| {
+                        if let Some(k) = v.as_array_mut().into_iter().flatten().find(|k| k["track"]["trackId"] == id.as_str()).and_then(Value::as_object_mut) {
+                            k.remove(DUE);
+                        }
+                    });
+                }
+                self.saved_lyrics();
+            }
+            Msg::Sure => self.saved_pump(),
             Msg::Minute => {
+                self.saved_lyrics(); // (those the internet was away for)
                 let s = &mut self.saved;
                 if s.cur.is_empty() && s.queue.is_empty() && !s.waiting.is_empty() {
-                    // (what waits for the internet: one of them tried — if it comes, the rest follow)
-                    let mut j = s.waiting.remove(0);
-                    j.again = true;
-                    s.queue.push_back(j);
-                    self.saved_pump();
+                    // (what waits for the internet, or for YouTube once it has rested after a refusal — nothing is asked of it
+                    // meanwhile: one of them tried — if it comes, the rest follow)
+                    if net::room_in().is_none() {
+                        let mut j = s.waiting.remove(0);
+                        j.again = true;
+                        s.queue.push_back(j);
+                        self.saved_pump();
+                    }
+                } else if !s.queue.is_empty() {
+                    self.saved_pump(); // (those that waited for room in YouTube's hour)
                 } else {
                     self.saved_liked();
                 }
@@ -858,24 +1030,26 @@ impl App {
     }
 
     // songs put in line to be saved, each with its lyrics or not — those that aren't here yet and aren't on their way,
-    // none twice; the names of those that were (also the current app's own still to come, taken over: takeover.rs)
-    pub(crate) fn saved_queue(&mut self, songs: Vec<(Track, bool)>) -> Vec<String> {
+    // none twice; the names of those that were (also the current app's own still to come, taken over: takeover.rs).
+    // pressed: just now, not left by a run before
+    pub(crate) fn saved_queue(&mut self, songs: Vec<(Track, bool)>, pressed: bool) -> Vec<String> {
         let s = &mut self.saved;
         let mut seen: HashSet<String> = s.jobs().map(|(_, j)| j.t.id.clone()).collect();
-        let (mut fresh, mut found) = (Vec::new(), false);
+        let (mut fresh, mut found, many) = (Vec::new(), false, !pressed || songs.len() > 5);
         for (t, lyrics) in songs {
             // (a song file is on this device already; a concert kept for streaming only is never saved)
             if t.src.is_empty() && !t.no_save && !t.id.is_empty() && !s.ids.contains(&t.id) && seen.insert(t.id.clone()) {
                 if let Some(k) = here(&s.dir, &t) {
+                    let due = lyrics && t.ep.is_empty() && !s.dir.join(format!("{}.lyrics", name_of(&t.id))).is_file();
                     s.ids.insert(t.id);
-                    s.list.insert(0, k);
+                    s.list.insert(0, Kept { due, ..k });
                     found = true;
                     continue;
                 }
                 s.tries += 1;
                 fresh.push(t.title.clone());
-                let lyrics = lyrics && t.ep.is_empty(); // (an episode has none)
-                s.queue.push_back(Job { n: s.tries, t, got: Default::default(), stop: Default::default(), again: false, lyrics, upgrade: false });
+                let song = t.ep.is_empty(); // (an episode has no lyrics, and asks nothing of YouTube)
+                s.queue.push_back(Job { n: s.tries, t, got: Default::default(), stop: Default::default(), on: Default::default(), again: false, lyrics: lyrics && song, words: None, upgrade: false, many: many && song });
             }
         }
         if found {
@@ -887,6 +1061,11 @@ impl App {
 
     // the page's saveChoice: its question by the button pressed — a song's options' by theirs, in their place
     fn saved_ask(&mut self, ctx: &egui::Context, songs: Vec<Track>) {
+        // (while it's read: what the first songs' downloads ask before anything else — fetch; not for your own files, an
+        // episode, or a song that can't be saved)
+        for t in songs.iter().filter(|t| t.src.is_empty() && t.ep.is_empty() && !t.no_save && !self.saved.ids.contains(&t.id)).take(AT_ONCE).cloned() {
+            std::thread::spawn(move || (crate::ahead::audius_for(&t), crate::can_play()));
+        }
         let back = self.menu.take();
         let by = back.as_ref().map(|m| Rect::from_min_size(pos2(m.by[0], m.by[1]), vec2(m.by[2], m.by[3])));
         let by = by.or_else(|| ctx.interaction_snapshot(|i| i.clicked).and_then(|id| ctx.read_response(id)).map(|r| r.rect));
@@ -897,23 +1076,23 @@ impl App {
 
     // the page's Save again, better quality: a song saved the old way, put in line as a new one is (fetch: the app's real
     // download, never a recording), with its lyrics if it kept them; its old copy plays till the new one is whole
-    fn saved_again(&mut self, id: &str) -> Option<String> {
+    fn saved_again(&mut self, id: &str, pressed: bool) -> Option<String> {
         let s = &mut self.saved;
         let k = s.list.iter().find(|k| k.t.id == id && k.old)?;
         if s.job(id).is_some() {
             return None;
         }
-        let (t, lyrics) = (k.t.clone(), s.dir.join(format!("{}.lyrics", name_of(id))).is_file());
+        let (t, lyrics) = (k.t.clone(), k.due || s.dir.join(format!("{}.lyrics", name_of(id))).is_file());
         s.tries += 1;
         let title = t.title.clone();
-        s.queue.push_back(Job { n: s.tries, t, got: Default::default(), stop: Default::default(), again: false, lyrics, upgrade: true });
+        s.queue.push_back(Job { n: s.tries, t, got: Default::default(), stop: Default::default(), on: Default::default(), again: false, lyrics, words: None, upgrade: true, many: !pressed });
         self.saved_pump();
         Some(title)
     }
 
     // the page's saveOffline
     fn saved_save(&mut self, songs: Vec<Track>, lyrics: bool) {
-        let fresh = self.saved_queue(songs.into_iter().map(|t| (t, lyrics)).collect());
+        let fresh = self.saved_queue(songs.into_iter().map(|t| (t, lyrics)).collect(), true);
         self.say(match fresh.as_slice() {
             [] => "Already saved".to_string(),
             [one] => format!("Downloading {one}"),
@@ -921,7 +1100,8 @@ impl App {
         });
     }
 
-    // the page's pumpDl: three at once, each on a thread of its own; what's still to come is kept for the next start
+    // the page's pumpDl: three at once, each on a thread of its own — and the next ones looked up meanwhile (AHEAD), once
+    // their streams are sure to come; what's still to come is kept for the next start
     fn saved_pump(&mut self) {
         if !self.saved.swept && !self.saved.queue.is_empty() {
             // (what a run before left half-written — it closed mid-way: a song's still to come is carried on from it
@@ -939,29 +1119,120 @@ impl App {
         }
         // (the uploads saved here: one saved for another song too isn't downloaded again — fetch)
         let have: Arc<Vec<(String, String, f64)>> = Arc::new(self.saved.list.iter().filter(|k| !k.old && !k.vid.is_empty()).map(|k| (k.vid.clone(), k.file.clone(), k.dur)).collect());
-        while self.saved.cur.len() < AT_ONCE {
-            let Some(job) = self.saved.queue.pop_front() else { break };
-            let (tx, ctx, t, dir, n, got, stop, lyrics) = (self.tx.clone(), self.ctx.clone(), job.t.clone(), self.saved.dir.clone(), job.n, job.got.clone(), job.stop.clone(), job.lyrics);
+        if self.saved.cur.is_empty() {
+            self.saved.line.sure.store(false, Relaxed);
+        }
+        let most = AT_ONCE + if self.saved.line.sure.load(Relaxed) { AHEAD } else { 0 };
+        while self.saved.cur.len() < most {
+            // (the hour full, or YouTube resting: one of a long list waits — it would be refused, and so would what's played —
+            // and a song or a few pressed since go at once)
+            let i = if net::room_in().is_none() { Some(0) } else { self.saved.queue.iter().position(|j| !j.many) };
+            let Some(job) = i.and_then(|i| self.saved.queue.remove(i)) else { break };
+            self.saved.held = false;
+            let (tx, ctx, t, dir, n, got, again) = (self.tx.clone(), self.ctx.clone(), job.t.clone(), self.saved.dir.clone(), job.n, job.got.clone(), job.again);
+            let seat = Seat { line: self.saved.line.clone(), n, stop: job.stop.clone(), on: job.on.clone() };
             let known = self.uploads.get(&t.id).cloned().unwrap_or_default();
             let video = (self.store.get(VIDEOS) == "On").then(|| self.mv_height()); // (Download music videos: at Video quality's size)
             let have = if job.upgrade { Arc::default() } else { have.clone() }; // (saved again, better quality: downloaded)
             self.saved.cur.push(job);
             std::thread::spawn(move || {
-                // (its lyrics looked for as it downloads, kept with it: the page's "with its lyrics" — an episode has none)
-                let end = std::thread::scope(|s| {
-                    let lyr = s.spawn(|| if lyrics { crate::lyrics::to_keep(&t, known.first().map_or("", |y| y.title.as_str())) } else { None });
-                    let mut end = fetch(&t, &known, &dir, n, &got, &stop, video, &have);
-                    if let End::Whole { lyrics, .. } | End::Same { lyrics, .. } = &mut end {
-                        *lyrics = lyr.join().ok().flatten();
+                let pic: OnceCell<std::sync::mpsc::Receiver<Option<Vec<u8>>>> = OnceCell::new();
+                let came = |at: u64, all: u64| {
+                    got.store((at * 1000 / all) as u32, Relaxed);
+                    if at >= all && video.is_none() {
+                        seat.line.leave(&seat.on); // (the next song's bytes; its video, saved with it, comes in its place too)
                     }
-                    end
-                });
+                    if (1..all).contains(&at) {
+                        // (its cover asked for as it comes, on a thread of its own)
+                        pic.get_or_init(|| {
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            let t = t.clone();
+                            std::thread::spawn(move || tx.send(cover_of(&t)));
+                            rx
+                        });
+                    }
+                    if (at > PART || at >= all) && !seat.line.sure.swap(true, Relaxed) {
+                        let _ = tx.send(crate::Msg::Saved(Msg::Sure));
+                        ctx.request_repaint();
+                    }
+                    if at < all {
+                        seat.give_way();
+                    }
+                };
+                let song = || fetch(&t, &known, &dir, &seat, &came, video, &have);
+                let mut end = if again { net::behind(song) } else { net::saving(song) };
+                if let End::Whole { cover, .. } | End::Same { cover, .. } = &mut end {
+                    // (one that hasn't come 8 s after its song won't: saved without it)
+                    let b = pic.into_inner().map_or_else(|| cover_of(&t), |p| p.recv_timeout(Duration::from_secs(8)).ok().flatten());
+                    let to = dir.join(format!("{}.cover.{n}.part", name_of(&t.id)));
+                    *cover = b.filter(|b| std::fs::write(&to, b).is_ok()).map(|_| to);
+                }
                 let _ = tx.send(crate::Msg::Saved(Msg::Done(n, end)));
                 ctx.request_repaint();
             });
         }
-        let left: Vec<Value> = self.saved.jobs().map(|(_, j)| pending_json(j)).collect();
-        self.store.set(PENDING, if left.is_empty() { Value::Null } else { Value::Array(left) });
+        net::LEAVE.store(if self.saved.queue.is_empty() { 0 } else { 2 }, Relaxed); // (what one song asks: its search, its address)
+        self.saved_lyrics();
+        self.saved_left();
+        if self.saved.cur.is_empty() && !self.saved.queue.is_empty() {
+            net::leave_room(); // (the lookups, which take every turn that comes free, leave them some)
+            if !std::mem::replace(&mut self.saved.held, true) {
+                self.say(if net::resting() { "YouTube is slowing this connection down: the rest follow by themselves while the app is open" } else { "NetherFlow spaces its requests to YouTube: the rest follow by themselves while it's open" });
+            }
+        }
+    }
+
+    // what's still to come, kept for the next start — a song that came, or was stopped: its record alone taken out (thousands
+    // of them written anew at each song held the window up)
+    fn saved_left(&mut self) {
+        let now: Vec<u64> = self.saved.jobs().map(|(_, j)| j.n).collect();
+        let was = std::mem::replace(&mut self.saved.left, now.clone());
+        match stay(&was, &now) {
+            Some(stays) if !now.is_empty() => {
+                if stays.contains(&false) {
+                    let mut stays = stays.into_iter();
+                    self.store.edit(PENDING, |v| {
+                        if let Some(a) = v.as_array_mut() {
+                            a.retain(|_| stays.next() != Some(false));
+                        }
+                    });
+                }
+            }
+            _ => {
+                let left: Vec<Value> = self.saved.jobs().map(|(_, j)| pending_json(j)).collect();
+                self.store.set(PENDING, if left.is_empty() { Value::Null } else { Value::Array(left) });
+            }
+        }
+    }
+
+    /// Each frame: a song just pressed has the line to itself till it's heard (its clock goes on), for 3 s at most — the songs
+    /// coming here ask for no more bytes meanwhile (give_way).
+    pub fn saved_tick(&mut self) {
+        let (at, s) = (self.eng.p[0].t, &mut self.saved);
+        if s.loaded.0 != self.load {
+            s.loaded = (self.load, at);
+            s.line.till.store(crate::epoch_ms() as u64 + 3000, Relaxed);
+        } else if at != s.loaded.1 || !self.playing {
+            s.line.till.store(0, Relaxed);
+        }
+    }
+
+    // the lyrics still to find of songs that are here or coming, three songs' at a time (one tried again by itself: once it's
+    // here, not at every try). Nothing waits for them: they join their song when they come (Msg::Lyrics)
+    fn saved_lyrics(&mut self) {
+        let s = &mut self.saved;
+        while s.asked.len() < AT_ONCE && !net::offline() {
+            let coming = s.cur.iter().filter(|j| j.lyrics && !j.again && j.words.is_none()).map(|j| &j.t);
+            let Some(t) = s.list.iter().rev().filter(|k| k.due).map(|k| &k.t).chain(coming).find(|t| !s.asked.contains(&t.id)).cloned() else { return };
+            s.asked.insert(t.id.clone());
+            let upload = self.uploads.get(&t.id).and_then(|y| y.first()).map_or(String::new(), |y| y.title.clone());
+            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+            std::thread::spawn(move || {
+                let found = std::panic::catch_unwind(|| crate::lyrics::to_keep(&t, &upload)).ok().flatten();
+                let _ = tx.send(crate::Msg::Saved(Msg::Lyrics(t.id, found)));
+                ctx.request_repaint();
+            });
+        }
     }
 
     // nothing more is coming: how the batch went, said once — and what waits for the internet
@@ -975,7 +1246,8 @@ impl App {
             self.say(words);
         }
         if waiting > 0 {
-            self.say(format!("No internet: {} on when it's back", if waiting > 1 { format!("{waiting} downloads carry") } else { "the download carries".to_string() }));
+            let (them, by) = if waiting > 1 { (format!("{waiting} downloads carry"), "themselves") } else { ("the download carries".to_string(), "itself") };
+            self.say(if net::room_in().is_some() { format!("YouTube is slowing this connection down: {them} on by {by}") } else { format!("No internet: {them} on when it's back") });
         }
     }
 
@@ -987,6 +1259,9 @@ impl App {
         s.cur.retain(|j| {
             let stop = ids.contains(&j.t.id);
             j.stop.store(stop, Relaxed);
+            if stop {
+                s.line.leave(&j.on);
+            }
             !stop
         });
         // (what one had left to carry on from goes with it)
@@ -1023,9 +1298,24 @@ impl App {
         self.say("Download removed");
     }
 
+    // the song just come here (place) written down, an old copy's record gone: as saved_keep writes them all
+    fn saved_new(&mut self) {
+        let Some((id, new)) = self.saved.list.first().map(|k| (k.t.id.clone(), kept_json(k))) else { return };
+        self.store.edit(KEPT, |v| {
+            let old = std::mem::take(v);
+            let old = if let Value::Array(a) = old { a } else { Vec::new() };
+            *v = std::iter::once(new).chain(old.into_iter().filter(|k| k["track"]["trackId"] != id.as_str())).collect();
+        });
+        self.saved_fails();
+    }
+
     fn saved_keep(&mut self) {
         let list: Vec<Value> = self.saved.list.iter().map(kept_json).collect();
         self.store.set(KEPT, if list.is_empty() { Value::Null } else { Value::Array(list) });
+        self.saved_fails();
+    }
+
+    fn saved_fails(&mut self) {
         // (those that couldn't be saved, of the liked songs still liked and not saved since)
         let liked: HashSet<&str> = self.lib.liked.iter().map(|t| t.id.as_str()).collect();
         let mut fails: Vec<&String> = self.saved.fails.iter().filter(|id| liked.contains(id.as_str()) && !self.saved.ids.contains(*id)).collect();
@@ -1049,7 +1339,7 @@ impl App {
     // an internet)
     fn saved_liked(&mut self) {
         let s = &self.saved;
-        if self.store.get(LIKED) != "On" || crate::phone::metered() || !net::on() || !s.cur.is_empty() || !s.queue.is_empty() {
+        if self.store.get(LIKED) != "On" || crate::phone::metered() || !net::on() || !net::room() || !s.cur.is_empty() || !s.queue.is_empty() {
             return;
         }
         let next: Vec<Track> = self.lib.liked.iter().filter(|t| t.src.is_empty() && !s.ids.contains(&t.id) && !s.liked_tried.contains(&t.id) && !s.fails.contains(&t.id)).take(3).cloned().collect();
@@ -1134,7 +1424,8 @@ impl App {
         }
         // (a list's page open: what its Download all button says)
         let all = self.page.as_ref().filter(|v| matches!(v, View::Liked | View::Playlist(_))).map_or(String::new(), |v| format!(" | button {}", self.saved_all(v, &self.list_of(v)).0));
-        let line = format!("   saved {} | {} | downloading {} | queued {} | waiting {}{all}", s.list.len(), if s.last.is_empty() { "-" } else { &s.last }, s.cur.len(), s.queue.len(), s.waiting.len());
+        let n = |k: u8| s.jobs().filter(|j| j.0 == k).count();
+        let line = format!("   saved {} | {} | downloading {} | queued {} | waiting {}{all}", s.list.len(), if s.last.is_empty() { "-" } else { &s.last }, n(0), n(1), n(2));
         std::iter::once(line).chain(ask).collect()
     }
 
@@ -1189,7 +1480,7 @@ impl App {
         self.saved.ids.insert(t.id.clone());
         let i = self.saved.list.iter().position(|k| k.at < at).unwrap_or(self.saved.list.len());
         // (the current app's record's offKey isn't brought over: an Audius song of its keeps no Sync here)
-        self.saved.list.insert(i, Kept { t, file: to, size, at, vid, off: String::new(), dur, mv: None, old });
+        self.saved.list.insert(i, Kept { t, file: to, size, at, vid, off: String::new(), dur, mv: None, old, due: false });
         self.saved_keep();
         true
     }
@@ -1197,6 +1488,11 @@ impl App {
     /// The saved songs, as their page lists them (View::Saved: drawn by pages.rs as Liked songs is).
     pub fn saved_list(&self) -> Vec<Track> {
         self.saved.list.iter().map(|k| k.t.clone()).collect()
+    }
+
+    /// Whether `l` is that list as it stands (nothing copied: main.rs asks it every frame its page shows).
+    pub fn saved_is(&self, l: &[Track]) -> bool {
+        l.len() == self.saved.list.len() && l.iter().zip(&self.saved.list).all(|(t, k)| *t == k.t)
     }
 
     /// How many songs are saved here; and the line under the library's Downloads tile ("3 songs · 12 MB").
@@ -1209,13 +1505,21 @@ impl App {
     }
     /// What they take on this device, as the page says it ("12 MB").
     pub fn saved_mb(&self) -> String {
+        // (counted again only when the list has changed: its page asks every frame)
+        thread_local!(static MB: std::cell::RefCell<(Option<u64>, String)> = const { std::cell::RefCell::new((None, String::new())) });
+        let rev = Some(self.store.rev(KEPT)).filter(|_| !self.saved.list.is_empty());
+        if let Some(s) = MB.with_borrow(|m| (m.0.is_some() && m.0 == rev).then(|| m.1.clone())) {
+            return s;
+        }
         // (a file two songs play, counted once)
         let mut files = std::collections::HashMap::new();
         for k in &self.saved.list {
             let n = files.entry(k.file.as_str()).or_insert(0);
             *n = k.size.max(*n);
         }
-        mb(files.values().sum())
+        let s = mb(files.values().sum());
+        MB.set((rev, s.clone()));
+        s
     }
 
     /// A song's options (the three dots): this part's entries, added to `items` (icon, words, what's at the right, press).
@@ -1228,7 +1532,7 @@ impl App {
         let job = s.job(&t.id).map(|(k, j)| match k {
             0 => ("Downloading…", pct(&j.t, j.got.load(Relaxed))),
             1 => ("Waiting to download", String::new()),
-            _ => ("Waiting for the internet", String::new()),
+            _ => (waits_for(), String::new()),
         });
         if s.ids.contains(&t.id) {
             if let Some((words, far)) = job {
@@ -1416,6 +1720,14 @@ impl App {
 mod tests {
     use super::*;
 
+    // what waits for the internet isn't coming: the window doesn't draw on for it (main.rs)
+    #[test]
+    fn a_song_waiting_for_the_internet_waits_and_is_not_coming() {
+        let mut s = State::default();
+        s.waiting.push(Job { n: 1, t: Track::default(), got: Default::default(), stop: Default::default(), on: Default::default(), again: false, lyrics: false, words: None, upgrade: false, many: false });
+        assert!(s.waits() && !s.coming());
+    }
+
     #[test]
     fn a_saved_song_is_kept_under_a_name_of_its_own_and_said_in_the_pages_words() {
         // its file: named by its id, with nothing in the name that could lead out of the folder
@@ -1423,11 +1735,13 @@ mod tests {
         assert_ne!(name_of("yt:abc").to_lowercase(), name_of("yt:ABC").to_lowercase());
         // kept and read back as it was
         let t = Track { id: "yt:abc".into(), title: "A song".into(), artist: "Somebody".into(), dur: 200., yt: "abc".into(), ..Default::default() };
-        let v = kept_json(&Kept { t: t.clone(), file: "yt_3Aabc.webm".into(), size: 3_400_000, at: 1_700_000_000_000, vid: "abc".into(), off: "auQ9".into(), dur: 201., mv: None, old: false });
+        let v = kept_json(&Kept { t: t.clone(), file: "yt_3Aabc.webm".into(), size: 3_400_000, at: 1_700_000_000_000, vid: "abc".into(), off: "auQ9".into(), dur: 201., mv: None, old: false, due: false });
         let back = kept_from(&v).unwrap();
         // (the current app's, saved its old way: the mark kept with it, so Save again, better quality stays offered)
         assert!(!back.old && v.get("old").is_none());
         assert!(kept_from(&kept_json(&Kept { old: true, ..kept_from(&v).unwrap() })).unwrap().old);
+        // (its lyrics still to come: so after a restart too)
+        assert!(!back.due && v.get(DUE).is_none() && kept_from(&kept_json(&Kept { due: true, ..kept_from(&v).unwrap() })).unwrap().due);
         assert_eq!((back.t, back.file.as_str(), back.size, back.at, back.vid.as_str(), back.off.as_str(), back.dur, back.mv), (t.clone(), "yt_3Aabc.webm", 3_400_000, 1_700_000_000_000, "abc", "auQ9", 201., None));
         // its music video (Download music videos) kept with it, and read back only under the song's own name
         let mv = Mv { file: "yt_3Aabc.mv.mp4".into(), id: "vid0000001".into(), title: "Somebody - A song (Official Video)".into(), dur: 204., itag: 137, mime: "video/mp4".into(), w: 1920, h: 1080, fps: 30 };
@@ -1453,7 +1767,7 @@ mod tests {
         assert!(kept_from(&file).is_none());
         // the page's words: sizes, how far a song's come, a list's button, how a batch went, why one couldn't be saved
         assert_eq!((mb(400_000), mb(12_345_678), mb(1_449_000_000)), ("1 MB".to_string(), "12 MB".to_string(), "1.4 GB".to_string()));
-        let job = |dur: f64, got: u32| Job { n: 1, t: Track { dur, ..Default::default() }, got: Arc::new(AtomicU32::new(got)), stop: Default::default(), again: false, lyrics: true, upgrade: false };
+        let job = |dur: f64, got: u32| Job { n: 1, t: Track { dur, ..Default::default() }, got: Arc::new(AtomicU32::new(got)), stop: Default::default(), on: Default::default(), again: false, lyrics: true, words: None, upgrade: false, many: false };
         assert_eq!((words_of(0, &job(200., 0)), words_of(0, &job(200., 424)), words_of(0, &job(200., 999)), words_of(0, &job(0., 424)), words_of(0, &job(200., 1000))), ("Downloading | 0%".to_string(), "Downloading | 42%".to_string(), "Downloading | 99%".to_string(), "Downloading | starting".to_string(), "Finishing".to_string()));
         assert_eq!((words_of(1, &job(200., 0)), words_of(2, &job(200., 0))), ("Waiting".to_string(), "Waiting for the internet".to_string()));
         assert_eq!(words_of(1, &Job { upgrade: true, ..job(200., 0) }), "Waiting | downloading again in better quality");
@@ -1471,7 +1785,7 @@ mod tests {
     fn with_lyrics_or_without_is_still_the_answer_after_a_restart() {
         // a download still to come, kept and read back: with its lyrics, or without them (the question's two answers)
         let t = Track { id: "yt:abc".into(), title: "A song".into(), artist: "Somebody".into(), dur: 200., yt: "abc".into(), ..Default::default() };
-        let job = |lyrics| Job { n: 1, t: t.clone(), got: Default::default(), stop: Default::default(), again: false, lyrics, upgrade: false };
+        let job = |lyrics| Job { n: 1, t: t.clone(), got: Default::default(), stop: Default::default(), on: Default::default(), again: false, lyrics, words: None, upgrade: false, many: false };
         assert_eq!(pending_from(&pending_json(&job(true))), Some((t.clone(), true)));
         assert_eq!(pending_from(&pending_json(&job(false))), Some((t.clone(), false)));
         // (one being saved again, better quality: kept as that, so it's saved again after a restart too)
@@ -1497,11 +1811,18 @@ mod tests {
         });
         fake::host(new, move |r, s| fake::ranged(&b2, r, s));
         let to = std::env::temp_dir().join(format!("netherflow-playfix-gone-{}.part", std::process::id()));
-        let (got, stop) = (AtomicU32::new(0), AtomicBool::new(false));
-        let size = whole(old, &to, &got, &stop, &|| Some(new.to_string()));
+        let (came, stop) = (|_: u64, _: u64| {}, AtomicBool::new(false));
+        let size = whole(old, &to, &came, &stop, &|| Some(new.to_string()));
         let kept = std::fs::read(&to).unwrap_or_default();
         assert!(matches!(size, Ok(n) if n == b.len() as u64) && kept == b, "{} of {}", kept.len(), b.len());
-        assert!(whole(old, &to, &got, &stop, &|| None).is_err(), "none to ask: not saved from this upload, as before");
+        assert!(whole(old, &to, &came, &stop, &|| None).is_err(), "none to ask: not saved from this upload, as before");
+        // (refused from its very first byte: asked anew too — again and again refused, it isn't saved, and nothing more is asked)
+        let never = "https://rr9---gone.googlevideo.com/videoplayback?gone=never";
+        fake::host(never, |_, s| drop(std::io::Write::write_all(s, b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+        assert!(matches!(whole(never, &to, &came, &stop, &|| Some(new.to_string())), Ok(n) if n == b.len() as u64), "refused at its start: its new address");
+        let n = AtomicU32::new(0);
+        assert!(whole(never, &to, &came, &stop, &|| { n.fetch_add(1, Relaxed); Some(never.to_string()) }).is_err());
+        assert_eq!(n.load(Relaxed), 3, "asked anew three times (a new id's refused too now and then), no more");
         let _ = std::fs::remove_file(&to);
     }
 
@@ -1517,17 +1838,23 @@ mod tests {
         let b: Vec<u8> = (0..3u32 << 19).map(|i| (i * 7 % 251) as u8).collect();
         let dir = std::env::temp_dir().join(format!("netherflow-left-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (got, stop) = (AtomicU32::new(0), AtomicBool::new(false));
+        let stop = AtomicBool::new(false);
         let case = |k: &str, left: &[u8]| {
             let url = format!("https://rr9---left.googlevideo.com/videoplayback?left={k}");
-            let b1 = b.clone();
+            let (b1, cut) = (b.clone(), AtomicBool::new(k == "cut"));
             fake::host(&url, move |r, s| match r.strip_prefix("bytes=").and_then(|x| x.split('-').next()?.parse::<u64>().ok()) {
+                // (the whole promised, 2,000 bytes sent, hung up)
+                Some(a) if cut.swap(false, Relaxed) => {
+                    let (a, all) = (a as usize, b1.len());
+                    let _ = std::io::Write::write_all(s, format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {a}-{}/{all}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", all - 1, all - a).as_bytes());
+                    let _ = std::io::Write::write_all(s, &b1[a..a + 2000]);
+                }
                 Some(a) if a >= b1.len() as u64 => drop(std::io::Write::write_all(s, b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")),
                 _ => fake::ranged(&b1, r, s),
             });
             std::fs::write(dir.join("X.webm.part"), left).unwrap();
             let to = dir.join("X.webm.7.part");
-            let size = whole(&url, &to, &got, &stop, &|| None);
+            let size = whole(&url, &to, &|_, _| {}, &stop, &|| None);
             let kept = std::fs::read(&to).unwrap_or_default();
             assert!(matches!(size, Ok(n) if n == b.len() as u64) && kept == b, "{k}: {} of {}", kept.len(), b.len());
             assert!(!dir.join("X.webm.part").exists(), "{k}: what was left is the download's own now");
@@ -1537,10 +1864,85 @@ mod tests {
         let at = 700_000u64 - SAME;
         assert_eq!(case("same", &b[..700_000]), [format!("bytes={at}-{}", at + PART - 1)], "only the rest, in one megabyte");
         assert_eq!(case("whole", &b), [format!("bytes={}-{}", b.len() as u64 - SAME, b.len() as u64 - SAME + PART - 1)], "all there: nothing more");
+        assert_eq!(case("cut", &b[..700_000]), [format!("bytes={at}-{}", at + PART - 1), format!("bytes={}-{}", at + 2000, at + 1999 + PART)], "its answer cut short: on from there");
         let other = case("other", &vec![0xAA; 700_000]);
         assert_eq!(other[1..], [format!("bytes=0-{}", PART - 1), format!("bytes={PART}-{}", 2 * PART - 1)], "another stream's: afresh");
         assert_eq!(case("longer", &vec![1; 2 << 20]).last(), Some(&format!("bytes={PART}-{}", 2 * PART - 1)), "longer than the stream: afresh");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // a stream that stands still part-way (its host gives nothing more, and doesn't hang up): what came of it kept, the rest
+    // asked for from there on a new connection — soon, and once
+    #[test]
+    fn a_stream_that_stands_still_is_gone_on_with_from_where_it_got_to() {
+        use crate::stream::fake;
+        let url = "https://rr9---still.googlevideo.com/videoplayback?still=1";
+        let b: Vec<u8> = (0..3u32 << 19).map(|i| (i % 239) as u8).collect();
+        let (b1, still) = (b.clone(), AtomicBool::new(true));
+        fake::host(url, move |r, s| {
+            if !still.swap(false, Relaxed) {
+                return fake::ranged(&b1, r, s);
+            }
+            let _ = std::io::Write::write_all(s, format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-{}/{}\r\nContent-Length: {PART}\r\n\r\n", PART - 1, b1.len()).as_bytes());
+            let _ = std::io::Write::write_all(s, &b1[..300_000]);
+            std::thread::sleep(Duration::from_secs(20));
+        });
+        let to = std::env::temp_dir().join(format!("netherflow-still-{}.part", std::process::id()));
+        let (t0, far) = (std::time::Instant::now(), std::cell::RefCell::new(Vec::new()));
+        let size = whole(url, &to, &|at, all| far.borrow_mut().push((at, all)), &AtomicBool::new(false), &|| None);
+        let all = b.len() as u64;
+        assert!(matches!(size, Ok(n) if n == all) && std::fs::read(&to).unwrap_or_default() == b);
+        assert_eq!(fake::asked(url), [format!("bytes=0-{}", PART - 1), format!("bytes=300000-{}", 300_000 + PART - 1), format!("bytes={}-{}", 300_000 + PART, 300_000 + 2 * PART - 1)]);
+        assert_eq!(far.into_inner(), [(300_000, all), (300_000 + PART, all), (all, all)], "how far it's come, told at each part");
+        assert!(t0.elapsed() < Duration::from_secs(8), "{:?}", t0.elapsed());
+        let _ = std::fs::remove_file(&to);
+    }
+
+    // the record of what's still to come: what came, or was stopped, taken out of it; written anew when there are others, or
+    // in another order
+    #[test]
+    fn what_came_is_taken_out_of_what_is_left() {
+        assert_eq!(stay(&[1, 2, 3, 4], &[1, 3, 4]), Some(vec![true, false, true, true]));
+        assert_eq!((stay(&[1, 2], &[]), stay(&[1, 2], &[1, 2])), (Some(vec![false; 2]), Some(vec![true; 2])));
+        assert_eq!((stay(&[1, 2], &[2, 1]), stay(&[1], &[1, 2]), stay(&[], &[1])), (None, None, None));
+    }
+
+    // the places songs' bytes come in: three of them, the first in line given the next one free, one stopped as it waits
+    // out of the line
+    #[test]
+    fn a_place_in_the_line_goes_to_the_first_waiting() {
+        let line = Arc::new(Line::default());
+        let seat = |n: u64| Seat { line: line.clone(), n, stop: Default::default(), on: Default::default() };
+        let mut had: Vec<Seat> = (1..=3).map(seat).collect();
+        assert!(had.iter().all(Seat::take) && had[0].take() && line.places.lock().unwrap().0 == 3, "one it has: at once, and no second one");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waits: Vec<(Arc<AtomicBool>, std::thread::JoinHandle<()>)> = [6, 4, 5].map(|n| {
+            let (s, tx) = (seat(n), tx.clone());
+            (s.stop.clone(), std::thread::spawn(move || {
+                let _ = tx.send((n, s.take()));
+                std::thread::sleep(Duration::from_millis(100));
+            }))
+        }).into();
+        while line.places.lock().unwrap().1.len() < 3 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "no place free: none goes on");
+        waits[1].0.store(true, Relaxed);
+        assert_eq!(rx.recv(), Ok((4, false)), "stopped as it waited");
+        line.leave(&had[0].on); // (its song stopped, its thread not over yet: given up once)
+        assert_eq!((rx.recv(), rx.recv()), (Ok((5, true)), Ok((6, true))), "the first in line, then the next as its place is given up");
+        waits.into_iter().for_each(|w| w.1.join().unwrap());
+        drop(had);
+        // (a song pressed: the bytes that come next wait till it's heard — a stopped song's thread doesn't)
+        let t0 = std::time::Instant::now();
+        line.till.store(crate::epoch_ms() as u64 + 300, Relaxed);
+        assert!(seat(7).take() && t0.elapsed() > Duration::from_millis(250), "{:?}", t0.elapsed());
+        line.till.store(crate::epoch_ms() as u64 + 60_000, Relaxed);
+        let s = seat(8);
+        s.stop.store(true, Relaxed);
+        assert!(!s.take() && t0.elapsed() < Duration::from_secs(20));
+        drop(s);
+        assert_eq!(*line.places.lock().unwrap(), (0, BTreeSet::new()));
     }
 
     // the saved files that are copies of one another: only of the same upload, only byte for byte, the oldest kept

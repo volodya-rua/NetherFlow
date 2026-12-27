@@ -18,8 +18,10 @@ object Install {
 
     fun apk(a: Activity, path: String) {
         if (Build.VERSION.SDK_INT >= 26 && !a.packageManager.canRequestPackageInstalls()) {
-            a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.packageName)))
-            Core.nativeSend("installer", "allow")
+            // (a TV may have no such page: its security settings then, or its settings)
+            val open = listOf(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.packageName)), Intent(Settings.ACTION_SECURITY_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+                .any { try { a.startActivity(it); true } catch (e: Exception) { false } }
+            Core.nativeSend("installer", if (open) "allow" else "failed this device has no page to allow it")
             return
         }
         Thread {

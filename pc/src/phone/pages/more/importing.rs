@@ -5,13 +5,14 @@ use crate::bridge::Act as BAct;
 
 impl App {
     pub(super) fn import_phone(&mut self) -> Value {
-        let stat = if self.bridge.stat.is_empty() { "Paste its link (Spotify, Apple Music, YouTube, NetherFlow)" } else { self.bridge.stat.as_str() }.to_string();
+        let stat = if self.bridge.stat.is_empty() { crate::bridge::more::LINE } else { self.bridge.stat.as_str() }.to_string();
         let mut b = vec![json!({ "k": "input", "id": "import", "v": self.bridge.q, "hint": "Paste a link", "go": "Import", "do": "import:", "icon": "IMPORT" })];
         match stat.strip_prefix('●') {
             Some(w) => b.push(json!({ "k": "busy", "t": w.trim() })),
             None => b.push(text(&stat, "note")),
         }
         b.push(text("Its songs become a playlist in your Library.", "note"));
+        b.push(json!({ "k": "chips", "items": [{ "t": "Open a file", "do": self.tap(Act::Bridge(BAct::More(crate::bridge::more::Do::Pick))) }] }));
         json!({ "key": "import", "t": "Import", "kind": "list", "blocks": b })
     }
 

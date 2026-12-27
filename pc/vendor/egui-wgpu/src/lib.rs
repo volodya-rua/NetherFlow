@@ -209,7 +209,7 @@ impl RenderState {
             let backends = if let WgpuSetup::CreateNew(create_new) = &config.wgpu_setup {
                 create_new.instance_descriptor.backends
             } else {
-                wgpu::Backends::all()
+                wgpu::Backends::empty() // (NetherFlow: its card came with it: none looked for again)
             };
 
             instance.enumerate_adapters(backends).await

@@ -1085,6 +1085,7 @@ impl App {
         match self.store.get("netherflow.autohide") {
             "Off" => "Off",
             "On" => "On",
+            _ if crate::phone::tv() => "On", // (watched from across the room, the remote put down: 1.6.5's)
             _ => "Full screen",
         }
     }

@@ -51,6 +51,8 @@ pub enum Ev {
     Ai(Value),
     /// What a scan heard of a song's part (scan.rs: Smooth mix).
     Scan(Value),
+    /// The sound's output at rest, or run again; its device stopped or not (rest).
+    Rest(bool, bool),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -67,7 +69,7 @@ pub struct Clock {
     /// the clock — a VBR MP3's decoded end can fall short of its stated length.
     pub ended: bool,
     at: Option<Instant>,
-    r: f64, // (its speed, as the engine says it: a podcast's — the song's seconds each second)
+    pub r: f64, // (its speed, as the engine says it: a podcast's — the song's seconds each second)
     sought: Option<(f64, Instant)>, // (a seek the engine hasn't reached yet: where, and when it was asked)
     fading: Option<Instant>, // (a pause's fade out under way: the engine's word that it still plays passed over — the clock stays where pause was pressed)
 }
@@ -88,6 +90,7 @@ pub struct Engine {
     spec_in: Arc<Mutex<String>>, // (the newest spectrum line, "" once read: Lines)
     pub p: [Clock; 2],
     held: [bool; 2],
+    may: bool, // (whether its output may rest, as last said: rest)
     // (which of the engine's two players is the app's own (0) and which the other (1): swapped when Smooth mix's next
     // song, faded in on the other, takes over — radio.rs)
     map: [usize; 2],
@@ -127,7 +130,7 @@ impl Engine {
     }
 
     fn with(tx: mpsc::Sender<String>, rx: mpsc::Receiver<String>) -> Self {
-        Self { tx, rx, th: None, spec_in: Default::default(), p: [Clock::default(); 2], held: [false; 2], map: [0, 1], loads: [0; 2], srcs: Default::default(), failed: [None; 2], other_failed: false, boxed: 0., spec: [0; 512], spec_at: None, ready: false, out: false, dev: String::new() }
+        Self { tx, rx, th: None, spec_in: Default::default(), p: [Clock::default(); 2], held: [false; 2], may: false, map: [0, 1], loads: [0; 2], srcs: Default::default(), failed: [None; 2], other_failed: false, boxed: 0., spec: [0; 512], spec_at: None, ready: false, out: false, dev: String::new() }
     }
 
     pub fn send(&mut self, mut v: Value) {
@@ -144,6 +147,14 @@ impl Engine {
             }
         }
         let _ = self.tx.send(v.to_string());
+    }
+
+    /// Each frame: whether the sound's output may rest — nothing plays, nothing's about to and nothing needs it running
+    /// (mood.rs says; sound/src/lib.rs's Rest: after a minute of silence, till the next thing to hear).
+    pub fn rest(&mut self, may: bool) {
+        if std::mem::replace(&mut self.may, may) != may {
+            self.send(json!({ "op": "rest", "on": may }));
+        }
     }
 
     /// The song (its address or file) a player has.
@@ -289,6 +300,7 @@ impl Engine {
                     self.dev = v["dev"].as_str().unwrap_or("").to_string();
                 }
                 "scan" => out.push(Ev::Scan(v.clone())),
+                "rest" => out.push(Ev::Rest(v["on"] == true, v["stopped"] == true)),
                 e if e.starts_with("ai-") => out.push(Ev::Ai(v.clone())),
                 _ => {}
             }

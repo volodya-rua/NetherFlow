@@ -1,14 +1,14 @@
 // NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
 package io.github.volodya_rua.netherflow
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.graphics.SolidColor
@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -83,17 +84,18 @@ fun Front(up: Lift, turn: Turn, modifier: Modifier) {
     val den = Ui.ppp
     val size = LocalWindowInfo.current.containerSize
     val wide = size.width > size.height
-    val flat = wide && Ui.look.side && !Lay.edit
+    val flat = wide && (Ui.look.side || Core.tv) && !Lay.edit // (a TV: across the whole screen, as 1.6.5's)
     var stage by remember { mutableStateOf(Rect.Zero) }
     var whole by remember { mutableStateOf(Rect.Zero) } // (the screen, less its own bars)
     var line by remember { mutableStateOf(Rect.Zero) }
     // (Settings › Hide controls: they fade while a song plays; a touch brings them back, and does nothing else)
     val seen = remember { Animatable(1f) }
     var touched by remember { mutableIntStateOf(0) }
+    SideEffect { Tv.asleep = { seen.value < 0.5f } }
     LaunchedEffect(wide) {
         snapshotFlow {
             val s = Ui.now
-            (s != null && s.playing && !s.wait && !Lay.edit && Ui.sheet == null && up.goal == 1f && (s.hide == 2 || s.hide == 1 && (wide || s.view == "Visualiser"))) to touched
+            (s != null && s.playing && !s.wait && !Lay.edit && Ui.sheet == null && up.goal == 1f && (s.hide == 2 || s.hide == 1 && (wide || s.view == "Visualiser"))) to touched + Tv.woke
         }.collectLatest { (hides, _) -> seen.animateTo(1f, tween(200)); if (hides) { delay(3500); seen.animateTo(0f, tween(700)) } }
     }
     // (home's words go first, then the song comes)
@@ -139,7 +141,7 @@ fun Front(up: Lift, turn: Turn, modifier: Modifier) {
     val fits = androidx.compose.ui.unit.Density(dens.density / Ui.look.size * Ui.front(room.width, room.height), dens.fontScale)
     // (the mic only with Settings › Mic button on, as the computer's; a cover only with a song)
     val mic = Ui.look.mic
-    val has = { id: String -> if (id == "MIC") mic else id != "COVER" || n != null || Lay.edit }
+    val has = { id: String -> if (id == "MIC") mic else if (id == "FULL") !Core.tv else id != "COVER" || n != null || Lay.edit }
     val bit: @Composable (String) -> Unit = { id -> Part(id, n, up, there) }
     val head: @Composable () -> Unit = { CompositionLocalProvider(LocalDensity provides fits) { Box(Modifier.graphicsLayer { part(0, (-26).dp) }.then(drag)) { Top({ up.k }, flat, has, bit) { up.to(0f) } } } }
     val foot: @Composable () -> Unit = {
@@ -160,7 +162,12 @@ fun Front(up: Lift, turn: Turn, modifier: Modifier) {
             if (Lay.edit) Tray()
         }
     }
-    Box(modifier.fillMaxSize().drawWithContent { if (there) drawContent() }.pointerInput(Unit) {
+    // (a TV, its controls gone: how far the song is, a thin line at the very foot — 1.6.5's)
+    val heard = if (Core.tv) produceState(0f) { while (true) { value = Ui.now?.let { if (it.dur > 0f) (Ui.place() / it.dur).coerceIn(0f, 1f) else 0f } ?: 0f; delay(250) } } else null
+    CompositionLocalProvider(LocalLayer provides "front") { Box(modifier.fillMaxSize().drawWithContent {
+        if (there) drawContent()
+        if (heard != null && seen.value < 1f) drawRect(Brush.horizontalGradient(listOf(pal.b, pal.a), 0f, this.size.width * heard.value + 1f), Offset(0f, this.size.height - 2.dp.toPx()), Size(this.size.width * heard.value, 2.dp.toPx()), 0.85f * (1f - seen.value) * up.k)
+    }.pointerInput(Unit) {
         awaitPointerEventScope {
             var shield = false
             while (true) {
@@ -169,12 +176,12 @@ fun Front(up: Lift, turn: Turn, modifier: Modifier) {
                 if (shield) e.changes.forEach { it.consume() }
             }
         }
-    }.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)).onGloballyPositioned { whole = it.boundsInRoot() }) {
+    }.windowInsetsPadding(edges).onGloballyPositioned { whole = it.boundsInRoot() }) {
         if (wide && !flat) Row(Modifier.fillMaxSize()) {
             middle(Modifier.weight(1.2f).fillMaxHeight())
             Column(Modifier.weight(1f).fillMaxHeight()) { head(); Spacer(Modifier.weight(1f)); foot() }
         } else Column(Modifier.fillMaxSize()) { Box(Modifier.zIndex(if (Lay.edit) 1f else 0f)) { head() }; middle(Modifier.weight(1f).fillMaxWidth()); foot() } // (edited: an icon goes over the middle)
-    }
+    } }
 }
 private val RISE_BY = 120.dp // (the foot over another page: from where the small player's row is — Shell.kt)
 // (how much of the timeline is Rust's, in the look picked: the rest are home's dashes)
@@ -189,10 +196,11 @@ private fun Words(up: Lift, part: GraphicsLayerScope.(Int) -> Unit) {
     val den = LocalDensity.current
     val tall = with(den) { win.height.toDp() }
     val b = Ui.pages.values.firstOrNull { it.kind == "home" }?.blocks ?: emptyList()
+    val scroll = rememberScrollState()
     // (on its side the phone's keyboard takes the lower half: the words scroll in what's left)
     Column(Modifier.fillMaxSize().then(if (win.width > win.height) Modifier.imePadding() else Modifier)) {
         b.firstOrNull { it.style == "folders" }?.let { Strip(it, "", Modifier.graphicsLayer { part(1) }) }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.Center) {
+        Column(Modifier.weight(1f).fillMaxWidth().scrolls(scroll).verticalScroll(scroll).padding(horizontal = 16.dp), Arrangement.Center) {
             val big = b.firstOrNull { it.style == "big" }
             if (big != null) BoxWithConstraints(Modifier.fillMaxWidth().graphicsLayer { part(2) }) {
                 val w = if (win.width > win.height) minOf(maxWidth, 400.dp) else maxWidth
@@ -203,7 +211,7 @@ private fun Words(up: Lift, part: GraphicsLayerScope.(Int) -> Unit) {
                 }
             }
             if (b.none { it.style == "nosearch" }) HomeSearch(Modifier.padding(top = tall * 0.04f).graphicsLayer { part(3) }) { up.k < 0.5f }
-            if (n != null) Row(Modifier.padding(top = tall * 0.026f).graphicsLayer { part(4) }.tap(deep = 0.03f) { up.to(1f) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (n != null) Row(Modifier.padding(top = tall * 0.026f).graphicsLayer { part(4) }.ring(10.dp).tap(deep = 0.03f) { up.to(1f) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Cover(n.art, 46.dp, Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, pal.a(0.45f), RoundedCornerShape(10.dp)))
                 Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                     Caps(if (n.carry) "Play to carry on" else "Now playing", size = 9.5.sp) { pal.a }
@@ -230,17 +238,17 @@ private val typed = mutableStateOf("") // (kept: the phone turned, the song's pa
 private fun HomeSearch(modifier: Modifier, seen: () -> Boolean) {
     val pal = LocalPal.current
     val keys = LocalFocusManager.current
-    val box = remember { FocusRequester() }
+    val box = remember { Typing() }
     val board = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     var q by typed
-    var typing by remember { mutableStateOf(false) }
+    val typing = box.on
     val lit by animateFloatAsState(if (typing) 1f else 0f, tween(300), label = "lit")
     var i by remember { mutableIntStateOf(0) }
     val turn = remember { Animatable(0f) }
     val empty = q.isEmpty()
     LaunchedEffect(empty) { turn.snapTo(0f); while (empty) { delay(2900); if (seen()) { turn.animateTo(1f, tween(600, easing = EASED)); i++; turn.snapTo(0f) } } }
-    val go = { val w = q.trim(); q = ""; keys.clearFocus(); Ui.open("search"); if (w.isNotEmpty()) Core.press("find:", w) }
-    Row(modifier.widthIn(max = 460.dp).fillMaxWidth().height(48.dp).pointerInput(Unit) { detectTapGestures { box.requestFocus(); board?.show() } }
+    val go = { val w = q.trim(); q = ""; keys.clearFocus(); Ui.open("search"); if (w.isNotEmpty()) { Core.press("find:", w); Tv.found() } }
+    Row(modifier.widthIn(max = 460.dp).fillMaxWidth().height(48.dp).ring(10.dp).typed(box, true).pointerInput(Unit) { detectTapGestures { box.start(); board?.show() } }
         .drawBehind { drawRect(lerp(pal.a(0.4f), pal.a, lit), Offset(0f, size.height - 2.dp.toPx()), Size(size.width, 1.dp.toPx())) }, verticalAlignment = Alignment.CenterVertically) {
         Icon("SEARCH", 18.dp) { lerp(pal.a, pal.ink, 0.4f) }
         Box(Modifier.weight(1f).fillMaxHeight().padding(start = 12.dp).clipToBounds(), Alignment.CenterStart) {
@@ -248,7 +256,7 @@ private fun HomeSearch(modifier: Modifier, seen: () -> Boolean) {
                 alpha = if (n == 0) 1f - turn.value else turn.value
                 translationY = (n - turn.value) * 0.45f * 48.dp.toPx()
             }) { pal.ink(0.62f) }
-            BasicTextField(q, { q = it }, Modifier.fillMaxWidth().focusRequester(box).onFocusChanged { typing = it.isFocused }, textStyle = serif(24.sp).copy(color = pal.ink), cursorBrush = SolidColor(pal.a),
+            BasicTextField(q, { q = it }, Modifier.fillMaxWidth().types(box), textStyle = serif(24.sp).copy(color = pal.ink), cursorBrush = SolidColor(pal.a),
                 singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions { go() })
         }
         if (!empty) Tool("X", 13.dp) { q = "" }
@@ -297,15 +305,15 @@ fun Disc(n: Now?, size: Dp, modifier: Modifier = Modifier, ring: Dp = 0.dp, on: 
     // the clock's time is all added at the first step it shows again)
     var box by remember { mutableStateOf(Rect.Zero) }
     val turn = turning(on && n != null && n.playing, 16f) { over().let { !it.isEmpty && !box.isEmpty && it.left <= box.left && it.top <= box.top && it.right >= box.right && it.bottom >= box.bottom } }
-    Box(modifier.size(if (ring > 0.dp) ring else size).onGloballyPositioned { box = it.boundsInRoot() }, Alignment.Center) {
+    Box(modifier.size(if (ring > 0.dp) ring else size).ring(if (skin == "Blocks") 0.dp else if (skin == "Ops") 8.dp else 99.dp).onGloballyPositioned { box = it.boundsInRoot() }, Alignment.Center) {
         val words = if (skin.isEmpty()) "PLAY IT LOUD ✦ NETHERFLOW ✦ PLAY IT LOUD ✦ NETHERFLOW ✦" else Ui.look.badge
         if (ring > 0.dp && words.isNotEmpty()) Spacer(Modifier.fillMaxSize().graphicsLayer { rotationZ = turn.floatValue * 360f; compositingStrategy = CompositingStrategy.Offscreen }.drawBehind { ring(words, center, this.size.width / 93f, 8f, face, pal.ink) })
-        Box(Modifier.requiredSize(size * coreK).drawBehind { coreUnder(pal) }.clip(coreShape).drawBehind { drawRect(if (skin.isEmpty()) Brush.linearGradient(listOf(pal.a, pal.b)) else SolidColor(pal.a)) }.tap(deep = 0.13f) { Core.press("toggle") }, Alignment.Center) {
+        Box(Modifier.requiredSize(size * coreK).drawBehind { coreUnder(pal) }.clip(coreShape).drawBehind { drawRect(if (skin.isEmpty()) Brush.linearGradient(listOf(pal.a, pal.b)) else SolidColor(pal.a)) }.tap(deep = 0.13f, first = true) { Core.press("toggle") }, Alignment.Center) {
             if (n != null && n.art.isNotBlank()) {
                 Cover(n.art, size, Modifier.fillMaxSize().graphicsLayer { rotationZ = turn.floatValue * 360f * 16 / 7; compositingStrategy = CompositingStrategy.Offscreen }.clip(coverShape), "")
                 Spacer(Modifier.fillMaxSize().drawBehind { drawCircle(Color.Black.copy(alpha = 0.5f), size.toPx() * 0.27f) })
             }
-            if (n?.wait == true) Spin(size * 0.3f) else Icon(if (n?.playing == true) "PAUSE" else "PLAY", size * 0.29f) { if (n != null && n.art.isNotBlank()) Color.White else pal.bg }
+            if (n?.wait == true) Spin(size * 0.3f) else Icon(if (n?.pause == true) "PAUSE" else "PLAY", size * 0.29f) { if (n != null && n.art.isNotBlank()) Color.White else pal.bg }
         }
     }
 }
@@ -315,7 +323,8 @@ fun Disc(n: Now?, size: Dp, modifier: Modifier = Modifier, ring: Dp = 0.dp, on: 
 fun Dashes(n: Now?, held: () -> Float, modifier: Modifier, seen: () -> Float) {
     val pal = LocalPal.current
     var at by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(n?.id, n?.playing) { while (true) { at = if (n != null && n.dur > 0f) (Ui.place() / n.dur * 2000).toInt() / 2000f else 0f; delay(250) } }
+    val own = LocalLifecycleOwner.current // (only while the app is in sight: a screen gone dark woke four times a second for it)
+    LaunchedEffect(n?.id, n?.playing) { own.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { at = if (n != null && n.dur > 0f) (Ui.place() / n.dur * 2000).toInt() / 2000f else 0f; delay(250) } } }
     Spacer(modifier.graphicsLayer { alpha = seen(); compositingStrategy = CompositingStrategy.ModulateAlpha }.drawBehind {
         val f = held(); val x = size.width * (if (f >= 0) f else at).coerceIn(0f, 1f)
         val step = 3.2.dp.toPx(); val w = 1.dp.toPx(); val mid = size.height / 2; val h = 3.dp.toPx()
@@ -342,7 +351,7 @@ private val disc = mutableStateOf(Offset.Zero) // (the play button's middle)
 private fun Kept(id: String, on: Boolean, one: Boolean = false) {
     val pal = LocalPal.current
     Box(Modifier.drawBehind { if (on) drawCircle(pal.a, 1.9.dp.toPx(), center + Offset(0f, 17.dp.toPx())) }) {
-        Tool(id, 20.dp, 44.dp, { if (on) pal.a else pal.ink(0.85f) }) { Core.press(id.lowercase()) }
+        Tool(id, 20.dp, BOX, { if (on) pal.a else pal.ink(0.85f) }) { Core.press(id.lowercase()) }
         if (one) Txt("1", mono(10.sp, true), Modifier.align(Alignment.Center).offset(14.dp, (-11).dp)) { pal.a }
     }
 }
@@ -358,28 +367,28 @@ private fun Part(id: String, n: Now?, up: Lift, on: Boolean) {
     // (the song pressed: its page; there already: its cover, large, and back)
     val go = { if (up.goal < 0.5f) up.to(1f) else Core.press("look:" + if (n?.view == "Cover") "Lyrics" else "Cover") }
     when (id) {
-        "COVER" -> if (n != null) Cover(n.art, 46.dp, Modifier.padding(end = 12.dp).size(46.dp).clip(RoundedCornerShape(4.dp)).tap(deep = 0.05f, f = go)) else if (Lay.edit) Box(Modifier.padding(end = 12.dp).size(46.dp).border(1.dp, pal.ink(0.2f), RoundedCornerShape(4.dp)), Alignment.Center) { Icon("NOTE", 16.dp) { pal.ink(0.4f) } }
+        "COVER" -> if (n != null) Cover(n.art, 46.dp, Modifier.padding(end = 12.dp).size(46.dp).ring(4.dp).clip(RoundedCornerShape(4.dp)).tap(deep = 0.05f, f = go)) else if (Lay.edit) Box(Modifier.padding(end = 12.dp).size(46.dp).border(1.dp, pal.ink(0.2f), RoundedCornerShape(4.dp)), Alignment.Center) { Icon("NOTE", 16.dp) { pal.ink(0.4f) } }
         "NAME" -> Column(Modifier.padding(end = 4.dp)) {
-            Txt(named(n?.t ?: "Silence, for now"), name(24.sp), Modifier.tap(on = n != null, f = go))
-            Row(Modifier.padding(top = 1.dp).tap(on = n?.artist?.isNotEmpty() == true) { Core.press(n?.artist ?: "") }, verticalAlignment = Alignment.CenterVertically) { if (n?.off == true) { Icon("DOWN", 10.dp) { pal.a }; Spacer(Modifier.width(6.dp)) }; Caps(n?.a ?: "Nobody yet", size = 10.sp) { pal.ink(0.55f) } }
+            Txt(named(n?.t ?: "Silence, for now"), name(24.sp), Modifier.ring(6.dp).tap(on = n != null, f = go))
+            Row(Modifier.padding(top = 1.dp).ring(6.dp).tap(on = n?.artist?.isNotEmpty() == true) { Core.press(n?.artist ?: "") }, verticalAlignment = Alignment.CenterVertically) { if (n?.off == true) { Icon("DOWN", 10.dp) { pal.a }; Spacer(Modifier.width(6.dp)) }; Caps(n?.a ?: "Nobody yet", size = 10.sp) { pal.ink(0.55f) } }
         }
         "HEART" -> Tool(if (n?.liked == true) "HEART_ON" else "HEART", 18.dp, 38.dp, { if (n?.liked == true) pal.a else off() }) { if (n != null) Core.press("like") }
         "SING" -> Tool(if (n?.sing == true) "SING_ON" else "SING", 17.dp, 38.dp, { if (n?.sing == true) pal.a else soft() }) { Core.press("singbar") }
         "QUEUE" -> Tool("QUEUE", 18.dp, 38.dp, soft) { Core.press("queue") }
         "MORE" -> Tool("MORE", 18.dp, 38.dp, off) { Core.press(n?.menu ?: "") }
         "VOLUME" -> Tool(if (Ui.loud <= 0f) "VOL_MUTE" else if (Ui.shown(Ui.loud) < 50f) "VOL_LOW" else "VOL_HIGH", 18.dp, 38.dp, { if (Ui.loud > 1f) pal.a else soft() }) { Core.press("volume") }
-        "BACK10" -> Tool("BACK10", 23.dp, 44.dp, off) { if (n != null) Core.press("skip:-$by") }
-        "PREV" -> Tool("PREV", 21.dp, 44.dp, { pal.ink(if (n != null) 1f else 0.3f) }) { if (n != null) Core.press("prev") }
-        "PLAY" -> Disc(n, 44.dp, Modifier.onGloballyPositioned { disc.value = it.boundsInRoot().center }, 70.dp, on)
-        "NEXT" -> Tool("NEXT", 21.dp, 44.dp, { pal.ink(if (n?.next == true) 1f else 0.35f) }) { if (n != null) Core.press("next") }
-        "FWD10" -> Tool("FWD10", 23.dp, 44.dp, off) { if (n != null) Core.press("skip:$by") }
+        "BACK10" -> Tool("BACK10", 23.dp, BOX, off) { if (n != null) Core.press("skip:-$by") }
+        "PREV" -> Tool("PREV", 21.dp, BOX, { pal.ink(if (n != null) 1f else 0.3f) }) { if (n != null) Core.press("prev") }
+        "PLAY" -> Disc(n, if (Core.tv) 54.dp else 44.dp, Modifier.onGloballyPositioned { disc.value = it.boundsInRoot().center }, if (Core.tv) 93.dp else 70.dp, on)
+        "NEXT" -> Tool("NEXT", 21.dp, BOX, { pal.ink(if (n?.next == true) 1f else 0.35f) }) { if (n != null) Core.press("next") }
+        "FWD10" -> Tool("FWD10", 23.dp, BOX, off) { if (n != null) Core.press("skip:$by") }
         "SHUFFLE" -> Kept("SHUFFLE", Ui.shuffle)
         "REPEAT" -> Kept("REPEAT", Ui.repeat != "off", Ui.repeat == "one")
         "TIME" -> Time(n) { held.floatValue }
         // (the lyrics a little sooner or later)
         "SYNC" -> Row(verticalAlignment = Alignment.CenterVertically) { for (d in listOf(-1, 1)) {
             if (d > 0) Caps("Sync ${"%.2f".format(java.util.Locale.ROOT, n?.sync ?: 0f)}", size = 11.sp) { pal.ink(0.75f) }
-            Box(Modifier.size(40.dp).clip(CircleShape).tap(deep = 0.12f) { Core.press("syncby:$d") }.drawBehind { drawCircle(pal.ink(0.17f), 10.dp.toPx(), style = Stroke(1.dp.toPx())) }, Alignment.Center) { Icon(if (d < 0) "MINUS" else "PLUS", 11.dp) { pal.ink(0.75f) } }
+            Box(Modifier.size(40.dp).ring(y = 8.dp, x = 8.dp).clip(CircleShape).tap(deep = 0.12f) { Core.press("syncby:$d") }.drawBehind { drawCircle(pal.ink(0.17f), 10.dp.toPx(), style = Stroke(1.dp.toPx())) }, Alignment.Center) { Icon(if (d < 0) "MINUS" else "PLUS", 11.dp) { pal.ink(0.75f) } }
         } }
         // the head's: a page, or what opens over everything
         else -> Tool(if (id == "FULL" && Ui.full) "FULL_EXIT" else id, if (id == "EQ" || id == "FULL") 17.dp else 22.dp, 42.dp, { if (id == "SEARCH") pal.a else pal.ink }) {
@@ -392,6 +401,8 @@ private fun Part(id: String, n: Now?, up: Lift, on: Boolean) {
         }
     }
 }
+
+private val BOX get() = if (Core.tv) 38.dp else 44.dp // (a TV: all of the controls in one row)
 
 // (taller by `by`, upwards, over what's above: what's beside it sits as it did)
 private fun Modifier.higher(by: Dp) = layout { m, c ->
@@ -412,7 +423,17 @@ private fun Foot(n: Now?, up: Lift, drag: Modifier, flat: Boolean, has: (String)
         Timeline(n != null, line) { held.floatValue = it }
     } }
     Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        if (flat) {
+        // (a TV: the timeline all across, and one row under it, as 1.6.5's: play, the song, its time over the sync, the volume)
+        if (Core.tv) {
+            timeline(Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 16.dp))
+            Row(Modifier.fillMaxWidth().height(100.dp).plate(6.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
+                val off = Lay.off
+                Arranged("play", Modifier.width(322.dp), has = has, part = part)
+                Arranged("song", Modifier.weight(1f), "NAME", { it != "COVER" && it != "VOLUME" && has(it) }, part)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) { for (id in listOf("TIME", "SYNC")) if (id !in off) part(id) }
+                if ("VOLUME" !in off) part("VOLUME")
+            }
+        } else if (flat) {
             Row(Modifier.fillMaxWidth().height(38.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 val off = Lay.off
                 if ("TIME" !in off) part("TIME")
@@ -440,7 +461,8 @@ private fun Foot(n: Now?, up: Lift, drag: Modifier, flat: Boolean, has: (String)
 @Composable
 private fun Time(n: Now?, held: () -> Float) = Row {
     val pal = LocalPal.current
-    val now by produceState(0, n?.id, n?.playing) { while (true) { value = Ui.place().toInt(); delay(200) } }
+    val own = LocalLifecycleOwner.current
+    val now by produceState(0, n?.id, n?.playing) { own.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { value = Ui.place().toInt(); delay(200) } } }
     val f = held()
     Txt(clock(if (f >= 0 && n != null) (f * n.dur).toInt() else now), mono(12.sp)) { if (held() >= 0) pal.a else pal.ink }
     Txt(" / ${clock(n?.dur?.toInt() ?: 0)}", mono(12.sp)) { pal.ink(0.45f) }
@@ -448,7 +470,7 @@ private fun Time(n: Now?, held: () -> Float) = Row {
 
 // (where the line of the song is drawn, by Rust in the look picked; held along, the song goes there)
 @Composable
-private fun Timeline(on: Boolean, place: (Rect) -> Unit, at: (Float) -> Unit) = Spacer(Modifier.fillMaxSize().onGloballyPositioned { place(it.boundsInRoot()) }.pointerInput(on) {
+private fun Timeline(on: Boolean, place: (Rect) -> Unit, at: (Float) -> Unit) = Spacer(Modifier.fillMaxSize().onGloballyPositioned { place(it.boundsInRoot()) }.ring(8.dp).seeks(at).pointerInput(on) {
     if (on) awaitEachGesture {
         val d = awaitFirstDown(); d.consume()
         var f = (d.position.x / size.width).coerceIn(0f, 1f)
@@ -464,5 +486,23 @@ private fun Timeline(on: Boolean, place: (Rect) -> Unit, at: (Float) -> Unit) = 
         at(-1f)
     }
 })
+
+// (a TV's left and right: ten seconds each — or as Skip has it —, further the longer they're held; there once they're let be)
+@Composable
+private fun Modifier.seeks(at: (Float) -> Unit): Modifier {
+    if (!Core.tv) return this
+    val scope = rememberCoroutineScope()
+    val job = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    return spot(arrow = { x, _, held_ ->
+        val n = Ui.now
+        x != 0 && true.also {
+            if (n != null && n.dur > 0f) {
+                val f = ((if (held.floatValue >= 0f) held.floatValue else Ui.place() / n.dur) + x * n.jump * (1 + held_ / 10) / n.dur).coerceIn(0f, 1f)
+                at(f); Core.nativeSend("scrub", "$f"); job[0]?.cancel()
+                job[0] = scope.launch { delay(400); Core.press("seek:$f"); at(-1f) }
+            }
+        }
+    }) {}
+}
 
 fun clock(s: Int) = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%02d:%02d".format(s / 60, s % 60)

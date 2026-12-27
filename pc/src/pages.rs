@@ -146,6 +146,13 @@ pub(crate) fn rows_at(ctx: &egui::Context, key: &str, sig: u64, now: f64, opened
     });
 }
 
+/// When what's drawn next came, for come_in: a part of a page that came at its own time (Search's, more of them each time
+/// an answer's in — find.rs).
+pub(crate) fn rows_since(ctx: &egui::Context, came: f64) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("rows-at"), (came, pass)));
+}
+
 /// How far in something laid out afresh this frame (rows_at) has come — the page's fade, `secs` long after `delay` —
 /// eased; 1 once it's in, and where nothing set a time this frame (another area's rows).
 pub(crate) fn come_in(ctx: &egui::Context, now: f64, delay: f32, secs: f32) -> f32 {
@@ -852,6 +859,9 @@ impl App {
                     continue;
                 }
             };
+            if let (Act::PlayList(..), Some(t)) = (&act, songs.first()) {
+                self.near(&hit, t);
+            }
             if hit.clicked() {
                 acts.push(act);
             }
@@ -1126,7 +1136,7 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn song_row(&mut self, ui: &mut egui::Ui, c: &Cx, pl: &egui::Painter, clip: Rect, r: Rect, key: &str, n: usize, t: &Track, shift: f32, held: bool, any_held: bool, room: &mut u32) -> (bool, Option<[f32; 4]>, f32) {
         let (ctx, th, w) = (c.ctx.clone(), c.th, c.w);
-        self.bridge_seen(t); // (a song imported and not matched yet, on screen: bridge.rs's matcher looks for it now)
+        self.bridge_seen(&t.id); // (a song imported and not matched yet, on screen: bridge.rs's matcher looks for it now)
         // (laid out afresh — rows_at — it comes in: the page's fade, .5 s, up from 30 % of its height, 35 ms after the
         // row over it, to the 12th)
         let e = come_in(&ctx, self.t, (n.max(1) - 1).min(12) as f32 * 0.035, 0.5);
@@ -1137,6 +1147,9 @@ impl App {
         let fs = (0.022 * w).clamp(20., 30.);
         let tt = r.top() + 10. + (56. - (1.05 * fs + 5. + 16.)) * 0.5; // (the name and the line under it, in the middle of the row's 56)
         let hr = ui::hit(ui, key, r.intersect(clip), &format!("Play {}", t.title));
+        if !any_held {
+            self.near(&hr, t); // (likely the next one played: ahead.rs)
+        }
         // (under the pointer: the row in the mood's colour, its words in the page's — .25 s, CSS's ease —, moved in 14
         // — .4 s, cubic-bezier(.2, .9, .2, 1), as the page's .row)
         let lit = (hr.hovered() || hr.has_focus()) && !any_held;
@@ -1156,7 +1169,8 @@ impl App {
             txt(&format!("{n:02}"), 11., Fam::Mono, ui::mix(th.a, to_i, on)).paint(pl, pos2(x, cy), Align2::LEFT_CENTER);
         }
         let pic = cover(&mut self.covers, &ctx, t, room);
-        cover_at(pl, &th, if ph { Rect::from_min_size(pos2(x, r.top() + 14.), vec2(48., 48.)) } else { Rect::from_min_size(pos2(x + 52., r.top() + 10.), vec2(56., 56.)) }, look::corner("row img", 3.), pic);
+        let was = self.finder.stand_in.get(&t.id).and_then(|id| crate::screen::had(&self.covers, id)); // (the picture it was shown with till now: find.rs)
+        crate::screen::cover_over(pl, &th, if ph { Rect::from_min_size(pos2(x, r.top() + 14.), vec2(48., 48.)) } else { Rect::from_min_size(pos2(x + 52., r.top() + 10.), vec2(56., 56.)) }, look::corner("row img", 3.), was, pic);
         let (ti, end) = if ph { (60., 44.) } else { (126., 58.) }; // (the name from the row's left; the length from its right)
         let len = if t.dur > 0. { ui::mmss(t.dur) } else { String::new() };
         let lw = txt(&len, 11., Fam::Mono, ink).width(pl);
@@ -1722,6 +1736,10 @@ impl App {
             let key = format!("s{id}{i}");
             let keys = ui::keys_at(&ctx);
             let hr = ui::hit(ui, &key, seen, &card.name);
+            match &card.pic {
+                Pic::Song(t) => self.near(&hr, t),
+                _ => self.near_page(&hr, || card.act.clone()),
+            }
             if ui::keys_came(&ctx, keys) {
                 let side = (r.right() - clip.right()).max(0.) - (clip.left() - r.left()).max(0.);
                 self.strips[k] = (self.strips[k] + side).clamp(0., most);

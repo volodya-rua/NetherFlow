@@ -54,7 +54,7 @@ def feed(p):
     for i in range(n):
         k = n - i  # (the newest first: the first item is the last episode)
         day = 28 - i * 2
-        dur = ["1:40", "100", "00:01:40"][k % 3]
+        dur = "2:00:00" if os.environ.get("STANDIN_EPISODE") else ["1:40", "100", "00:01:40"][k % 3]
         items.append(f"""<item><title>Episode {k}: {TOPICS[(k - 1) % len(TOPICS)]}</title><guid isPermaLink="false">{slug}-{k}</guid>
 <pubDate>{DAYS[day % 7]}, {day:02d} Nov 2025 0{k % 10}:30:00 +0000</pubDate><itunes:duration>{dur}</itunes:duration>
 <description><![CDATA[<p>What happens in episode {k} &amp; why it matters.</p>]]></description>
@@ -132,11 +132,12 @@ def ranged(h, data, kind):
 
 
 TUNE = []
+MANY = []
 
 
 def tune(me):
     if not TUNE:
-        f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tune.mp3")
+        f = os.environ.get("STANDIN_EPISODE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "tune.mp3")  # (STANDIN_EPISODE=<file>, two hours long: every episode is this one)
         TUNE.append(open(f, "rb").read() if os.path.exists(f) else me.MEDIA[sorted(me.MEDIA)[0]][0])
     return TUNE[0]
 
@@ -161,6 +162,9 @@ def route(h, me, host, path, q, sent, body):
             return h.answer(200, me.picture(name), "image/png") or True
         return h.answer(404, "<html><body>Not found</body></html>", "text/html") or True
     if host == "media.standin.example":
+        if len(MANY) < me.knob("ep-429"):  # (ep-429 beside the port file: that many asks in a row are "too many requests")
+            MANY.append(path)
+            return h.answer(429, b"", "text/plain") or True
         return ranged(h, tune(me), "audio/mpeg") or True
     if host == "archive.org":
         if path == "/advancedsearch.php":

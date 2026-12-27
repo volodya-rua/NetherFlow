@@ -31,27 +31,39 @@
 
 <a id="whats-new"></a>
 
-## What's new in 1.6.6
-
-**NetherFlow rewritten in Rust, with no web engine inside.** Windows and Linux are drawn with egui and wgpu; Android has
-screens of its own in Kotlin and Jetpack Compose over the same Rust core.
+## What's new in 1.6.7
 
 **Coming from 1.6.5?** The Windows installer and the Linux .deb take the place of 1.6.5, and NetherFlow can bring over
 your playlists, likes and settings. If you installed 1.6.5 for all users on Windows, or use a portable copy, remove the
 old one yourself. On Android it installs as a new app beside 1.6.5, not as an update of it.
 
-- **Make it yours:** move, resize or hide the parts of the song page (on a phone, its buttons and controls), and tune the
-  rest in Customize
-- **Gallery:** add new backgrounds, themes and fonts from inside the app
-- **Live radio:** stations from around the world
-- **Your own songs:** add your song files to playlists, give them a cover, and get their lyrics
-- **More ways to see a song:** new lyric animations, 19 timeline styles and, on Windows, lyrics floating over your other
-  apps
-- **Sync:** your library stays the same on your devices, encrypted, with one code and no account
-- **Paste a song's link** into Search and it plays
-- **Your library:** save albums, and find a song inside a playlist, your liked songs or your downloads
-- **Sound:** an equalizer that follows each song's style, starred headphones, new 360 motions, a sleep timer and sound
-  profiles
+- **Quicker everywhere:** searches, songs, lyrics, music videos, podcasts and radio come up sooner, big imports take less
+  time, downloads no longer wait for slow lyrics or a stuck stream, and Play after opening the app carries on almost at
+  once. For some of this, NetherFlow gets a few things ready a moment before you press; the privacy policy says which
+- **A new opening:** threads of light wind into the record, then molten marble flows out round it
+- **Big libraries:** a list of thousands of songs opens and plays more smoothly, and adding a whole folder of songs or
+  syncing no longer holds the window up
+- **Listen together** passes Play, Pause and Next on sooner, and TVs show up in the cast list as soon as they answer
+- **Android TV and Google TV:** the new NetherFlow is on your TV too, worked by the remote. It takes its own file,
+  NetherFlow-1.6.7-android-tv.apk, and installs as a new app beside 1.6.5: liked songs, playlists, offline songs and
+  settings don't move over. It can't be played to from a phone or computer, has no camera QR scanner and doesn't check
+  for updates in the background. Needs Android 8 or newer; older TVs stay on 1.6.5
+- **Import:** the app says how many songs of a playlist are in, and how many the service no longer has. A big import
+  is quicker, with fewer requests to YouTube Music
+- **Import from more places:** ListenBrainz and Audius playlists, playlist files (CSV, M3U, PLS, XSPF, JSPF and
+  library XML), a list of songs you paste, and several links at once
+- **When YouTube turns your connection away**, the app waits, says why, and plays the song when it can. A long
+  Download all waits too, and goes on by itself instead of giving up on the rest
+- **Listen together from Discord (Windows and Linux):** if your Discord status already shows NetherFlow, its Listen on
+  NetherFlow button now also lets people ask to listen along. You choose: Accept or Reject. To get no requests, turn
+  off Settings › Listen together requests
+- **Lighter while idle**, and smaller updates on Windows from the next version on
+- **Fixed:** the lyrics on an Android lock screen and widget keep going while the screen is off, Wake up rings by your
+  own clock on Android and Linux, a song paused while it's being looked for stays paused, a download YouTube refuses at
+  first is tried again instead of failing, a song with a language in its title plays in full, not its 30-second preview,
+  on Windows the few songs YouTube has only as MP4 play instead of being skipped, podcasts with thousands of episodes
+  open, and after a podcast's episode the app no longer starts a random song
+- The terms and privacy policy changed, so you're asked to accept them again
 
 The full notes for this release and every earlier one are in the [changelog](CHANGELOG.md).
 
@@ -82,8 +94,9 @@ The full notes for this release and every earlier one are in the [changelog](CHA
   fades the music out, and a line that shows the quality of what's playing
 - **Save for offline**: one song, a whole playlist with *Download all*, or podcast episodes and audiobook chapters
 - **Your library**: liked songs, playlists and saved albums, with a search inside each playlist
-- **Import playlists** from Spotify, Apple Music or YouTube by pasting the link (Spotify's short links too), long ones
-  included, and they can keep themselves in step with the original once a day
+- **Import playlists** from Spotify, Apple Music, YouTube, ListenBrainz or Audius by pasting the link (Spotify's short
+  links too), long ones included, and they can keep themselves in step with the original once a day. Playlist files (CSV,
+  M3U, PLS, XSPF, JSPF and library XML) and a pasted list of songs work too
 - **Your stats**: minutes, plays, streaks, top songs, artists and genres, and a card to share
 
 ### Lyrics
@@ -126,7 +139,8 @@ The full notes for this release and every earlier one are in the [changelog](CHA
 - **Mix with a friend**: your taste and a friend's in one playlist. Send them your link; they open it
 - **Sync**: liked songs, playlists, albums, history and stats stay the same on your devices, encrypted, with one code and
   no account
-- **Discord status** (Windows and Linux): your song on your Discord profile, with its cover and progress
+- **Discord status** (Windows and Linux): your song on your Discord profile, with its cover and progress, and a Listen on
+  NetherFlow button that lets people ask to listen along. You choose: Accept or Reject
 
 ### On every screen
 
@@ -144,7 +158,10 @@ The full notes for this release and every earlier one are in the [changelog](CHA
 - **Android Auto**: your liked songs, recently played and playlists on the car's screen, and voice search. NetherFlow
   plays from your phone, so open it there first. Android Auto shows apps from outside Google Play once its *Unknown
   sources* developer setting is on
-- **Android TV and Google TV** stay on version 1.6.5
+- **Android TV and Google TV**: NetherFlow for the TV, worked by the remote, from its own file
+  (NetherFlow-1.6.7-android-tv.apk). A few phone features, such as Make a story, aren't on it.
+  Needs Android 8 or newer; older TVs stay on version 1.6.5. It can't be played to from a phone or computer (version
+  1.6.5 can)
 - **Updates**: the Windows and Android apps look for a newer release on GitHub and, when you choose to get it, download it
   and check its SHA-256. Windows then asks you to restart to finish (in a folder it can't write to, it opens the release
   page instead), and Android asks before installing. The Linux app doesn't update itself
@@ -289,7 +306,7 @@ NetherFlow is **first, or tied for first, in seven categories**. The others beat
 | Phone | Android | Android, iPhone | iPhone, Android | Android, iPhone |
 | Computer | Windows, Linux | Windows, Mac, Linux, web | Mac, Windows, web | ~ web only |
 | Same library on all your devices | ✓ encrypted, with one code and no account | ✓ with an account | ✓ with your Apple ID | ✓ with your Google account |
-| TV, speakers, car, watch | ✓ plays on Chromecast and other Google Cast devices, and on DLNA TVs and speakers; Android TV and Google TV, and Fire TV (install the APK), on version 1.6.5; Android Auto (NetherFlow has to be open on the phone, and Android Auto lists apps from outside the Play Store only with its Unknown sources developer setting on), and lyrics on your car's display (Android) | ✓ almost everything | ✓ Apple's devices, and plenty more | ✓ many |
+| TV, speakers, car, watch | ✓ plays on Chromecast and other Google Cast devices, and on DLNA TVs and speakers; Android TV and Google TV with an app of their own (Android 8 or newer); Fire TV and older TVs on version 1.6.5 (install the APK); Android Auto (NetherFlow has to be open on the phone, and Android Auto lists apps from outside the Play Store only with its Unknown sources developer setting on), and lyrics on your car's display (Android) | ✓ almost everything | ✓ Apple's devices, and plenty more | ✓ many |
 | **Score** | 9 | **10** | 8 | 8 |
 
 ### Offline and together
@@ -310,7 +327,7 @@ NetherFlow is **first, or tied for first, in seven categories**. The others beat
 - **It isn't a licensed service.** It plays songs from YouTube, so it depends on YouTube. If YouTube changes something,
   features can break until an update fixes them
 - **The sound tops out around 160 kbps.** On good headphones, Apple Music's and Spotify's lossless is clearly better
-- **No iPhone and no Mac yet.** Windows, Linux and Android; Android TV stays on version 1.6.5
+- **No iPhone and no Mac yet.** Windows, Linux, Android and Android TV
 - **Audiobooks are free classics only** (LibriVox's), not the bestsellers Spotify and Apple have. Spotify's
   recommendations still learn from far more listeners
 - **Artists earn less from your plays** than on the paid apps, since no YouTube ads play. If you love an artist, support
@@ -438,7 +455,7 @@ edit together is kept on NetherFlow's own relay (on Cloudflare; for now public r
 ## Legal
 
 - NetherFlow is an independent project. It is **not affiliated with, funded by, authorized by, endorsed by or sponsored by** YouTube, Google,
-  Apple, Spotify, Audius, LRCLIB, NetEase, Kugou, the AMLL lyrics database, LyricFind, the Internet Archive and its Live Music Archive, LibriVox, radio-browser.info or any radio station, AutoEQ, Discord, any podcast or its publisher,
+  Apple, Spotify, Audius, ListenBrainz, the MetaBrainz Foundation, LRCLIB, NetEase, Kugou, the AMLL lyrics database, LyricFind, the Internet Archive and its Live Music Archive, LibriVox, radio-browser.info or any radio station, AutoEQ, Discord, any podcast or its publisher,
   or any artist, label or publisher. All names, trademarks, music,
   videos, lyrics and artwork belong to their respective owners.
 - NetherFlow **hosts no music, videos or lyrics**. Everything it plays comes straight from the services above, or your own files, to your device.

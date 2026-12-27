@@ -10,7 +10,7 @@ NET="$OLD --race monza"
 go "settings,look,look,look,look,look,look,look,look,look,look,look,look,key:Escape,$w,race:spa,$w,race:suzuka,$w,race:interlagos,$w,race:nurburgring,$w,race:zandvoort,$w,race:imola,$w,race:redbullring,$w,race:monza,$w,$w,$w,$w,$w,$w" 40 \
     'row Loading the' 'race Ready: 5 cars on 8 circuits. It shows as a song plays. | on true | shown true' \
     '| row Ready: 5 cars on 8 circuits. It shows as a song plays.' \
-    'race cars 6 | Porsche 911 (930) Turbo · Lamborghini Revuelto · Ford Mustang "Hoonicorn" · Lamborghini Temerario · BMW M4 CSL · Porsche 911 (930) Turbo | wheels [4, 4, 4, 5, 7] | lamps [4, 4, 4, 4, 4]' \
+    'race cars 6 | Porsche 911 (930) Turbo · Lamborghini Revuelto · Hoonicorn Ken Block · Lamborghini Temerario · BMW M4 CSL · Porsche 911 (930) Turbo | wheels [4, 4, 4, 5, 7] | lamps [4, 4, 4, 4, 4]' \
     'race track spa | ' 'race track suzuka | ' 'race track interlagos | ' 'race track nurburgring | ' 'race track zandvoort | ' 'race track imola | ' 'race track redbullring | ' 'race track monza | '
 for k in spa monza suzuka interlagos nurburgring zandvoort imola redbullring; do
     grep -qE "race track $k \| [1-9][0-9]* buildings .*, [1-9][0-9]* trees .* [1-9][0-9]* people" "$T/log" || { echo "FAILED, run $n: $k wasn't built round its track"; grep "race track" "$T/log" | tail -n 3; exit 1; }

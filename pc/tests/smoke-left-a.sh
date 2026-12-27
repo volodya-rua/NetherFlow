@@ -78,8 +78,8 @@ done
 [ "$(grep -o 'said Added to the session: .*' "$T/log-la-tb" | sort -u | wc -l)" = 1 ] && [ "$(grep -o 'said Ben added .*' "$T/log-la-ta" | sort -u | wc -l)" = 1 ] || { echo "FAILED, run $n: Ben sent more than his one pick: $(grep -o 'said Added to the session: .*' "$T/log-la-tb" | sort -u)"; exit 1; }
 echo "ok $n: Listen together, a guest's pick and Next"
 
-# Audius: the equalizer's quality line says what plays, as the page words it
-lgo la-au "search,type:crystal orchard,look,look,look,result:0,look,look,look,look,look,look,look,look,eq,look" 7 \
+# Audius: the equalizer's quality line says what plays, as the page words it (from there the second time it's played)
+lgo la-au "search,type:crystal orchard,look,look,look,result:0,look,look,look,result:0,look,look,look,look,look,look,look,look,eq,look" 8.5 \
     'status ◆ full song | Audius 320 kbps' "now MP3 at 320 kbps: the artist's own upload, on Audius"
 # Audius, saved songs: one saved from the artist's own upload there — its MP3 straight from Audius (the stand-in's
 # tune.mp3, byte for byte) —, read back at the next start and played from this device
@@ -106,32 +106,34 @@ lgo la-y "search,type:https://www.youtube.com/watch?v=omv00001001,look,look,look
 # Covers that don't come (standin_left_a.py's image servers): one whose server says "too many" — asked once, its server
 # then left alone (10 minutes: none of its other addresses asked in the run); one whose size isn't there — its other
 # addresses asked 1.5 s and then 3 s later, then the full-size one at once; one with no answer — all of those too, then
-# asked again when the internet's back (a search's covers come)
+# asked again when the internet's back (a search's covers come). (The library's covers are got ahead too, 2.5 s in —
+# warm.rs —: its own ask at a cover's two addresses, once, at any place among these.)
 mkdir -p "$T/la-c"
 printf '%s' '{"netherflow.library":{"liked":[{"trackId":"la1","trackName":"Busy Server","artistName":"Somebody","artworkUrl100":"https://yt3.ggpht.com/busy=w544-h544-l90-rj"},{"trackId":"la2","trackName":"No Such Size","artistName":"Somebody","artworkUrl100":"https://yt4.ggpht.com/size=w544-h544-l90-rj"},{"trackId":"la3","trackName":"Back Online","artistName":"Somebody","artworkUrl100":"https://yt5.ggpht.com/back=w544-h544-l90-rj"}],"playlists":[],"albums":[]}}' > "$T/la-c/store.json"
 rm -f "$T/net.log"
 lgo la-c "liked,look,look,look,look,look,look,look,look,look,look,look,look,look,look,search,type:crystal,look,look,look,look,look,look" 10 'page Some(Liked)'
 covers() { grep -o "^GET $1[^ ]*" "$T/net.log" | cut -d/ -f2- | tr '\n' ' '; }
 [ "$(covers yt3.ggpht.com)" = "busy=w300-h300-l90-rj " ] || { echo "FAILED, run $n: a server that said too many was asked again: $(covers yt3.ggpht.com)"; exit 1; }
-[ "$(covers yt4.ggpht.com)" = "size=w300-h300-l90-rj size=w226-h226 size=w120-h120 size=w544-h544-l90-rj " ] || { echo "FAILED, run $n: a cover's other addresses weren't asked: $(covers yt4.ggpht.com)"; exit 1; }
-[ "$(covers yt5.ggpht.com)" = "back=w300-h300-l90-rj back=w226-h226 back=w120-h120 back=w544-h544-l90-rj back=w300-h300-l90-rj " ] || { echo "FAILED, run $n: a cover that had no answer wasn't asked again when the internet was back: $(covers yt5.ggpht.com)"; exit 1; }
+asked() { covers "$1" | tr ' ' '\n' | grep . | sort | uniq -c | tr -s ' \n' ' '; }
+[ "$(asked yt4.ggpht.com)" = " 1 size=w120-h120 1 size=w226-h226 2 size=w300-h300-l90-rj 2 size=w544-h544-l90-rj " ] || { echo "FAILED, run $n: a cover's other addresses weren't asked: $(covers yt4.ggpht.com)"; exit 1; }
+[ "$(asked yt5.ggpht.com)" = " 1 back=w120-h120 1 back=w226-h226 3 back=w300-h300-l90-rj 1 back=w544-h544-l90-rj " ] && [ "$(covers yt5.ggpht.com | cut -d' ' -f6)" = "back=w300-h300-l90-rj" ] || { echo "FAILED, run $n: a cover that had no answer wasn't asked again when the internet was back: $(covers yt5.ggpht.com)"; exit 1; }
 
 # YouTube Music's answer late — past the 3 s Apple's results wait for it (the user's word, 15 Dec: "even if i search for
 # a thing which is there it doesn't show"): the results sent without it first, then again with its songs once it comes
 echo 4.5 > "$T/ytm-slow"
-lgo la-slow "search,type:crystal caves,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look" 13 'found "crystal caves" | quick false' 'on YouTube Music ('
+lgo la-slow "search,type:crystal caves,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look" 13 'found "crystal caves" | quick false' 'top song Crystal Caves | uploads 0 | stat 24 songs | full songs'
 rm -f "$T/ytm-slow"
 first=$(grep -m1 -F 'found "crystal caves" | quick false' "$T/log")
-case "$first" in *"YouTube Music"*) echo "FAILED: the first results should have come without YouTube Music's late answer ($first)"; exit 1 ;; esac
+case "$first" in *"top song Crystal Caves"*) echo "FAILED: the first results should have come without YouTube Music's late answer ($first)"; exit 1 ;; esac
 # (and never Apple's songs alone again in between: the whole stays on the screen till the whole comes again)
 awk '/found "crystal caves" \| quick false/ { f = 1; next } f && /found "crystal caves" \| quick true/ { bad = 1 } END { exit bad }' "$T/log" || { echo "FAILED: the results went back to Apple's songs alone before YouTube Music's came"; exit 1; }
 # (nor YouTube's own search page asked for again by the second pass: kept, as YouTube Music's answers are)
 [ "$(grep -c 'youtube.com/results .*"search_query": "crystal caves"' "$T/net.log")" -le 1 ] || { echo "FAILED: YouTube's search page was asked for twice for one search"; exit 1; }
-# an artist typed (Lumen Vale): their songs only YouTube Music has listed after theirs, not left out
+# an artist typed (Lumen Vale): the song only YouTube Music has listed with theirs, not left out
 echo 1 > "$T/ytm-more"
-lgo la-more "search,type:lumen vale,look,look,look,look,look,look,look,look,look,look" 7 'found "lumen vale" | quick false' 'More by Lumen Vale on YouTube Music (1)'
+lgo la-more "search,type:lumen vale,look,look,look,look,look,look,look,look,look,look" 7 'found "lumen vale" | quick false | songs 4 | artists 1' 'Northern Wire / Lumen Vale'
 # (and YouTube Music late too: their whole list stays on the screen as its songs come — never their few songs again)
 echo 4.5 > "$T/ytm-slow"
-lgo la-more-slow "search,type:lumen vale,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look" 13 'found "lumen vale" | quick false' 'More by Lumen Vale on YouTube Music (1)'
+lgo la-more-slow "search,type:lumen vale,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look,look" 13 'found "lumen vale" | quick false | songs 3 | artists 1' 'found "lumen vale" | quick false | songs 4 | artists 1'
 rm -f "$T/ytm-slow" "$T/ytm-more"
 awk '/found "lumen vale" \| quick false/ { f = 1; next } f && /found "lumen vale" \| quick true/ { bad = 1 } END { exit bad }' "$T/log" || { echo "FAILED: an artist's few songs were sent again over their whole list"; exit 1; }

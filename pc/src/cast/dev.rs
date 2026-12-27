@@ -7,6 +7,7 @@
 use serde_json::{json, Value};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -175,11 +176,11 @@ fn multicast_from(_: &UdpSocket, _: Ipv4Addr) {}
 
 /// A question asked of the house's devices — mDNS's group or SSDP's — out of each of its networks, from a port of its
 /// own (the answers come straight back to it: nothing listens on the shared ports), three times (at 0, 0.6 and 1.3 s);
-/// the answers that came within ms, each with whom it came from. The tests: asked of the stand-in alone; any other run
-/// off screen: not asked at all.
-fn udp(group: Ipv4Addr, port: u16, q: &[u8], ms: u64) -> Vec<(Ipv4Addr, Vec<u8>)> {
+/// each answer that comes within ms told (hear) as it comes, with whom it came from. The tests: asked of the stand-in
+/// alone; any other run off screen: not asked at all.
+fn udp(group: Ipv4Addr, port: u16, q: &[u8], ms: u64, hear: impl Fn(Ipv4Addr, &[u8]) + Sync) {
     let (to, nets) = match place() {
-        Where::Nowhere => return Vec::new(),
+        Where::Nowhere => return,
         Where::Standin(a) => (a, vec![Ipv4Addr::LOCALHOST]),
         Where::House => (SocketAddrV4::new(group, port), house_nets()),
     };
@@ -188,12 +189,11 @@ fn udp(group: Ipv4Addr, port: u16, q: &[u8], ms: u64) -> Vec<(Ipv4Addr, Vec<u8>)
     #[cfg(target_os = "android")]
     crate::android::to_kotlin("multicast", "1");
     let wait = Duration::from_millis(ms.clamp(500, 8000));
-    let got = Arc::new(Mutex::new(Vec::new()));
-    let threads: Vec<_> = nets
-        .into_iter()
-        .map(|at| {
-            let (got, q) = (got.clone(), q.to_vec());
-            std::thread::spawn(move || {
+    let (got, hear) = (AtomicUsize::new(0), &hear);
+    std::thread::scope(|all| {
+        for at in nets {
+            let got = &got;
+            all.spawn(move || {
                 let Ok(s) = UdpSocket::bind((at, 0)) else { return };
                 let _ = s.set_multicast_ttl_v4(2);
                 if !at.is_unspecified() && !at.is_loopback() {
@@ -204,25 +204,19 @@ fn udp(group: Ipv4Addr, port: u16, q: &[u8], ms: u64) -> Vec<(Ipv4Addr, Vec<u8>)
                 while t0.elapsed() < wait {
                     if sends.first().is_some_and(|&t| t0.elapsed() >= Duration::from_millis(t)) {
                         sends.remove(0);
-                        let _ = s.send_to(&q, to);
+                        let _ = s.send_to(q, to);
                     }
                     if let Ok((n, SocketAddr::V4(from))) = s.recv_from(&mut buf) {
-                        let mut g = got.lock().unwrap();
-                        if allowed(&from.ip().to_string()) && g.len() < 200 {
-                            g.push((*from.ip(), buf[..n].to_vec()));
+                        if allowed(&from.ip().to_string()) && got.fetch_add(1, Ordering::Relaxed) < 200 {
+                            hear(*from.ip(), &buf[..n]);
                         }
                     }
                 }
-            })
-        })
-        .collect();
-    for t in threads {
-        let _ = t.join();
-    }
+            });
+        }
+    });
     #[cfg(target_os = "android")]
     crate::android::to_kotlin("multicast", "0");
-    let out = got.lock().unwrap().clone();
-    out
 }
 
 // ---------- the questions, and what their answers say ----------
@@ -230,9 +224,9 @@ fn udp(group: Ipv4Addr, port: u16, q: &[u8], ms: u64) -> Vec<(Ipv4Addr, Vec<u8>)
 const RENDERER: &str = "urn:schemas-upnp-org:device:MediaRenderer:1";
 const DIAL: &str = "urn:dial-multiscreen-org:service:dial:1"; // (a TV's own casting: how a Fire TV is found, and NetherFlow opened on it)
 
-// SSDP's question for a kind of device
+// SSDP's question for a kind of device (MX: each answers within a second, at a moment of its own)
 fn search(st: &str) -> Vec<u8> {
-    format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {st}\r\n\r\n").into_bytes()
+    format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: {st}\r\n\r\n").into_bytes()
 }
 
 /// mDNS's question for a kind of service (its PTR, class IN with the unicast-answer bit: the answer straight back).
@@ -463,59 +457,76 @@ fn fire_tv(host: &str, loc: &str) -> Option<Dev> {
     Some(Dev { id: format!("firetv:{host}"), kind: Kind::FireTv, name, model: "Fire TV".into(), host: host.into(), apps: r.apps, ..Default::default() })
 }
 
-/// The TVs and speakers that answer within ms, by name (cast.js's devices): one both Cast and DLNA is Cast's — the
-/// better of the two; a TV running NetherFlow is found by SSDP, or by mDNS (_netherflow._tcp: a Fire TV's own DIAL may
-/// hold SSDP's port there); a Fire TV without it open, by DIAL — shown only when nothing else of it is (wake).
-pub fn devices(ms: u64) -> Vec<Dev> {
-    let (mdns, ssdp) = (Ipv4Addr::new(224, 0, 0, 251), Ipv4Addr::new(239, 255, 255, 250));
-    let ask = move |g: Ipv4Addr, p: u16, q: Vec<u8>| std::thread::spawn(move || udp(g, p, &q, ms));
-    let asked = [ask(mdns, 5353, mdns_query("_googlecast._tcp.local")), ask(mdns, 5353, mdns_query("_netherflow._tcp.local")), ask(ssdp, 1900, search(RENDERER)), ask(ssdp, 1900, search(DIAL))];
-    let [casts, ours, renderers, dials] = asked.map(|h| h.join().unwrap_or_default());
-    let mut out: Vec<Dev> = Vec::new();
-    for (from, d) in &casts {
-        let host = from.to_string();
-        if let Some(c) = mdns_parse(d, "_googlecast").filter(|_| !out.iter().any(|x| x.kind == Kind::Cast && x.host == host)) {
-            let name = if c.name.is_empty() { "Cast device".into() } else { c.name };
-            out.push(Dev { id: format!("cast:{host}"), kind: Kind::Cast, name, model: c.model, host, port: c.port, ..Default::default() });
-        }
-    }
-    // (each renderer's description once; a TV running NetherFlow found by mDNS: its description where its port is —
-    // once, if SSDP found it too)
-    let mut locs: Vec<(String, String)> = Vec::new();
-    for (from, d) in &renderers {
-        if let Some(loc) = location(d).filter(|l| allowed(url_host(l)) && !locs.iter().any(|x| x.0 == *l)) {
-            locs.push((loc, from.to_string()));
-        }
-    }
-    for (from, d) in &ours {
-        let host = from.to_string();
-        if let Some(c) = mdns_parse(d, "_netherflow").filter(|c| c.port > 0 && !locs.iter().any(|x| x.1 == host)) {
-            locs.push((format!("http://{host}:{}/desc.xml", c.port), host));
-        }
-    }
-    let mut dial_at: Vec<(String, String)> = Vec::new(); // (a host, its DIAL description: the last it said)
-    for (from, d) in &dials {
-        if let Some(loc) = location(d).filter(|l| allowed(url_host(l))) {
-            let host = from.to_string();
-            dial_at.retain(|x| x.0 != host);
-            dial_at.push((host, loc));
-        }
-    }
-    // (the descriptions read side by side, three seconds at most each)
-    let fire: Vec<_> = dial_at.into_iter().map(|(host, loc)| std::thread::spawn(move || fire_tv(&host, &loc))).collect();
-    let dlna: Vec<_> = locs.into_iter().filter(|x| !out.iter().any(|d| d.kind == Kind::Cast && d.host == x.1)).map(|(loc, host)| std::thread::spawn(move || describe(&loc, &host))).collect();
-    for d in dlna.into_iter().filter_map(|h| h.join().ok().flatten()) {
-        if !out.iter().any(|x| x.id == d.id) {
-            out.push(d);
-        }
-    }
-    for t in fire.into_iter().filter_map(|h| h.join().ok().flatten()) {
-        if !out.iter().any(|d| d.host == t.host) {
-            out.push(t); // (with NetherFlow open on it: that, not this)
-        }
-    }
+// what's found, by name: one both Cast and DLNA is Cast's — the better of the two; a Fire TV without NetherFlow open on
+// it is shown only when nothing else of it is (wake)
+fn best(found: &[Dev]) -> Vec<Dev> {
+    let of = |d: &Dev, better: fn(Kind) -> bool| found.iter().any(|x| x.host == d.host && better(x.kind));
+    let mut out: Vec<Dev> = found.iter().filter(|d| !(d.kind == Kind::Dlna && of(d, |k| k == Kind::Cast) || d.kind == Kind::FireTv && of(d, |k| k != Kind::FireTv))).cloned().collect();
     out.sort_by_key(|d| d.name.to_lowercase());
     out
+}
+
+/// The TVs and speakers that answer within ms (cast.js's devices): show is given them all each time there's one more,
+/// the moment it answers — true from it ends the look there. A TV running NetherFlow is found by SSDP, or by mDNS
+/// (_netherflow._tcp: a Fire TV's own DIAL may hold SSDP's port there); a Fire TV without it open, by DIAL.
+pub fn devices(ms: u64, mut show: impl FnMut(&[Dev]) -> bool) -> Vec<Dev> {
+    enum Got {
+        Said(usize, String, Vec<u8>), // (to which question, who, what)
+        Is(Option<Dev>),              // (a description, read)
+        Asked,                        // (a question's time over)
+    }
+    let (mdns, ssdp) = (Ipv4Addr::new(224, 0, 0, 251), Ipv4Addr::new(239, 255, 255, 250));
+    let asks = [(mdns, 5353, mdns_query("_googlecast._tcp.local")), (mdns, 5353, mdns_query("_netherflow._tcp.local")), (ssdp, 1900, search(RENDERER)), (ssdp, 1900, search(DIAL))];
+    let (tx, rx) = mpsc::channel();
+    let mut left = asks.len();
+    for (i, (g, p, q)) in asks.into_iter().enumerate() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            udp(g, p, &q, ms, |from, d| _ = tx.send(Got::Said(i, from.to_string(), d.to_vec())));
+            let _ = tx.send(Got::Asked);
+        });
+    }
+    let (mut found, mut read, mut shown): (Vec<Dev>, Vec<(bool, String)>, Vec<Dev>) = Default::default();
+    while left > 0 {
+        // (never past the last description's three seconds)
+        let Ok(got) = rx.recv_timeout(Duration::from_millis(ms + 4000)) else { break };
+        let is_cast = |host: &str| found.iter().any(|x| x.kind == Kind::Cast && x.host == host);
+        match got {
+            Got::Asked => left -= 1,
+            Got::Is(d) => {
+                left -= 1;
+                if let Some(d) = d.filter(|d| !found.iter().any(|x| x.id == d.id)) {
+                    found.push(d);
+                }
+            }
+            Got::Said(0, host, d) => {
+                if let Some(c) = mdns_parse(&d, "_googlecast").filter(|_| !is_cast(&host)) {
+                    let name = if c.name.is_empty() { "Cast device".into() } else { c.name };
+                    found.push(Dev { id: format!("cast:{host}"), kind: Kind::Cast, name, model: c.model, host, port: c.port, ..Default::default() });
+                }
+            }
+            Got::Said(i, host, d) => {
+                // (its description: where its answer says, or at the port a TV running NetherFlow says — each read once,
+                // side by side, three seconds at most)
+                let loc = if i == 1 { mdns_parse(&d, "_netherflow").filter(|c| c.port > 0).map(|c| format!("http://{host}:{}/desc.xml", c.port)) } else { location(&d).filter(|l| allowed(url_host(l))) };
+                let dial = i == 3;
+                if let Some(loc) = loc.filter(|l| (dial || !is_cast(&host)) && !read.iter().any(|(k, x)| (*k, x) == (dial, l))) {
+                    read.push((dial, loc.clone()));
+                    left += 1;
+                    let tx = tx.clone();
+                    std::thread::spawn(move || tx.send(Got::Is(if dial { fire_tv(&host, &loc) } else { describe(&loc, &host) })));
+                }
+            }
+        }
+        let now = best(&found);
+        if now != shown {
+            shown = now;
+            if show(&shown) {
+                break;
+            }
+        }
+    }
+    shown
 }
 
 /// A Fire TV: NetherFlow opened on it by DIAL's launch (its app's name there: NetherFlow, as whisperplay.xml has it) →
@@ -1072,8 +1083,9 @@ fn dlna_open(d: &Dev, from: &str, tell: Tell) -> mpsc::Sender<Cmd> {
                     let r = soap(&av, AV, "SetAVTransportURI", &[("CurrentURI", m.url.clone()), ("CurrentURIMetaData", didl(&m))], 8).and_then(|_| soap(&av, AV, "Play", &[("Speed", "1".into())], 8));
                     if r.is_ok() && m.at > 1. {
                         // (from where it was: once it plays — five seconds at most)
-                        for _ in 0..10 {
-                            std::thread::sleep(Duration::from_millis(500));
+                        let till = Instant::now() + Duration::from_secs(5);
+                        while Instant::now() < till {
+                            std::thread::sleep(Duration::from_millis(200));
                             if soap(&av, AV, "GetTransportInfo", &[], 2).is_ok_and(|x| tag(&x, "CurrentTransportState") == "PLAYING") {
                                 break;
                             }
@@ -1142,7 +1154,7 @@ mod tests {
         // (no stand-in named, and nothing said where: nothing asked of anyone, nothing reached)
         assert_eq!(place(), Where::Nowhere);
         let t0 = Instant::now();
-        assert!(devices(2500).is_empty() && t0.elapsed() < Duration::from_millis(400), "off screen, a look asks nobody");
+        assert!(devices(2500, |_| panic!("nobody asked, nobody there")).is_empty() && t0.elapsed() < Duration::from_millis(400), "off screen, a look asks nobody");
         assert!(http(false, "http://192.168.1.20:1400/desc.xml", &[], "", 1).is_err_and(|e| e == "not a device in the house"));
         assert!(open(&Dev { host: "192.168.1.20".into(), av: "http://192.168.1.20:1400/av".into(), ..Default::default() }, "", Box::new(|_| {})).is_err());
         // (Linux's networks' names: a container's bridge or a VPN's isn't the house)
@@ -1152,6 +1164,15 @@ mod tests {
         let nets = house_nets();
         eprintln!("the house's networks here: {nets:?}");
         assert!(nets.iter().all(|ip| private_host(&ip.to_string())));
+    }
+
+    #[test]
+    fn one_row_for_each_tv() {
+        let d = |kind: Kind, name: &str, host: &str| Dev { id: format!("{}:{host}", kind.name()), kind, name: name.into(), host: host.into(), ..Default::default() };
+        let (tv, tv_cast, stick, open, den) = (d(Kind::Dlna, "TV", "10.0.0.2"), d(Kind::Cast, "TV", "10.0.0.2"), d(Kind::FireTv, "Stick", "10.0.0.3"), d(Kind::Dlna, "NetherFlow on Stick", "10.0.0.3"), d(Kind::Dlna, "den", "10.0.0.4"));
+        // (whichever answers first, it's there at once; the better way to it in its place as that answers)
+        assert_eq!(best(&[tv.clone(), stick.clone()]), [stick.clone(), tv.clone()]);
+        assert_eq!(best(&[tv, stick, den.clone(), tv_cast.clone(), open.clone()]), [den, open, tv_cast]);
     }
 
     #[test]

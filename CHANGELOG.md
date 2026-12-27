@@ -2,6 +2,36 @@
 
 What changed in each NetherFlow release. The builds are on the [releases page](https://github.com/volodya-rua/NetherFlow/releases).
 
+## 1.6.7: Quicker everywhere, Android TV, a better import, and Listen together from Discord
+
+- **Quicker everywhere:** searches, songs, lyrics, music videos, podcasts and radio come up sooner, big imports take less
+  time, downloads no longer wait for slow lyrics or a stuck stream, and Play after opening the app carries on almost at
+  once. For some of this, NetherFlow gets a few things ready a moment before you press; the privacy policy says which
+- **A new opening:** threads of light wind into the record, then molten marble flows out round it
+- **Big libraries:** a list of thousands of songs opens and plays more smoothly, and adding a whole folder of songs or
+  syncing no longer holds the window up
+- **Listen together** passes Play, Pause and Next on sooner, and TVs show up in the cast list as soon as they answer
+- **Android TV and Google TV:** the new NetherFlow is on your TV too, worked by the remote. It takes its own file,
+  NetherFlow-1.6.7-android-tv.apk, and installs as a new app beside 1.6.5: liked songs, playlists, offline songs and
+  settings don't move over. It can't be played to from a phone or computer, has no camera QR scanner and doesn't check
+  for updates in the background. Needs Android 8 or newer; older TVs stay on 1.6.5
+- **Import:** the app says how many songs of a playlist are in, and how many the service no longer has. A big import
+  is quicker, with fewer requests to YouTube Music
+- **Import from more places:** ListenBrainz and Audius playlists, playlist files (CSV, M3U, PLS, XSPF, JSPF and
+  library XML), a list of songs you paste, and several links at once
+- **When YouTube turns your connection away**, the app waits, says why, and plays the song when it can. A long
+  Download all waits too, and goes on by itself instead of giving up on the rest
+- **Listen together from Discord (Windows and Linux):** if your Discord status already shows NetherFlow, its Listen on
+  NetherFlow button now also lets people ask to listen along. You choose: Accept or Reject. To get no requests, turn
+  off Settings › Listen together requests
+- **Lighter while idle**, and smaller updates on Windows from the next version on
+- **Fixed:** the lyrics on an Android lock screen and widget keep going while the screen is off, Wake up rings by your
+  own clock on Android and Linux, a song paused while it's being looked for stays paused, a download YouTube refuses at
+  first is tried again instead of failing, a song with a language in its title plays in full, not its 30-second preview,
+  on Windows the few songs YouTube has only as MP4 play instead of being skipped, podcasts with thousands of episodes
+  open, and after a podcast's episode the app no longer starts a random song
+- The terms and privacy policy changed, so you're asked to accept them again
+
 ## 1.6.6: NetherFlow, rewritten in Rust
 
 NetherFlow is a new app underneath: Rust on Windows and Linux (egui and wgpu), and Kotlin with Jetpack Compose over the
