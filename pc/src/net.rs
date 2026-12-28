@@ -530,6 +530,66 @@ impl Pace {
     }
 }
 
+// ---------- a host that says "too many requests" (429) ----------
+// A stream's, a lyrics site, an episode's — not YouTube's lookups nor Apple's songs, which have rests of their own. It says when to
+// come back (Retry-After): nothing's asked of it before, an hour at most. It doesn't: what nobody's waiting for (behind)
+// leaves it alone, twice as long each time it says no again, and what's pressed is tried at its own growing waits (radio.rs:
+// then_of). It answers: over. Legal, 28 Dec
+struct No {
+    of: String, // (the host — or the one address that led on to another, which said it)
+    at: Instant, // (when it last did)
+    all: Instant,
+    behind: Instant,
+    times: u32,
+}
+static NOES: Mutex<Vec<No>> = Mutex::new(Vec::new());
+
+/// How long what's asked on this thread still leaves an address's host alone (zero: it's asked now).
+pub fn refused_for(url: &str) -> Duration {
+    let (host, now) = (host_of(url), Instant::now());
+    let l = NOES.lock().unwrap();
+    let till = l.iter().filter(|n| n.of == host || n.of == url).map(|n| if unwaited() { n.all.max(n.behind) } else { n.all }).max();
+    till.map_or(Duration::ZERO, |t| t.saturating_duration_since(now))
+}
+
+/// A host (or an address) said no: `after`, its Retry-After (seconds, or a date); `secs`, its first rest when it says none.
+pub fn said_no(of: &str, after: Option<&str>, secs: u64) {
+    let now = Instant::now();
+    let till = |s: &str| u64::try_from(crate::shows::when(s) - crate::epoch_ms() as i64 / 1000).ok();
+    let said = after.and_then(|s| s.trim().parse::<u64>().ok().or_else(|| till(s))).filter(|s| *s > 0).map(|s| s.min(3600));
+    let mut l = NOES.lock().unwrap();
+    let i = l.iter().position(|n| n.of == of).unwrap_or_else(|| {
+        l.push(No { of: of.into(), at: now, all: now, behind: now, times: 0 });
+        l.len() - 1
+    });
+    let n = &mut l[i];
+    n.at = now;
+    n.times += u32::from(now >= n.behind); // (several asked at one moment: one refusal)
+    let rest = (said.unwrap_or(secs) << n.times.saturating_sub(1).min(6)).min(3600);
+    n.all = n.all.max(now + Duration::from_secs(said.unwrap_or(0)));
+    n.behind = n.behind.max(now + Duration::from_secs(rest));
+}
+
+/// The host of an address, as said_no is told of it.
+pub fn host(url: &str) -> &str {
+    host_of(url)
+}
+
+// what a host's answer says of that (at: the address asked, a test's stand-in's maybe; sent: when)
+fn heard(url: &str, at: &str, sent: Instant, res: &ureq::http::Response<ureq::Body>) {
+    match res.status().as_u16() {
+        429 => {
+            let own = host_of(&ureq::ResponseExt::get_uri(res).to_string()) == host_of(at);
+            said_no(if own { host_of(url) } else { url }, res.headers().get("retry-after").and_then(|v| v.to_str().ok()), 600);
+        }
+        200 | 206 | 404 => {
+            let now = Instant::now();
+            NOES.lock().unwrap().retain(|n| now < n.all || sent < n.at || n.of != host_of(url) && n.of != url);
+        }
+        _ => {}
+    }
+}
+
 /// A request's answer as text, whatever its status (a lookup reads what came). body: a POST's.
 pub fn text(url: &str, headers: &[(&str, &str)], body: Option<&str>) -> Result<String, String> {
     text_unless(url, headers, body, &|| false)
@@ -538,14 +598,18 @@ pub fn text(url: &str, headers: &[(&str, &str)], body: Option<&str>) -> Result<S
 /// As text(), dropped from the guard's queue (STALE) if `stale` says its words have changed before its turn came.
 pub fn text_unless(url: &str, headers: &[(&str, &str)], body: Option<&str>, stale: &dyn Fn() -> bool) -> Result<String, String> {
     let to = at(url)?;
-    // (asked twice when it hangs: what the old app asked so — YouTube's reads, and the lookups by GET; not Apple's,
-    // which counts them, nor a POST of our own, which would count twice)
+    // (asked twice when it hangs: what the old app asked so — YouTube's reads, and the lookups by GET; not Apple's, its
+    // charts' neither, which counts them, nor a POST of our own, which would count twice)
     let apple = host_of(url) == "itunes.apple.com";
     let (yt, counted) = (youtube(url), BEHIND.get()); // (what nobody's waiting for is counted before it's sent: guarded)
+    // (its host said no a while ago, and nobody's waiting for this: not asked)
+    if !yt && unwaited() && !refused_for(url).is_zero() {
+        return Err("HTTP 429".into());
+    }
     let kind = if what(url) == PLAY { 2 } else { usize::from(body.is_some()) };
-    let twice = !apple && (body.is_none() || yt) && !BEHIND.get();
+    let twice = !apple && host_of(url) != "rss.marketingtools.apple.com" && (body.is_none() || yt) && !BEHIND.get();
     let headers: Vec<(String, String)> = headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    let body = body.map(str::to_string);
+    let (body, from) = (body.map(str::to_string), url.to_string());
     let once = move |head: &dyn Fn()| -> Result<String, String> {
         if apple {
             apples().push(Instant::now());
@@ -571,6 +635,7 @@ pub fn text_unless(url: &str, headers: &[(&str, &str)], body: Option<&str>, stal
                 r.call()
             }
         };
+        let sent = Instant::now();
         // (a kept line that had broken: asked at once on a new one)
         let mut res = match send() {
             Err(ureq::Error::Io(_)) if body.is_none() || yt => {
@@ -585,6 +650,9 @@ pub fn text_unless(url: &str, headers: &[(&str, &str)], body: Option<&str>, stal
         if apple && matches!(res.status().as_u16(), 403 | 429) {
             *APPLE_NO.lock().unwrap() = Some(Instant::now());
             return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        if !yt && !apple {
+            heard(&from, &to, sent, &res);
         }
         let status = res.status().as_u16();
         let text = res.body_mut().read_to_string().map_err(e)?;
@@ -843,7 +911,7 @@ pub fn part(url: &str, from: u64, last: u64) -> Result<(u16, Option<u64>, Vec<u8
 /// part(), with `secs` for each read — and with `some`, a range that stops part-way (its host hangs up, or gives nothing for
 /// that long) is what came of it: its reader asks for the rest from there, on a new connection.
 pub fn part_in(url: &str, from: u64, last: u64, secs: u64, some: bool) -> Result<(u16, Option<u64>, Vec<u8>), String> {
-    let at = at(url)?;
+    let (at, sent) = (at(url)?, Instant::now());
     let mut res = straight(&at, from == 0, false, |to| {
         let r = agent(to).get(to).header("Range", format!("bytes={from}-{last}")).config();
         r.timeout_global(None).timeout_per_read(Some(Duration::from_secs(secs))).max_idle_age(lines::idle(host_of(to))).save_redirect_history(true).build().call().map_err(|e| {
@@ -851,6 +919,7 @@ pub fn part_in(url: &str, from: u64, last: u64, secs: u64, some: bool) -> Result
             e.to_string()
         })
     })?;
+    heard(url, &at, sent, &res);
     let code = res.status().as_u16();
     let head = |k: &str| res.headers().get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
     let total = head("content-range").and_then(|s| s.rsplit('/').next().and_then(|n| n.trim().parse().ok()));
@@ -915,13 +984,13 @@ pub fn backs() -> u32 {
     BACKS.load(Relaxed)
 }
 
-/// Another network, and never offline between the two (a phone's Wi-Fi and its paid data): the lines made on the one
-/// before go nowhere.
-pub fn other() {
-    lines::forget();
+/// Whether the last request reached nothing at all (no name found, no route): the line here, no host's fault.
+pub fn nothing() -> bool {
+    NOTHING.load(Relaxed)
 }
 
-/// The connection back (the system said so, or a test): counted, and the app woken to see it.
+/// The connection back (the system said so, or a test), or another one, never offline between the two (a phone's Wi-Fi and its
+/// paid data): the lines made on the one before go nowhere. Counted, and the app woken to see it.
 pub fn back() {
     lines::forget();
     BACKS.fetch_add(1, Relaxed);
@@ -1000,7 +1069,7 @@ fn routed(v4: &str, v6: &str) -> bool {
 /// seconds to connect and thirty for each read, but no limit on the whole: it's read at the song's own pace. `live`: a
 /// station's, which has no parts.
 pub fn open(url: &str, range: Option<&str>, live: bool) -> Result<(u16, Vec<(&'static str, String)>, impl std::io::Read), String> {
-    let at = at(url)?;
+    let (at, sent) = (at(url)?, Instant::now());
     let ask = |to: &str| {
         let mut r = agent(to).get(to).header("Accept-Encoding", "identity"); // (its bytes as they are: its length is theirs)
         if let Some(range) = range {
@@ -1012,6 +1081,7 @@ pub fn open(url: &str, range: Option<&str>, live: bool) -> Result<(u16, Vec<(&'s
         })
     };
     let res = straight(&at, range.is_none_or(|r| r.starts_with("bytes=0-")), live, ask)?;
+    heard(url, &at, sent, &res);
     let head = ["content-length", "content-range", "accept-ranges"].into_iter().filter_map(|k| Some((k, res.headers().get(k)?.to_str().ok()?.to_string()))).collect();
     Ok((res.status().as_u16(), head, res.into_body().into_reader()))
 }
@@ -1048,6 +1118,41 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(WAS.lock().unwrap().is_some(), "Windows said nothing of the connection");
+    }
+
+    // a host that says no is left alone: as long as it said, by everything; said nothing, only by what nobody's waiting for,
+    // longer each time
+    #[test]
+    fn a_host_that_says_no_is_left_alone() {
+        let left = |u: &str| (refused_for(u).as_secs_f64().round(), behind(|| refused_for(u)).as_secs_f64().round());
+        let u = "https://no.example/one";
+        assert_eq!(left(u), (0., 0.));
+        said_no("no.example", None, 600);
+        said_no("no.example", None, 600); // (the same moment's)
+        assert_eq!((left(u), left("https://no.example/two"), left("https://yes.example/one")), ((0., 600.), (0., 600.), (0., 0.)));
+        let over = || NOES.lock().unwrap().iter_mut().for_each(|n| (n.all, n.behind) = (Instant::now(), Instant::now()));
+        over();
+        said_no("no.example", None, 600);
+        assert_eq!(left(u), (0., 1200.));
+        over();
+        said_no("no.example", Some("30"), 600);
+        assert_eq!(left(u), (30., 120.));
+        said_no("no.example", Some("86400"), 600);
+        assert_eq!(left(u), (3600., 3600.));
+        // (a date: till then; one that's past, no time at all)
+        said_no("later.example", Some("Thu, 31 Dec 2099 23:59:59 GMT"), 600);
+        said_no("past.example", Some("Fri, 28 Nov 2025 02:30:00 GMT"), 600);
+        assert_eq!((left("https://later.example/"), left("https://past.example/")), ((3600., 3600.), (0., 600.)));
+        // (an address that led on to another host: that address alone)
+        said_no("https://counter.example/a", Some("30"), 600);
+        assert_eq!((left("https://counter.example/a").0, left("https://counter.example/b").0), (30., 0.));
+        // (it answers what was asked before that: it rests on; what was asked since: over)
+        let ok = ureq::http::Response::builder().status(200).body(ureq::Body::builder().data("")).unwrap();
+        said_no("busy.example", None, 600);
+        heard("https://busy.example/a", "http://127.0.0.1:1/busy.example/a", Instant::now() - Duration::from_millis(5), &ok);
+        assert_eq!(left("https://busy.example/b"), (0., 600.));
+        heard("https://busy.example/a", "http://127.0.0.1:1/busy.example/a", Instant::now(), &ok);
+        assert_eq!(left("https://busy.example/b"), (0., 0.));
     }
 
     // a request that reached no internet (no name found, no route) says so; a host down, or one that said no, doesn't
@@ -1273,13 +1378,14 @@ mod tests {
 /// As open(), for a song's stream range (the door's: stream.rs): a silent connection given up after 10 s, not 30 — a
 /// fresh one is tried sooner.
 pub fn open_stream(url: &str, range: &str) -> Result<(u16, Vec<(&'static str, String)>, impl std::io::Read), String> {
-    let at = at(url)?;
+    let (at, sent) = (at(url)?, Instant::now());
     let r = agent(&at).get(&at).header("Accept-Encoding", "identity").header("Range", range);
     let res = r.config().timeout_global(None).timeout_per_read(Some(Duration::from_secs(10))).max_idle_age(lines::idle(host_of(&at))).build().call();
     let res = reached(res.map_err(|e| {
         lines::doubt(host_of(&at));
         e.to_string()
     }))?;
+    heard(url, &at, sent, &res);
     let head = ["content-length", "content-range", "accept-ranges"].into_iter().filter_map(|k| Some((k, res.headers().get(k)?.to_str().ok()?.to_string()))).collect();
     Ok((res.status().as_u16(), head, res.into_body().into_reader()))
 }

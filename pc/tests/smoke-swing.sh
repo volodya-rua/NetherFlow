@@ -3,12 +3,14 @@
 # three apps started together, Mood swing picked: their colours as the mood menu says them 0, 60 and 120 s on are clearly
 # other ones, and so is a patch of bare backdrop in their pictures (right of the search, above the wave: no text, no cover —
 # --demo plays a pretend song with its own cover and headline in each run, so the whole picture would differ anyway)
+sw=()
 for at in 0 60 120; do
     mkdir -p "$T/sw$at"
     timeout 200 "$EXE" --offscreen --mute --demo --size 1280x800 --profile "$T/sw$at" --log "$T/sw$at.log" $NET \
         --do "set:Mood=Mood swing,rest:$((at + 2)),moods,look,key:Escape" --shot "$T/swing-$at.png" --at $((at + 7)) --quit $((at + 9)) &
+    sw+=($!)
 done
-wait
+wait "${sw[@]}" # (these three only: the stand-in ends by itself after ten minutes, and was waited for too)
 for at in 0 60 120; do
     grep -q 'mood Mood swing now Mood swing' "$T/sw$at.log" || { echo "FAILED: Mood swing not on in the run at $at s"; tail -n 20 "$T/sw$at.log"; exit 1; }
     [ -f "$T/swing-$at.png" ] || { echo "FAILED: no picture at $at s"; exit 1; }

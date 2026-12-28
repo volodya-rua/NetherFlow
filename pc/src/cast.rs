@@ -81,6 +81,8 @@ pub struct State {
     lt: f64,              // (where that song was given from)
     vol: (f64, f64, f64), // (the level seen, when it last moved, the one the TV was told)
     shown: (f64, f64),    // (the place shown, and when)
+    #[cfg(target_os = "android")]
+    told: (f64, bool, f64), // (what the phone's controls were told: when, playing, how long the song is)
 }
 
 static STANDIN: OnceLock<SocketAddrV4> = OnceLock::new();
@@ -356,6 +358,13 @@ impl App {
         self.cast.shown = (t, self.t);
         let p = &mut self.eng.p[0];
         (p.t, p.d, p.playing, p.waiting) = (t, d, false, loading && self.cast.want);
+        // (a phone's notification and lock screen: what the TV does, as it changes and once a second — a song that's waited for
+        // has a word of its own: android.rs)
+        #[cfg(target_os = "android")]
+        if self.resume.is_none() && self.pl.current.is_some() && !self.radio_waiting() && ((self.cast.told.1, self.cast.told.2) != (self.cast.want, d) || self.t - self.cast.told.0 >= 1.) {
+            self.cast.told = (self.t, self.cast.want, d);
+            crate::android::on_tv(self.cast.want, t, d);
+        }
         let v = self.cast_level();
         if v != self.cast.vol.0 {
             (self.cast.vol.0, self.cast.vol.1) = (v, self.t);
@@ -760,6 +769,8 @@ impl App {
         let Some(s) = self.cast.s.take() else { return };
         let at = self.clock().0;
         let want = self.cast.want && !gone;
+        // (the phone's controls: its own player's again — a song still looked for stays paused here, below; what's waited for goes on)
+        self.phone_waits(want && self.cast.src.is_some() || self.radio_waiting());
         let name = self.cast.dev.take().map_or(String::new(), |d| d.name);
         if !gone {
             let _ = s.send(Cmd::Close);

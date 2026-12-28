@@ -29,11 +29,13 @@ mx_overlap() {
     # (the next song's lyrics found ahead — lyrics.rs's lyrics_ahead —, in before the hand-over, and shown with its name:
     # in the same frame as its "play", no act between)
     # (a song saved with its lyrics has them without asking: nothing asked ahead)
-    local ly="known without asking"
+    # (mx_overlap <song> rest: YouTube Music not asked for them ahead, in its rest — a first answer will do)
+    local ly="known without asking" how='ready'
+    [ -n "$2" ] && how='ready|first answer'
     if grep -q "^lyrics ahead asked $in" "$T/log"; then
-        sed -n '1,/^mix hands over /p' "$T/log" | grep -q "^lyrics ahead ready $in |" || { echo "FAILED, run $n: $in's lyrics weren't in before the hand-over"; grep -E "^(lyrics ahead|mix|play)" "$T/log"; exit 1; }
+        sed -n '1,/^mix hands over /p' "$T/log" | grep -q "^lyrics ahead ready $in |" || [ -n "$2" ] || { echo "FAILED, run $n: $in's lyrics weren't in before the hand-over"; grep -E "^(lyrics ahead|mix|play)" "$T/log"; exit 1; }
         ly=$(sed -n "/^lyrics ahead shown $in |/,/^play $in |/p" "$T/log")
-        echo "$ly" | head -1 | grep -q '| ready |' && echo "$ly" | tail -1 | grep -q "^play $in |" && ! echo "$ly" | grep -q '^do ' || { echo "FAILED, run $n: $in's lyrics didn't change with its name: ${ly:-no lyrics ahead shown}"; exit 1; }
+        echo "$ly" | head -1 | grep -qE "\\| ($how) \\|" && echo "$ly" | tail -1 | grep -q "^play $in |" && ! echo "$ly" | grep -q '^do ' || { echo "FAILED, run $n: $in's lyrics didn't change with its name: ${ly:-no lyrics ahead shown}"; exit 1; }
     fi
     # (Windows' media box: the app's timeline through the mix — on, never back, full at the change, then its own player's)
     local mb
@@ -72,4 +74,28 @@ rm -rf "$T/p"; go "$mx_list,playall,look,look,look,look,seek:0.88,$(printf 'look
 sed -n '/^do seek:0.88/,$p' "$T/log" | grep -q '^play Crystal Garden' && { echo "FAILED, run $n: paused mid-mix, yet the next took over"; exit 1; }
 mx_tr=$(sed -n '/^do seek:0.88/,$p' "$T/log" | grep '^do look -> Crystal Clear |' | sed -E 's/.*\| t ([0-9.]+) \/.*/\1/' | awk '{ printf "%s ", $1; if (NR > 1 && $1 < p) bad = 1; p = $1 } END { exit bad || !NR }') || { echo "FAILED, run $n: paused mid-mix, its timeline went back: $mx_tr"; exit 1; }
 echo "   paused mid-mix: $(sed -n '/^do pause/,$p' "$T/log" | grep -m1 '^do look' | sed -E 's/.*(playing [a-z]+ \| t [0-9.]+ \/ [0-9.]+).*/\1/')"
+# YouTube resting after a refusal of a while ago (kept from the run before), though it answers what's asked: the next isn't looked for
+# 45 s ahead, but once, as this one's about to end — 20 s —, and the two still cross; Autoplay's next the same way
+mx_rest() { # mx_rest: the profile's YouTube rest, ten minutes from now
+    python - "$T/p/store.json" <<'PY'
+import json, sys, time
+p = sys.argv[1]; s = json.load(open(p, encoding="utf-8")); now = int(time.time())
+s["netherflow.ytpace"] = {"asked": [], "took": 0, "until": now + 600, "last": now - 60, "times": 1}
+json.dump(s, open(p, "w", encoding="utf-8"))
+PY
+}
+mx_late() { # mx_late <the song going out>: its next readied with 20 s of it left, not looked for before
+    local at
+    grep -q "^mix next wouldn't load" "$T/log" && { echo "FAILED, run $n: in YouTube's rest the next was looked for early"; grep -E "^(mix|radio)" "$T/log"; exit 1; }
+    at=$(sed '/^mix readied /q' "$T/log" | grep "^do look -> $1 |" | tail -1 | sed -E 's/.*\| t ([0-9.]+) \/.*/\1/')
+    awk -v t="$at" 'BEGIN { exit !(t != "" && t + 0 >= 79 && t + 0 < 90) }' || { echo "FAILED, run $n: in YouTube's rest $1's next was readied at ${at:-no} s of its 100"; grep -E "^(play|stream|mix|radio|do look)" "$T/log" | tail -40; exit 1; }
+}
+rm -rf "$T/p"; go "$mx_list" 9 'play Crystal Clear'
+mx_rest; go "look,list:0,look,playall,look,look,look,look,seek:0.75,rest:4,$mx_looks${mx_looks:0:120}look" 38 \
+    'mix readied Crystal Garden | itag 251 | fade 8' 'mix begins Crystal Garden' 'play Crystal Garden' 'mix done'
+mx_late "Crystal Clear"; mx_overlap "Crystal Clear" rest
+rm -rf "$T/p"; go "look,set:Autoplay=Off" 2
+mx_rest; go "look,set:Autoplay=On,search,type:crystal,look,look,look,look,result:0,look,look,look,look,seek:0.75,rest:4,$mx_looks${mx_looks:0:120}look" 38 \
+    'radio none yet | YouTube is limiting your connection' 'radio from Crystal Clear | added' 'mix readied ' 'mix begins ' 'mix done'
+mx_late "Crystal Clear"; mx_overlap "Crystal Clear" rest
 rm -rf "$T/p" && mv "$T/p.all" "$T/p"

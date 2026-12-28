@@ -13,13 +13,42 @@ grep -q "scroll [1-9][0-9]* | tab privacy | text -" "$T/log" || { echo "FAILED: 
 # "Before you press play" (--agreement: as at a first start, a profile of its own): over everything, and a found song's
 # sound not asked for till it's agreed to — the agreement is there again at the next start
 NET="$NET0 --agreement --profile $T/pa"
+LYR='lrclib\.net|music\.163\.com|lyrics\.kugou\.com|raw\.githubusercontent\.com'
 go "look,find:crystal,look,look,look,result:0,look,look,look" 4 'agreement up | box on | counted - | waiting true'
-! grep -q "^stream " "$T/log" && ! grep -q "/player" "$T/net.log" || { echo "FAILED: a found song's sound was asked for before the agreement"; cat "$T/net.log"; exit 1; }
+! grep -q "^stream " "$T/log" && ! grep -qE "/player|$LYR" "$T/net.log" || { echo "FAILED: a found song's sound or lyrics were asked for before the agreement"; cat "$T/net.log"; exit 1; }
+# a live station's neither: its directory isn't told it plays, nor its host asked
+go "stations,look,look,look,showtop:0,look,look,showep:0,look,look,look" 6 'agreement up | box on | counted - | waiting true'
+! grep -qE '/json/url/|/live/' "$T/net.log" || { echo "FAILED: a station was asked for before the agreement"; cat "$T/net.log"; exit 1; }
 # agreed to with Count me once unticked: the song's sound asked for, nothing counted, the box kept unticked; a second
 # start doesn't ask again
 go "look,find:crystal,look,look,look,result:0,look,look,countbox,agree,look,look,look,look,look,look" 6.5 'agreement up | box on' \
-    'agreement agreed | box off | counted no | waiting false' 'stream Crystal Clear'
+    'agreement agreed | box off | counted no | waiting false' 'stream Crystal Clear' 'lyrics Crystal Clear | word-synced lyrics'
 go "look" 1.5 'agreement agreed | box off | counted no'
+# newer terms: songs saved here play at a media key under their sheet, one after the other, and nobody's asked for a thing
+# meanwhile (GitHub, for the app's own new version, aside): not the next one's lyrics, a pasted list's links left, the artists
+# followed (30 s in), the music video behind Extreme lyrics, Autoplay's next — once they're agreed to, it all comes
+left() { # left <presses> <seconds>: as go, the app as people have it (no pretend songs): the song left from last time on the stage
+    n=$((n + 1))
+    rm -f "$T/log"
+    timeout 180 "$EXE" --offscreen --mute --size 1280x800 --log "$T/log" $NET --do "$1" --quit "$2" || { echo "FAILED, run $n: the app stopped answering or fell over ($1)"; tail -n 20 "$T/log"; exit 1; }
+    echo "ok $n: $1"
+}
+left "set:Autoplay=Off,import:https://open.spotify.com/track/crystalclear0000000000 https://open.spotify.com/track/nosuchsong000000000000 https://youtu.be/vid00001003,rest:5,list:0,look,saveall,look,nolyrics,rest:4,playall,rest:2,look" 14
+grep -qF 'saved 2 | ' "$T/log" && grep -qF '1 more tried again in a while' "$T/log" || { echo "FAILED, run $n: the two songs weren't saved, or no link was left"; grep -E "   saved|bridge said" "$T/log" | tail -n 4; exit 1; }
+sed -i 's/"netherflow.terms":"[^"]*"/"netherflow.terms":"2026-01-01","netherflow.kinetic":"On","netherflow.follows":[{"id":1001,"name":"The Testers","seen":"2019-01-01T00:00:00Z"}]/; s/"netherflow.autoplay":"Off"/"netherflow.autoplay":"On"/' "$T/pa/store.json"
+rm -f "$T/net.log"
+left "look,mediakey:play,look,look,seek:0.85,rest:28,look" 33
+grep '^do look' "$T/log" | tail -n 1 | grep -q 'Glass Harbour | playing true' && grep -qF 'agreement up' "$T/log" || { echo "FAILED, run $n: the saved songs didn't play under the new terms' sheet"; grep -E "^(do look|   about)" "$T/log" | tail -n 4; exit 1; }
+! grep -v ' api\.github\.com/' "$T/net.log" 2>/dev/null || { echo "FAILED, run $n: that was asked for before the new terms were agreed to"; exit 1; }
+# (that song first in its list now, the other after it: Next, and it's the list's last — the first's lyrics saved with it, not
+# to be seen any more then)
+echo '{"raw":"[00:00.10] Saved with it\n[03:00.00] To its end","yrc":"","guide":"","kind":"synced lyrics","src":"Saved","extra":""}' > "$T/pa/saved/yt_3Avid00001003.lyrics"
+left "look,mediakey:play,look,look,mediakey:nexttrack,look,look,look,look,agree,look,look,look,look,look,look,look" 9
+grep -q '^   lyrics Glass Harbour | synced lyrics | lines 2' "$T/log" && ! grep -q '^   lyrics Crystal Clear | synced lyrics | lines 2' "$T/log" && grep -q '^   lyrics Crystal Clear | word-synced lyrics' "$T/log" || { echo "FAILED, run $n: the lyrics under the sheet, or once it's agreed to, aren't the song's own"; grep "^   lyrics [GC]" "$T/log" | cut -c1-120; exit 1; }
+grep -q 'radio from Crystal Clear | added' "$T/log" || { echo "FAILED, run $n: Autoplay's next wasn't looked for once they were agreed to"; grep "   radio" "$T/log" | tail -n 3; exit 1; }
+for h in lrclib.net open.spotify.com; do
+    grep -qF " $h/" "$T/net.log" || { echo "FAILED, run $n: $h wasn't asked once they were agreed to"; cut -c1-120 "$T/net.log"; exit 1; }
+done
 # agreed to with it ticked (a new profile): the install counted, kept so
 NET="$NET0 --agreement --profile $T/pb"
 go "agree,look,look,look,look" 3 'about counted true' 'agreement agreed | box on | counted 1'

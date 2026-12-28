@@ -1055,9 +1055,9 @@ impl App {
     /// for the songs new in it since it was last read (one taken out here stays out: bridge_fill). And every song still
     /// waiting looked up.
     // ponytail: not when the connection comes back (the page's 'online'): the next hour's pass
-    fn bridge_auto(&mut self) {
-        if !net::on() {
-            return;
+    pub(crate) fn bridge_auto(&mut self) {
+        if !net::on() || !self.about_agreed() {
+            return; // (the terms agreed to: about.rs begins it)
         }
         self.bridge.done.clear();
         self.bridge_next();
@@ -1318,7 +1318,7 @@ impl App {
     // two at a time, a song starting first: what's on the screen or next, then whatever finds the most of all the others
     // (many.rs) — as often as YouTube lets them (net.rs)
     fn bridge_match(&mut self) {
-        if !net::on() {
+        if !net::on() || !self.about_agreed() {
             return;
         }
         // (a list just in goes to the lookups at once, also while they wait for their hour: a song the library has already
@@ -1411,6 +1411,9 @@ impl App {
     fn bridge_prep(&mut self) {
         if self.bridge.prep_live || !net::on() {
             return;
+        }
+        if !self.about_agreed() {
+            return self.bridge_wake(self.t + 5.); // (once the terms are agreed to)
         }
         if crate::phone::metered() {
             return self.bridge_wake(self.t + 60.); // (a phone's: on Wi-Fi alone)

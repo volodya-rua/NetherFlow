@@ -443,6 +443,9 @@ fn audius_file(url: &str) -> Option<std::sync::Arc<Coming>> {
     if let Some(l) = last.as_ref().filter(|l| l.0 == url) {
         return Some(l.1.clone());
     }
+    if !net::refused_for(url).is_zero() {
+        return None; // (its host said when to come back: not asked, and nothing held against the song)
+    }
     let coming = Arc::new(Coming::default());
     *last = Some((url.to_string(), coming.clone()));
     let (url, c) = (url.to_string(), coming.clone());
@@ -886,13 +889,13 @@ fn gave_up(url: &str) -> bool {
 }
 
 // addresses whose host said "too many requests" (429): none asked again for ten minutes, by whoever wants it — asking on
-// makes it worse
+// makes it worse —, nor any other of that host's as long as it said, or, by what nobody's waiting for, while it rests (net.rs)
 static ENOUGH: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
 fn enough(url: &str) -> bool {
     let mut e = ENOUGH.lock().unwrap();
     e.retain(|e| e.1.elapsed() < Duration::from_secs(600));
-    e.iter().any(|e| e.0 == url)
+    e.iter().any(|e| e.0 == url) || !net::refused_for(url).is_zero()
 }
 
 /// Whether the stream at this address of the door's is one of those: its song's waited for, not skipped (main.rs).
@@ -1126,6 +1129,12 @@ pub(crate) fn video_part(url: &str, from: u64, to: u64, tee: Tee) -> Result<(u16
 // its address stays the same, where a song's is found anew: enough would keep it from playing
 fn through(s: &mut TcpStream, url: &str, mime: &str, range: Range, live: bool, n: u64) -> std::io::Result<()> {
     static MANY: Mutex<Option<(String, Instant, bool)>> = Mutex::new(None); // (the last address refused, when, and whether twice)
+    // (its host said when to come back: waited for here if that's a few seconds, else not asked before)
+    let left = net::refused_for(url);
+    if left > Duration::from_secs(5) {
+        return reply(s, 404);
+    }
+    std::thread::sleep(left);
     let had = MANY.lock().unwrap().clone().filter(|m| m.0 == url && m.1.elapsed() < Duration::from_secs(5));
     if let Some((_, at, twice)) = &had {
         if !twice {
@@ -1144,7 +1153,7 @@ fn through(s: &mut TcpStream, url: &str, mime: &str, range: Range, live: bool, n
             (code, head, body)
         }
         Ok((429, ..)) => {
-            *MANY.lock().unwrap() = Some((url.to_string(), Instant::now(), had.is_some()));
+            *MANY.lock().unwrap() = Some((url.to_string(), Instant::now(), had.is_some() && net::refused_for(url).is_zero()));
             return reply(s, 404);
         }
         Ok((403 | 404 | 410, ..)) => return reply(s, 404),

@@ -1016,7 +1016,7 @@ impl App {
     // a song whose style isn't known, nor being looked up, and can be
     fn style_unasked(&self, t: &Track) -> bool {
         let known = !self.style_of(t).is_empty() || self.eq.styles.contains_key(&t.id) || self.eq.songs.contains_key(&t.id) || self.eq.asking == t.id;
-        !(known || t.id.starts_with("demo:") || t.id.starts_with("rd:") || !t.ep.is_empty() || t.title.trim().is_empty() || (t.src.is_empty() && !crate::net::on()))
+        self.about_agreed() && !(known || t.id.starts_with("demo:") || t.id.starts_with("rd:") || !t.ep.is_empty() || t.title.trim().is_empty() || (t.src.is_empty() && !crate::net::on()))
     }
 
     /// By style's word on the song playing, on a line of its own under its row's (so the row keeps its height as the

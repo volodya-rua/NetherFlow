@@ -463,7 +463,8 @@ fn waiting(why: &str, then: &str, secs: u32) -> String {
         w if uploads::no_answer(w) => "no answer yet",
         _ => "it wouldn't load",
     };
-    format!("◌ {what}: {then} in {secs}{}", if phone::on() { "\u{a0}s" } else { " s" }) // (never its "s" on a line alone)
+    let (n, unit) = if secs > 90 { (secs.div_ceil(60), "min") } else { (secs, "s") };
+    format!("◌ {what}: {then} in {n}{}{unit}", if phone::on() { "\u{a0}" } else { " " }) // (never its "s" on a line alone)
 }
 
 #[cfg_attr(target_os = "android", allow(dead_code))]
@@ -1626,13 +1627,16 @@ impl App {
             return; // (a guest's own pick in Listen together: sent to the session instead — people/together.rs)
         }
         self.radio.let_go(); // (a song waited for till now, this one or another, doesn't start by itself later)
-        (self.tries, self.tried) = (0, f64::NEG_INFINITY);
+        (self.tries, self.tried) = (0, if t.ep.is_empty() { f64::NEG_INFINITY } else { at }); // (an episode's address stays the same)
         self.sync_for(""); // (the bar's Sync: the song's own once its upload is known — lyrics.rs)
         // (playing before it's loaded: a stream ready at once — its start kept, or found ahead — is given to the engine
         // right in load_song, paused if this was still false: Play on the song left from last time stayed at 0.2 s, its
         // lyrics on their intro — 12 Dec)
         self.playing = true;
         self.load_song(&t, at);
+        if !t.ep.is_empty() {
+            self.tried = self.eng.p[0].now(); // (one heard before: from where it was left — shows.rs)
+        }
         self.parts_song(&t, at);
         // (Windows' media box: the song's name and cover — not in the tests)
         self.eng.send(json!({ "op": "meta", "title": t.title, "artist": t.artist, "album": t.album, "art": if t.art.is_empty() { String::new() } else { search::art_url(&t.art, 600) } }));
@@ -1678,6 +1682,13 @@ impl App {
             self.status.clear();
             return self.eng.play_src(0, &src, at);
         }
+        // (nothing streams before "Before you press play" is agreed to: about.rs asks for it then — an episode saved here isn't
+        // streamed)
+        if (t.ep.is_empty() || self.saved_file(t).is_none()) && self.about_wait() {
+            self.eng.hold(0, at);
+            self.status = "● loading".into();
+            return;
+        }
         if t.id.starts_with("rd:") {
             return self.station_load(t); // (a live station: its address asked for as it starts — stations.rs)
         }
@@ -1691,9 +1702,6 @@ impl App {
         }
         self.eng.hold(0, at);
         self.status = "● loading".into();
-        if self.about_wait() {
-            return; // (nothing streams before "Before you press play" is agreed to: about.rs asks for it then)
-        }
         let (tx, ctx, id, door, song) = (self.tx.clone(), self.ctx.clone(), self.load, self.door, t.clone());
         let known = self.uploads.get(&t.id).cloned().unwrap_or_default();
         let q = self.quality();
@@ -1768,7 +1776,7 @@ impl App {
         };
         (self.playing, self.fs, self.status) = (false, None, status);
         #[cfg(target_os = "android")]
-        android::waits(self.radio_waiting(), at, self.clock().1);
+        android::waits(self.radio_waiting(), at, self.clock().1, self.casting());
     }
 
     // On to the next song from one that can't be had — the list's last: to what Autoplay finds after it
@@ -1792,7 +1800,7 @@ impl App {
             (self.fs, self.resume) = (None, Some(at));
             self.status.clear();
             #[cfg(target_os = "android")]
-            android::waits(false, at, self.clock().1);
+            android::waits(false, at, self.clock().1, self.casting());
         }
         !self.playing
     }
@@ -1832,7 +1840,9 @@ impl App {
     // No internet, and a song come up by itself (Next, Previous, a song's end) isn't saved here: on to the next one in the
     // list that is, said so (index.html: playTrack's offline look) — an episode plays its own way
     fn offline_skip(&mut self, t: Track) -> Track {
-        if !net::offline() || !t.src.is_empty() || !t.ep.is_empty() || self.saved.has(&t.id) {
+        // (under the terms' sheet the system's word is enough: nobody may be asked to see whether it's wrong)
+        let off = net::offline() || !self.about_agreed() && !net::online();
+        if !off || !t.src.is_empty() || !t.ep.is_empty() || self.saved.has(&t.id) {
             return t;
         }
         let Some(s) = self.saved_ahead().and_then(|i| self.pl.play_at(i)) else { return t };
@@ -1950,8 +1960,14 @@ impl App {
         }
         match self.resume {
             Some(_) => self.resume = Some(t),
-            None => self.eng.seek(0, t),
+            None => self.move_to(t),
         }
+    }
+
+    // the song's sound moved — back past where it last broke off: what it gives from there counts (radio.rs: radio_tick)
+    fn move_to(&mut self, t: f64) {
+        self.radio.from = self.radio.from.min(t);
+        self.eng.seek(0, t);
     }
 
     /// What YouTube was asked lately, and whether it refused, kept between runs (as a lookup goes too, bridge.rs — net.rs:
@@ -2226,7 +2242,7 @@ impl App {
                             self.tg_hold(); // (a guest's own Pause: the session doesn't start it once it's found)
                         }
                         #[cfg(target_os = "android")]
-                        android::waits(self.playing, t, self.clock().1);
+                        android::waits(self.playing, t, self.clock().1, self.casting());
                     }
                     self.keep(false);
                 }
@@ -2247,7 +2263,7 @@ impl App {
             Act::Skip(by) => self.seek(t + by),
             Act::SeekTo(f) => match self.resume {
                 Some(_) => self.resume = Some(f * d),
-                None => self.eng.seek(0, (f * d).min((d - 0.05).max(0.))), // (the timeline: anywhere, its very end too)
+                None => self.move_to((f * d).min((d - 0.05).max(0.))), // (the timeline: anywhere, its very end too)
             },
             Act::Shuffle => {
                 let on = !self.pl.shuffle;
@@ -2752,6 +2768,7 @@ impl App {
 // where the app calls each ----------
 impl App {
     fn parts_start(&mut self) {
+        self.about_start(); // (first: whether the terms are agreed to, which the others ask)
         self.lyrics_start();
         self.roman_start();
         self.saved_start();
@@ -2760,7 +2777,6 @@ impl App {
         self.radio_start();
         self.explore_start();
         self.bridge_start();
-        self.about_start();
         self.shows_start();
         self.stats_start();
         self.edges_start();
@@ -3087,9 +3103,14 @@ impl eframe::App for App {
                     let at = self.clock().0;
                     flow::forget(&vid);
                     match self.pl.current.clone() {
-                        Some(c) if at > self.tried + 1. => {
+                        // (a live station's line broke off: as its end is)
+                        Some(c) if c.id.starts_with("rd:") && at > 1. => self.song_failed("network: the station broke off"),
+                        // (an episode or a station that gave nothing: its host silent, it isn't asked twice at once)
+                        Some(c) if at > self.tried + 1. || !c.ep.is_empty() && self.tries == 0 && !stream::failing() => {
                             (self.tries, self.tried) = (self.tries + 1, at);
+                            self.radio.alone = true;
                             self.load_song(&c, at);
+                            self.radio.alone = false;
                             if !self.playing {
                                 self.eng.play(0, false); // (paused: an episode, or a copy saved since, starts at once)
                             }
@@ -3099,6 +3120,12 @@ impl eframe::App for App {
                         _ if !vid.is_empty() && (net::limited_playing() || stream::limited(&url)) => self.song_failed(uploads::REFUSED),
                         // (its host silent or failing: the line, not the song — kept too)
                         _ if stream::failing() => self.song_failed("network: its stream broke off"),
+                        // (an episode's or a station's said when to come back: kept till then, unless the next one's saved here, or
+                        // its host can be asked now)
+                        Some(c) if !c.ep.is_empty() && stream::limited(&url) && ahead::next_of(&mut self.pl).is_none_or(|n| self.saved_file(&n).is_none() && !net::refused_for(&n.ep).is_zero()) => {
+                            self.radio.told = stream::source(&url).map_or(0, |u| net::refused_for(&u).as_secs() as u32 + 1);
+                            self.song_failed("network: its stream broke off");
+                        }
                         _ => self.song_failed("wouldn't load"), // (the page's word for it: playerError's songFailed)
                     }
                 }

@@ -34,9 +34,12 @@ grep -F '   episode "Stand-in Pop"' "$T/log" | tail -1 | grep -q 'kept -' || { e
 # A station whose line breaks off (radio-cut beside the port file: each of its streams ends after 2 s): waited for, said so,
 # and it plays on by itself (28 Dec: it went silent, and Play did nothing)
 echo 2 > "$T/radio-cut"
+listens=$(grep -c '/json/url/st-0005' "$T/net.log")
 (for i in $(seq 1 150); do grep -q 'no answer yet: trying again in' "$T/log" 2>/dev/null && break; sleep 0.2; done; rm -f "$T/radio-cut") &
 go "stations,look,look,look,showtop:0,look,look,showep:0$LOOKS$LOOKS$LOOKS$LOOKS$LOOKS,look" 19 'failed Stand-in Pop | network: the station broke off' 'status ◌ no answer yet: trying again in 3 s'
 rm -f "$T/radio-cut"
 grep '^do look' "$T/log" | tail -1 | grep -q 'Stand-in Pop | playing true' || { echo "FAILED, run $n: the station didn't come back"; grep -E "^(do |failed|   (episode|status))" "$T/log" | tail -n 30; exit 1; }
+# (one listen, however often its line broke off: its directory isn't asked for its address again)
+[ "$(grep -c '/json/url/st-0005' "$T/net.log")" = $((listens + 1)) ] || { echo "FAILED, run $n: the station's directory was asked $(($(grep -c '/json/url/st-0005' "$T/net.log") - listens)) times for one listen"; exit 1; }
 # (started again) kept: Your stations has it
 go "stations,look,look" 3 'shows Radio | find "" | found - | mine 1 | new - | top 4'

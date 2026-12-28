@@ -516,6 +516,9 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(self.follow.next - self.t)); // (on time, even with nothing moving)
             return;
         }
+        if !self.about_agreed() {
+            return; // (looked for as the terms are agreed to)
+        }
         self.follow.next = if self.follow.next < 12. * HOUR { 12. * HOUR } else { self.follow.next + 12. * HOUR };
         self.follow_look();
     }

@@ -96,6 +96,14 @@ def low(s):
 
 def route(h, me, host, path, q, sent, body):
     if host == "lrclib.net":
+        # (lrc-no beside the port file: it says no — "503", or "429 2": too many requests, to come back in 2 s)
+        # ("400 crystal clear": that song alone, as it answers one over an hour long)
+        code, _, after = me.knob("lrc-no", str).partition(" ")
+        if code == "400":
+            if path == "/api/get" and low(q.get("track_name")) == after:
+                return h.answer(400, json.dumps({"message": "duration: must be between 1 and 3600", "name": "ValidationError", "statusCode": 400})) or True
+        elif code:
+            return h.answer(int(code), "", "text/plain", [("Retry-After", after)] if after else ()) or True
         if path == "/api/get":
             key = low(q.get("track_name"))
             if key in TITLES and low(q.get("artist_name")) == low(ARTIST) and abs(TITLES[key][1] - float(q.get("duration") or 0)) <= 2:

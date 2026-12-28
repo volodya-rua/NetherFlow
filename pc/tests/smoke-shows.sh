@@ -41,6 +41,18 @@ got_to "Episode 12: Endings" 6
 echo 2 > "$T/ep-429"
 go "podcasts,look,showfind:made-up,look,look,showfound:0,look,look,showep:3,look,wait:Episode 8: ,rest:4,podcasts,showfind:made-up,look,look,showfound:0,look,look,showep:3$LOOKS,pause,look" 21 "failed Episode 9: Neighbours | wouldn't load" 'status ◆ podcast | from Some(Podcasts)'
 got_to "Episode 9: Neighbours" 3
+# (…one whose host says to come back in ten minutes: in New episodes, a list of several shows, on to the next show's at once)
+echo "3 600" > "$T/ep-429"
+go "podcasts,showfind:stand-in,look,look,showfound:0,look,look,showfollow,look,back,look,look,shownew:1,rest:3,look,look" 10 \
+    "failed Episode 12: Endings | wouldn't load" 'episode Episode 4: What the river said | podcast | from 0' 'status ◆ podcast'
+got_to "Episode 4: What the river said" 1
+# (the last of its list, its host asking for eight seconds: asked again as they're over, not before)
+echo "4 8" > "$T/ep-429"
+go "podcasts,showfind:made-up,look,look,showfound:0,look,look,showep:11,rest:4,look,rest:9,look,look" 20 \
+    'failed Episode 1: Beginnings | network: its stream broke off' 'no answer yet: trying again in 8 s' 'status ◆ podcast'
+got_to "Episode 1: Beginnings" 1
+[ "$(grep -c '^GET media.standin.example/made-up-show/1.mp3' "$T/net.log")" -lt 6 ] || { echo "FAILED, run $n: a host that said when to come back was asked before"; grep -c "made-up-show/1.mp3" "$T/net.log"; exit 1; }
+rm -f "$T/ep-429"
 # Audiobooks: a book found, its chapters in order, the first played and paused — the book is in Your books now
 go "audiobooks,look,showfind:voyage,look,look,showfound:0,look,look,showep:0$LOOKS,pause,look,look,look" 13 \
     'shows Audiobooks | find "voyage" | found 1 | mine 0 | new - | top 3' 'audiobook "The Made-up Voyage" | chapters 6 | go Start listening (1) | in your books false' \

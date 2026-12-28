@@ -83,7 +83,7 @@ impl<T: Clone> Asked<T> {
         let had = || self.0.lock().unwrap().get(k).cloned();
         had().map_or_else(
             || {
-                self.1.ask(k, || {
+                self.1.ask_for(5, k, || {
                     if let Some(x) = had() {
                         return Ok(x);
                     }
@@ -146,13 +146,29 @@ enum Fail {
     Offline,
 }
 
+/// The open lyrics database's own address.
+pub const LRCLIB: &str = "https://lrclib.net/";
+
+/// Whether a word-timing site is left alone just now, after it said no: nothing from it says nothing.
+pub fn words_rest() -> bool {
+    ["https://music.163.com/", "https://lyrics.kugou.com/"].iter().any(|u| !net::refused_for(u).is_zero())
+}
+
 // The database's answer to one question (search: its finds; get: the one, or none). Busy — it says "retry in a moment",
 // or an error page — asked again five times, a little later each time (jittered); still busy, or the next try past
-// `until` (a song's lookups share one): Busy. The request itself failing: Offline, at once.
+// `until` (a song's lookups share one: a row's, over at once): Busy. The request itself failing: Offline, at once.
 fn lrclib(path: &str, q: &[(&str, &str)], until: Instant) -> Result<Vec<Hit>, Fail> {
-    let url = format!("https://lrclib.net/api/{path}?{}", net::query(q));
+    let url = format!("{LRCLIB}api/{path}?{}", net::query(q));
     let mut k = 0u64;
     loop {
+        // (it said when to come back, or rests from what nobody's waiting for: not asked before)
+        let left = net::refused_for(&url);
+        if !left.is_zero() {
+            if Instant::now() + left > until {
+                return Err(Fail::Busy);
+            }
+            std::thread::sleep(left);
+        }
         if k > 0 {
             let jitter = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() % 400) as u64;
             let pause = Duration::from_millis(350 * k + jitter);
@@ -162,7 +178,7 @@ fn lrclib(path: &str, q: &[(&str, &str)], until: Instant) -> Result<Vec<Hit>, Fa
             std::thread::sleep(pause);
         }
         k += 1;
-        let text = net::get(&url, &[]).map_err(|_| Fail::Offline)?;
+        let text = net::get(&url, &[]).map_err(|e| if e.starts_with("HTTP ") { Fail::Busy } else { Fail::Offline })?;
         let j: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if path == "search" {
             if let Some(a) = j.as_array() {
@@ -171,8 +187,13 @@ fn lrclib(path: &str, q: &[(&str, &str)], until: Instant) -> Result<Vec<Hit>, Fa
         } else if j["id"].is_number() {
             return Ok(Some(hit_of(&j)).filter(real).into_iter().collect());
         }
-        if j["statusCode"] == 404 || j["name"] == "TrackNotFound" {
+        // (400: a question it doesn't take — a song over an hour long —, not a site that's busy)
+        if matches!(j["statusCode"].as_u64(), Some(400 | 404)) || j["name"] == "TrackNotFound" {
             return Ok(Vec::new());
+        }
+        // (a row's: no other row asks it either, for a minute — twice as long each time; a refusal rests by its own: net.rs)
+        if net::unwaited() && Instant::now() > until && net::refused_for(&url).is_zero() {
+            net::said_no(net::host(LRCLIB), None, 60);
         }
     }
 }
@@ -265,17 +286,18 @@ fn words_only(h: &Hit) -> Hit {
 
 /// The open lyrics database, by the song's name: synced lyrics at the song's length if it has them, else its words.
 /// alts: other ways its name may be written (tried when it isn't found by its own). A network failure: kind 'lyrics
-/// offline'; the database busy throughout (15 s for all of a song's questions): 'lyrics busy'. Asked once a run (Asked).
-pub fn by_name(artist: &str, title: &str, dur: f64, alts: &[String]) -> Found {
+/// offline'; the database busy throughout (`secs` for all of a song's questions; 0: each asked once): 'lyrics busy'. Asked
+/// once a run (Asked).
+pub fn by_name(artist: &str, title: &str, dur: f64, alts: &[String], secs: u64) -> Found {
     static ASKED: LazyLock<Asked<(Found, Vec<String>)>> = LazyLock::new(Default::default); // (with the other names it was looked for by: none when its own did)
     const BUSY: &str = "lyrics busy";
-    let now = || by_name_now(artist, title, dur, alts).map_err(|e| if matches!(e, Fail::Busy) { BUSY } else { "lyrics offline" }.to_string());
+    let now = || by_name_now(artist, title, dur, alts, secs).map_err(|e| if matches!(e, Fail::Busy) { BUSY } else { "lyrics offline" }.to_string());
     let r = ASKED.ask(&format!("{artist}\n{title}\n{dur}"), now).and_then(|x| if x.1.is_empty() || x.1 == alts { Ok(x) } else { now() });
     r.map_or_else(|e| Found::none(if e == BUSY { BUSY } else { "lyrics offline" }), |x| x.0)
 }
 
-fn by_name_now(artist: &str, title: &str, dur: f64, alts: &[String]) -> Result<(Found, Vec<String>), Fail> {
-    let until = Instant::now() + Duration::from_secs(15);
+fn by_name_now(artist: &str, title: &str, dur: f64, alts: &[String], secs: u64) -> Result<(Found, Vec<String>), Fail> {
+    let until = Instant::now() + Duration::from_secs(secs);
     let who = search::first_artist(artist).trim().to_string();
     // Is a find this song? Only if it has the song's name and one of its artists' names — or, under some other name, its
     // very length. Never just any song the search came up with: that's how another song's lyrics end up on this one.
@@ -370,6 +392,9 @@ fn by_name_now(artist: &str, title: &str, dur: f64, alts: &[String]) -> Result<(
 // ---------- word timing: two public lyric services, and the AMLL TTML DB ----------
 
 fn json(url: &str, headers: &[(&str, &str)]) -> Option<Value> {
+    if !net::refused_for(url).is_zero() {
+        return None; // (it said when to come back)
+    }
     serde_json::from_str(&net::get(url, headers).ok()?).ok()
 }
 
@@ -531,7 +556,7 @@ fn ttml_words(p: roxmltree::Node) -> String {
 // and backing vocals (ttml_to_yrc).
 fn amll(id: u64) -> (String, String) {
     let url = format!("https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/{id}.ttml");
-    let Ok(t) = net::get(&url, &[("User-Agent", net::UA)]) else { return Default::default() };
+    let t = if net::refused_for(&url).is_zero() { net::get(&url, &[("User-Agent", net::UA)]).unwrap_or_default() } else { String::new() };
     let (yrc, extra) = if t.len() <= 1_000_000 { ttml_to_yrc(&t) } else { Default::default() }; // (an outside file: its size capped)
     let lines: Vec<&str> = yrc.split('\n').filter(|l| !l.is_empty()).collect();
     let many = lines.iter().filter(|l| timed_parts(l, b'(', b')').len() > 1).count();
@@ -601,6 +626,9 @@ fn apart<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Receiver<
 pub fn words(artist: &str, title: &str, dur: f64, spare: &Arc<AtomicBool>) -> Option<Timed> {
     static ASKED: LazyLock<Asked<Timed>> = LazyLock::new(Default::default);
     let dur = dur.round();
+    if words_rest() {
+        return words_now(artist, title, dur, spare); // (one of them not asked just now: not the run's answer)
+    }
     ASKED.ask(&format!("{artist}\n{title}\n{dur}"), || words_now(artist, title, dur, spare).ok_or_else(String::new)).ok()
 }
 

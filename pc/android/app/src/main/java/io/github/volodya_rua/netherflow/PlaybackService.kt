@@ -51,6 +51,7 @@ class PlaybackService : MediaBrowserService() {
         @Volatile private var fresh = false // (another song named since the engine last spoke)
         @Volatile private var again = 0L // (when a wait was said with the broken song's last seconds still sounding)
         @Volatile private var asleep = false // (the wait's for the internet: the phone may sleep till it's back)
+        @Volatile private var tv = false // (a TV plays it: nothing sounds here)
         private val gone = Runnable { waiting = false; status = 0; running?.show() }
         @Volatile private var sung = "" // (the line being sung: Settings › Lyrics on the lock screen)
         @Volatile private var asked: String? = null // (what a car asked for with the app closed: it opened itself for it)
@@ -61,7 +62,9 @@ class PlaybackService : MediaBrowserService() {
 
         // (Core.fromRust: "meta" its JSON, "state" "status t d" — "1 t d stays": paused in the wait, main.rs's stay;
         // "1 t d waits": nothing sounds, the song will be tried again by itself, its song_failed — "1 t d offline": once the
-        // internet's back: the app itself lets go after an hour and a half, radio_tick, so the service stays a little longer)
+        // internet's back: the app itself lets go after an hour and a half, radio_tick, so the service stays a little longer;
+        // "2 t d tv": a TV plays it, cast.rs — the engine, empty meanwhile, isn't heeded till another word comes; "tv" after
+        // another word: that wait is the TV's)
         fun meta(ctx: Context, json: String) {
             val j = JSONObject(json)
             val first = j.optString("first")
@@ -85,11 +88,14 @@ class PlaybackService : MediaBrowserService() {
             val v = s.split(' ')
             val now = android.os.SystemClock.elapsedRealtime()
             val (s2, t2, d2) = Triple(v.getOrNull(0)?.toIntOrNull() ?: 0, v.getOrNull(1)?.toDoubleOrNull() ?: 0.0, v.getOrNull(2)?.toDoubleOrNull() ?: 0.0)
-            work.removeCallbacks(gone)
             val word = v.getOrNull(3)
+            if (word == null && tv) return
+            val there = word == "tv" || v.getOrNull(4) == "tv"
+            val same = tv == there; tv = there
+            work.removeCallbacks(gone)
             // (said with the song's last two seconds still sounding: the engine's word as they end isn't the wait's end)
             val said = word == "waits" || word == "offline"
-            if (word != null) again = if (said && status == 2 && !waiting) now else 0L
+            if (word != null) again = if (said && same && status == 2 && !waiting) now else 0L
             if (word != null || s2 == 2) asleep = word == "offline"
             val waits = said || word == null && s2 == 1 && now - again < 3000
             stayed = word == "stays"
@@ -108,7 +114,7 @@ class PlaybackService : MediaBrowserService() {
             // (said once a second: where the phone would have it by itself, nothing's to be made again — but while Android
             // hasn't let it be the one that sounds, in a call say: asked again)
             val r = running
-            if (!waited && r != null && r.started && (r.focused || s2 != 2) && s2 == status && d2 == d && kotlin.math.abs(t2 - t - (if (status == 2) (now - told) / 1000.0 else 0.0)) < 1.0) {
+            if (!waited && same && r != null && r.started && (r.focused || tv || s2 != 2) && s2 == status && d2 == d && kotlin.math.abs(t2 - t - (if (status == 2) (now - told) / 1000.0 else 0.0)) < 1.0) {
                 if (s2 == 2) r.hold(true) // (the wake lock's half hour starts over: one long song or episode outlasted it)
                 return
             }
@@ -190,11 +196,14 @@ class PlaybackService : MediaBrowserService() {
 
     // While a song plays, the phone's processor and Wi-Fi kept awake: asleep with the screen off, a stream that stalled had
     // nothing to pick it up. Let go the moment it's paused; the processor's for half an hour at most each time (told again
-    // at every song), should a "playing" never be taken back.
+    // at every song), should a "playing" never be taken back — the Wi-Fi's with it.
     private val cpu by lazy { getSystemService(android.os.PowerManager::class.java).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "NetherFlow:playing").apply { setReferenceCounted(false) } }
     @Suppress("DEPRECATION")
     private val wifi by lazy { applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)?.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "NetherFlow:playing")?.apply { setReferenceCounted(false) } }
+    private val rest = Runnable { hold(false) }
     private fun hold(on: Boolean) {
+        work.removeCallbacks(rest)
+        if (on) work.postDelayed(rest, 29 * 60_000L)
         try {
             if (on) { cpu.acquire(30 * 60 * 1000L); wifi?.acquire() } else { if (cpu.isHeld) cpu.release(); wifi?.let { if (it.isHeld) it.release() } }
         } catch (e: RuntimeException) { Log.w("NetherFlow", "awake: $e") } // (never a reason for the notification not to show)
@@ -283,19 +292,24 @@ class PlaybackService : MediaBrowserService() {
             .build())
         NowPlayingWidget.refresh(this)
         if (!started) return // (only looked at, by a car or the phone's controls: no notification, no sound of its own)
-        hold(playing && !asleep)
+        hold((playing || tv) && !asleep) // (paused on a TV too, for the lock's half hour: the phone asleep, the TV would be lost)
         // (asked for at every Play, not only when it's known to be gone: a phone may keep an app that lost it silent till it
         // asks anew; and again, once a second, while it isn't given. But not while our own pause is still on its way after
         // another app took it for good — half a second, or till the app is back from graphics that don't answer (android.rs,
         // watch) —: asked for then, it was taken straight back, and the other app fell silent)
-        if (playing && (!focused || !sounding) && android.os.SystemClock.elapsedRealtime() - lostAt > 25_000) {
+        // A TV's song sounds there, not here: another app's sound, a call or headphones pulled out are nothing to it.
+        val here = playing && !tv
+        // (a song a call paused is still to go on, there, as the call ends: the focus says when)
+        if (tv && playing) focusPaused = false
+        if (tv && focused && !focusPaused) { focused = false; audio.abandonAudioFocusRequest(focus) }
+        if (here && (!focused || !sounding) && android.os.SystemClock.elapsedRealtime() - lostAt > 25_000) {
             focused = true // (before it's asked: should another app take it at that moment, the listener's word stands)
             if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focused = false
         }
         if (!playing) lostAt = 0L // (that pause is through: a Play from here on is somebody's)
-        if (playing && !sounding) focusPaused = false // (played again before a short loss was over: nothing left to go on with then)
-        sounding = playing
-        val noisyWanted = playing || focusPaused // (headphones pulled out during a call count too)
+        if (here && !sounding) focusPaused = false // (played again before a short loss was over: nothing left to go on with then)
+        sounding = here
+        val noisyWanted = here || focusPaused // (headphones pulled out during a call count too)
         if (noisyWanted != noisyOn) {
             if (noisyWanted) registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), RECEIVER_EXPORTED) else unregisterReceiver(noisy)
             noisyOn = noisyWanted

@@ -165,6 +165,9 @@ pub fn audius_for(t: &Track) -> Option<Au> {
                 if let Some(a) = had {
                     return Ok(a);
                 }
+                if !net::refused_for("https://api.audius.co/").is_zero() {
+                    return Ok(None); // (not asked just now: nothing remembered of it)
+                }
                 let (first, name) = (search::first_artist(&t.artist).trim().to_string(), search::clean(&t.title));
                 let (tx, rx) = std::sync::mpsc::channel();
                 let q = format!("{first} {name}");
@@ -180,7 +183,12 @@ pub fn audius_for(t: &Track) -> Option<Au> {
             .flatten()
         }
     };
-    a.filter(|a| !audius_bad(&a.url))
+    a.filter(audius_can)
+}
+
+// (it hasn't failed in this run, nor said not to come back yet)
+fn audius_can(a: &Au) -> bool {
+    !audius_bad(&a.url) && net::refused_for(&a.url).is_zero()
 }
 
 // a song Audius is asked about: not one found on YouTube (that very upload plays it), and one with a name, an artist
@@ -197,13 +205,13 @@ pub fn audius_now(t: &Track) -> Result<Option<Au>, std::sync::mpsc::Receiver<Opt
     }
     let had = aus().lock().unwrap().had.get(&t.id).cloned();
     if let Some(a) = had {
-        return Ok(a.filter(|a| !audius_bad(&a.url)));
+        return Ok(a.filter(audius_can));
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let song = t.clone();
-    std::thread::spawn(move || {
+    std::thread::spawn(net::as_here(move || {
         let _ = tx.send(audius_for(&song));
-    });
+    }));
     Err(rx)
 }
 
@@ -397,8 +405,9 @@ impl App {
                 self.warm(&t);
             }
         }
-        // (the song's sound found, or a file of its own playing: half a second from then)
-        let here = self.pl.current.as_ref().is_some_and(|c| c.id == self.ahead.song);
+        // (the song's sound found, or a file of its own playing: half a second from then — for a guest in Listen together, whose
+        // next is the host's, once that's over)
+        let here = self.pl.current.as_ref().is_some_and(|c| c.id == self.ahead.song) && !self.tg_guest();
         if self.ahead.armed && here && (self.fs.is_some() || self.playing && self.clock().0 > 0.) {
             self.ahead.armed = false;
             self.ahead.due = Some(self.t + 0.5);
@@ -599,7 +608,7 @@ impl App {
     // is limiting the connection (its searches alone refused: a song whose upload is known still is), not a file or a
     // song saved on this device, nothing again for one found already
     fn look_ahead(&mut self, why: &str) {
-        if !self.may_ahead() {
+        if !self.may_ahead() || self.tg_guest() {
             return;
         }
         let Some(n) = next_of(&mut self.pl) else { return };

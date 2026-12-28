@@ -57,6 +57,11 @@ awk "BEGIN { exit !($far <= 0.5) }" || { echo "FAILED, run $n: a line timed $far
 ljgo p - "find:tide and tether,look,look,look,result:0,look,look,look,view,look,seek:0.3,look,look" 6.5 \
     'lyrics listen kept' 'line 3 "Counting all the stars along the line" | shows lines'
 ! grep -q "lyrics listen timing" "$T/log" || { echo "FAILED, run $n: lyrics timed before were timed again"; exit 1; }
+if [ ! -f "$vp_files/tiny/onnx/encoder_model_int8.onnx" ]; then
+    echo "left-j: voice control's runs skipped (no copy of the voice pack's files on this computer)"
+else
+mkdir -p "$T/q/voice/tiny"
+cp "$vp_files"/tiny/onnx/{encoder_model_int8,decoder_model_merged_int8}.onnx "$vp_files/tiny/tokenizer.json" "$T/q/voice/tiny/"
 # voice control while they're timed (a profile with none kept; the mic pressed as the song starts): "volume forty"
 # answered between Whisper's windows, before the lyrics are all placed — and they still are
 ljgo q forty "find:tide and tether,look,look,look,result:0,voice,look,voiceanswer:no,$(ljlooks 34)" 18 \
@@ -67,6 +72,7 @@ ljgo q forty "find:tide and tether,look,look,look,result:0,voice,look,voiceanswe
 ljgo q - "next,next,next,next,next,next,$(ljlooks 18)" 10 'play Night drive 🌙✨ ★ ♪ ♥ | Neon & the 808s 🎧'
 ljgo q drive "voice,$(ljlooks 16)" 8 'voice did "Playing Night drive' 'play Night drive 🌙✨ ★ ♪ ♥ | Neon & the 808s 🎧'
 ! grep -q "voice search" "$T/log" || { echo "FAILED, run $n: a song of yours, most played, was searched for"; exit 1; }
+fi
 kill $LJ_STANDIN 2>/dev/null
 T=$LJ_T NET=$LJ_NET
 trap 'kill $STANDIN $TV $SP $FT 2>/dev/null; rm -rf "$T"' EXIT

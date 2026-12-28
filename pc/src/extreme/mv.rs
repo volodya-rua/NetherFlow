@@ -619,7 +619,7 @@ impl State {
             if self.has.0 != t.id {
                 self.has = (t.id.clone(), Vec::new()); // (another song's video: its sizes not known till it's found)
             }
-            if let Some((f, v)) = saved.filter(|(f, _)| !self.fails.contains(&format!("file:{}", f.id))) {
+            if let Some((f, v)) = saved {
                 // (saved with the song — Download music videos —: its own file here, nothing looked for)
                 notes.push(format!("mv from its download | {}", std::path::Path::new(&v.url).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())));
                 self.look = Some(told(Looked { all: vec![f.clone()], got: Some((f, v)), passed: Vec::new(), has: Vec::new(), dec: None }));
@@ -812,13 +812,17 @@ impl App {
         });
         // (Your video from a file here — the Gallery's, gallery.rs —: read from there, as a saved one is)
         let saved = saved.or_else(|| own.clone().filter(|f| on && new(&format!("own:{f}")) && std::path::Path::new(f).is_file()).map(|f| (Found { id: f.clone(), title: OWN.into(), dur: 0. }, flow::Video { url: f, itag: 0, mime: "video/mp4".into(), w: 0, h: 0, fps: 30, lines: 0 })));
+        let saved = saved.filter(|(f, _)| !self.extreme.mv.fails.contains(&format!("file:{}", f.id)));
+        // (nobody's asked for one before the terms are agreed to: only a file here, or the one that's up already)
+        let agreed = self.about_agreed();
+        let on = on && (agreed || saved.is_some() || !new(&own.as_ref().map_or_else(|| self.pl.current.as_ref().map_or(String::new(), |t| t.id.clone()), |f| format!("own:{f}"))));
         // (Extreme lyrics Off, or the music video Off with no video of your own: nothing more kept — its decoder stopped,
         // its last frame gone once faded, its planes off the card; only merely hidden — another page, a song with no
         // words — it stays as it is, back at once)
         let idle = own.is_none() && (!self.extreme_on() || self.store.get("netherflow.vedit") == "Off");
         let mut notes = Vec::new();
         let under = self.background() == OWN && own.as_deref() == Some(self.store.get(OWN_KEY)); // (dimmed only as the background: behind Extreme lyrics, as the song's own)
-        let next = self.mv_ahead(on && own.is_none(), pos, len).filter(|x| self.saved_mv(&x.0).is_none()); // (not one saved with it)
+        let next = self.mv_ahead(on && agreed && own.is_none(), pos, len).filter(|x| self.saved_mv(&x.0).is_none()); // (not one saved with it)
         let m = &mut self.extreme.mv;
         if let Some((t, at)) = &next {
             m.ahead(t, height, *at, door, &mut notes);

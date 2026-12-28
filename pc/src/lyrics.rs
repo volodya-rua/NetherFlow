@@ -71,6 +71,8 @@ pub struct State {
     wait: Vec<(Track, String)>,
     marking: usize,
     drawn: (f64, f64),
+    rests: (bool, bool),    // (the database, a word-timing site, left alone after it said no: no row asks it — woken: over, as of this pass)
+    woken: bool,
     anim: anim::State,      // (Settings › Lyrics animation: the look's own, frame to frame — lyrics/anim.rs)
     soul: (f64, (u64, f32, f32)), // (its Soul's light, as last asked: soul_moved)
     plays: Option<mpsc::Sender<Plays>>, // (the thread finding the song's lyrics, waiting to be told what plays)
@@ -312,7 +314,7 @@ fn ask(t: Track, upload: String, load: u64, now: Arc<AtomicU64>, plays: mpsc::Re
         spare.store(!ahead && to_spare(&first, p.vid.as_ref()), Ordering::Relaxed);
         theirs(p, ahead)
     };
-    look(&t, &upload, &alts, plays, ahead, |d| fetch::by_name(a, n, d, &alts), || fetch::words(a, n, d, &spare), theirs, again, send);
+    look(&t, &upload, &alts, plays, ahead, |d| fetch::by_name(a, n, d, &alts, 15), || fetch::words(a, n, d, &spare), theirs, again, send);
 }
 
 // Whether the song may still have a request that turns out not to be needed (one at most), what plays now known: yes, unless
@@ -355,7 +357,7 @@ fn look<L: FnOnce() -> (fetch::Listed, Option<Yt>, bool)>(
         }
         let (y, by, sure) = listed();
         let first = fetch::with_listed(ours, &y, by.as_ref(), want);
-        send(Lyr::of(&first, false), ahead && !sure);
+        send(Lyr::of(&first, false), ahead && (!sure || fetch::words_rest())); // (a site not asked just now: asked as it plays)
         if !(first.unsure && first.raw.is_empty() || first.retry) || !again() {
             return;
         }
@@ -374,16 +376,19 @@ fn look<L: FnOnce() -> (fetch::Listed, Option<Yt>, bool)>(
 }
 
 // Does a song have lyrics, for its row (the page's lyricsKind): the open database by its name; the word timing when it
-// has no timed lines there. No answer from it: "" (asked again when its row is shown anew).
+// has no timed lines there. No answer from it: "" (asked again when its row is shown anew). Nobody's waiting for it (behind):
+// each site asked once, and none that said no.
 fn mark(t: Track, upload: String, tx: std::sync::mpsc::Sender<crate::Msg>, ctx: egui::Context) {
     let (a, n, d) = (t.artist.as_str(), t.title.as_str(), t.dur);
-    let l = fetch::by_name(a, n, d, &fetch::alts(n, a, &upload));
+    let l = fetch::by_name(a, n, d, &fetch::alts(n, a, &upload), 0);
     let k = if l.unsure() {
         ""
     } else if l.instrumental {
         "none"
     } else if l.kind == "synced lyrics" || fetch::words(a, n, d, &Default::default()).is_some() {
         "synced"
+    } else if fetch::words_rest() {
+        "" // (they may have it timed: not known)
     } else if !l.raw.is_empty() {
         "plain"
     } else {
@@ -408,7 +413,7 @@ pub fn lines_now(t: &Track, upload: &str) -> Vec<(f64, String)> {
     };
     let (found, timed) = std::thread::scope(|s| {
         let w = s.spawn(|| fetch::words(a, n, d, &Default::default()));
-        (fetch::by_name(a, n, d, &alts), w.join().ok().flatten())
+        (fetch::by_name(a, n, d, &alts, 15), w.join().ok().flatten())
     });
     Lyr::of(&fetch::pick(&found, timed, a, d, d, &alts, want), true).lines.into_iter().map(|l| (l.t, l.text)).collect() // (nothing plays here: the catalogue's length is the one timed to)
 }
@@ -427,7 +432,7 @@ pub fn to_keep(t: &Track, upload: &str) -> Option<String> {
     };
     let (found, timed) = std::thread::scope(|s| {
         let w = s.spawn(net::as_here(|| fetch::words(a, n, d, &Default::default())));
-        (fetch::by_name(a, n, d, &alts), w.join().ok().flatten())
+        (fetch::by_name(a, n, d, &alts, 15), w.join().ok().flatten())
     });
     let p = fetch::pick(&found, timed, a, d, d, &alts, want); // (its sound still downloading: the catalogue's length is the one timed to)
     (!p.raw.is_empty() && !p.unsure && !p.retry).then(|| serde_json::json!({ "raw": p.raw, "yrc": p.yrc, "guide": p.guide, "kind": p.kind, "src": p.src, "extra": p.extra }).to_string())
@@ -530,7 +535,7 @@ impl App {
     /// artist: the tests' pretend songs, and a file with no artist, have none), or the ones found for it before.
     pub fn lyrics_song(&mut self, t: &Track, _at: f64) {
         let t = &self.own_names(t); // (a song file with a link read: the song's real name and artist — ownsongs.rs)
-        let at = self.t;
+        let (at, agreed) = (self.t, self.about_agreed());
         let st = &mut self.lyrics;
         st.top += 1;
         st.load = st.top;
@@ -561,6 +566,12 @@ impl App {
         if l.is_some() {
             (st.lyr, st.of) = (l, st.load);
         }
+        // (a file, a link or a media key started it under the terms' sheet: no one's asked anything yet — lyrics_agreed —, and
+        // the song before it takes its lyrics along)
+        if !agreed {
+            st.lyr = st.lyr.take().filter(|_| st.of == st.load);
+            return;
+        }
         st.asking = true;
         let (told, plays) = mpsc::channel();
         st.plays = Some(told);
@@ -568,8 +579,16 @@ impl App {
         let upload = up.first().map_or(String::new(), |y| y.title.clone());
         let (song, load, now, tx, ctx) = (t.clone(), st.load, st.now.clone(), self.tx.clone(), self.ctx.clone());
         // (its stream being looked for — not for songs passed by one after another, nor while YouTube limits us)
-        let up = (self.status == "● loading" && !self.about_wait() && !net::limited() && at - was > 1.).then_some(up);
+        let up = (self.status == "● loading" && !net::limited() && at - was > 1.).then_some(up);
         std::thread::spawn(move || ask(song, upload, load, now, plays, false, up, tx, ctx));
+    }
+
+    /// The terms agreed to: the lyrics of the song that started under their sheet asked for now.
+    pub fn lyrics_agreed(&mut self) {
+        let st = &self.lyrics;
+        if let Some(c) = self.pl.current.clone().filter(|c| c.id == st.song && !st.asking && st.of != st.load) {
+            self.lyrics_song(&c, 0.);
+        }
     }
 
     /// What lyrics a song has without asking (lyrics_song): none for talk, a shared song's cover, the ones found before
@@ -604,6 +623,9 @@ impl App {
     /// Smooth mix, an album's next track): its lyrics found ahead, just as lyrics_song finds them, from that sound — so as
     /// it starts its name, cover and lyrics all change at once.
     pub fn lyrics_ahead(&mut self, t: &Track, r: &crate::uploads::Ready) {
+        if !self.about_agreed() {
+            return; // (a file or a saved song next, under the terms' sheet: asked for as it plays, once they're agreed to)
+        }
         let t = &self.own_names(t);
         // (its own file or copy saved here plays as such — main.rs's load_song —, else the stream readied)
         let file = !t.src.is_empty() || self.saved_file(t).filter(|_| t.ep.is_empty()).is_some();
@@ -753,10 +775,14 @@ impl App {
         let st = &mut self.lyrics;
         if st.drawn.1 != now {
             st.drawn = (st.drawn.1, now);
+            let rests = net::behind(|| (!net::refused_for(fetch::LRCLIB).is_zero(), fetch::words_rest()));
+            let was = std::mem::replace(&mut st.rests, rests);
+            st.woken = was.0 && !rests.0 || was.1 && !rests.1;
         }
         let ask = match st.marks.get_mut(id) {
             Some(m) => {
-                let again = m.0 == "?" && now - m.1 > 1.; // (no answer, and its row shown anew: asked again)
+                // (no answer, and its row shown anew — not while a word-timing site rests: that's what's missing —, or a rest over: asked again)
+                let again = m.0 == "?" && (now - m.1 > 1. && !st.rests.1 || st.woken);
                 if m.0.is_empty() || m.0 == "?" {
                     *m = (if again { "" } else { m.0 }, now);
                 }
@@ -767,13 +793,13 @@ impl App {
         if ask {
             st.wait.push((Track { id: id.clone(), ..t.clone() }, self.uploads.get(&t.id).and_then(|u| u.first()).map_or(String::new(), |y| y.title.clone())));
         }
-        while st.marking < 3 {
+        while st.marking < 3 && !st.rests.0 {
             let Some((s, upload)) = st.wait.pop() else { break };
             match st.marks.get(&s.id) {
                 Some(m) if m.0.is_empty() && m.1 >= st.drawn.0 => {
                     st.marking += 1;
                     let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-                    std::thread::spawn(move || mark(s, upload, tx, ctx));
+                    std::thread::spawn(move || net::behind(|| mark(s, upload, tx, ctx)));
                 }
                 Some(m) if m.0.is_empty() => _ = st.marks.remove(&s.id), // (passed by before its turn: asked when it's back)
                 _ => {}

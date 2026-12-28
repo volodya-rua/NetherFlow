@@ -50,6 +50,7 @@ def pod_json(p):
 
 def feed(p):
     pid, name, by, genre, n, slug = p
+    media = MEDIA_AT.replace("media.", "media2.") if slug == "stand-in-hour" else MEDIA_AT  # (one show's sound on a host of its own)
     items = []
     for i in range(n):
         k = n - i  # (the newest first: the first item is the last episode)
@@ -58,7 +59,7 @@ def feed(p):
         items.append(f"""<item><title>Episode {k}: {TOPICS[(k - 1) % len(TOPICS)]}</title><guid isPermaLink="false">{slug}-{k}</guid>
 <pubDate>{DAYS[day % 7]}, {day:02d} Nov 2025 0{k % 10}:30:00 +0000</pubDate><itunes:duration>{dur}</itunes:duration>
 <description><![CDATA[<p>What happens in episode {k} &amp; why it matters.</p>]]></description>
-<enclosure url="{MEDIA_AT}/{slug}/{k}.mp3" length="801234" type="audio/mpeg"/></item>""")
+<enclosure url="{media}/{slug}/{k}.mp3" length="801234" type="audio/mpeg"/></item>""")
     # (one that isn't sound — a video's — and one with no address: neither is an episode it can play)
     items.append(f'<item><title>A video</title><guid>{slug}-video</guid><enclosure url="{MEDIA_AT}/{slug}/video.mp4" type="video/mp4"/></item><item><title>Show notes only</title></item>')
     return f"""<?xml version="1.0" encoding="UTF-8"?>
@@ -161,10 +162,13 @@ def route(h, me, host, path, q, sent, body):
         if name.endswith(".jpg"):
             return h.answer(200, me.picture(name), "image/png") or True
         return h.answer(404, "<html><body>Not found</body></html>", "text/html") or True
-    if host == "media.standin.example":
-        if len(MANY) < me.knob("ep-429"):  # (ep-429 beside the port file: that many asks in a row are "too many requests")
+    if host in ("media.standin.example", "media2.standin.example"):
+        # (ep-429 beside the port file, "<n> <seconds>": the first host's asks are "too many requests" till there have been n of
+        # them, come back in so many seconds — if it says)
+        n, _, secs = me.knob("ep-429", str).partition(" ")
+        if host == "media.standin.example" and len(MANY) < int(n or 0):
             MANY.append(path)
-            return h.answer(429, b"", "text/plain") or True
+            return h.answer(429, b"", "text/plain", [("Retry-After", secs)] if secs else ()) or True
         return ranged(h, tune(me), "audio/mpeg") or True
     if host == "archive.org":
         if path == "/advancedsearch.php":

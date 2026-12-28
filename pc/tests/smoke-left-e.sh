@@ -76,11 +76,11 @@ sed -n '/^do driveexit/,$p' "$T/log" | grep -q '^   lyrics marks 1001 synced' ||
 # "Hey NetherFlow" listening (the voice pack and a recording of silence in the microphone's place): Drive mode opening
 # over the header — the frame after it opens, in its fade — shows no glowing mic over it (the mood's colour in it)
 vp_files="${NETHERFLOW_VOICE_FILES:-$HOME/netherflow-test-files/voice}"
-if [ ! -f "$vp_files/encoder_model_quantized.onnx" ] || ! command -v cygpath >/dev/null; then
+if [ ! -f "$vp_files/tiny/onnx/encoder_model_int8.onnx" ] || ! command -v cygpath >/dev/null; then
     echo "left-e: the mic's glow under Drive mode skipped (Windows and a copy of the voice pack's files are needed)"
 else
-mkdir -p "$T/le-v/voice"
-for f in decoder_model_merged_quantized.onnx encoder_model_quantized.onnx generation_config.json merges.txt vocab.json; do cp "$vp_files/$f" "$T/le-v/voice/"; done
+mkdir -p "$T/le-v/voice/tiny"
+cp "$vp_files"/tiny/onnx/{encoder_model_int8,decoder_model_merged_int8}.onnx "$vp_files/tiny/tokenizer.json" "$T/le-v/voice/tiny/"
 printf '%s' '{"netherflow.wake":"On","netherflow.heyok":"1","netherflow.heyasked":"1"}' > "$T/le-v/store.json"
 python -I - "$T/le-quiet.wav" <<'EOF'
 import sys, wave

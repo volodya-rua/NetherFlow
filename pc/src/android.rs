@@ -1034,9 +1034,15 @@ fn media(m: netherflow_sound::media::Msg) {
 // A song that's waited for, told from here: the engine, empty or played out, has no word of it. on: it plays by itself as
 // soon as it can (the phone's own controls say Pause) — with no internet, the phone may sleep till that's back; else paused
 // in that wait, or not tried again (they say Play).
-pub fn waits(on: bool, t: f64, d: f64) {
+// tv: it's a TV's song.
+pub fn waits(on: bool, t: f64, d: f64, tv: bool) {
     let word = if !on { "stays" } else if crate::net::offline() { "offline" } else { "waits" };
-    to_kotlin("state", &format!("1 {t:.3} {d:.3} {word}"));
+    to_kotlin("state", &format!("1 {t:.3} {d:.3} {word}{}", if tv { " tv" } else { "" }));
+}
+
+/// A TV plays the song (cast.rs): the phone's own engine, empty meanwhile, has no word of it — till waits' next.
+pub fn on_tv(playing: bool, t: f64, d: f64) {
+    to_kotlin("state", &format!("{} {t:.3} {d:.3} tv", 1 + playing as u8));
 }
 
 /// The first song after the app opened, told as it's pressed — the app still in sight: looked for a while, and the app behind

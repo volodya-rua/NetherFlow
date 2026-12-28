@@ -2,6 +2,18 @@
 
 What changed in each NetherFlow release. The builds are on the [releases page](https://github.com/volodya-rua/NetherFlow/releases).
 
+## 1.6.9: Your TV on the lock screen, and fewer requests
+
+- **A TV on your lock screen (Android):** while a TV or speaker plays your music, the phone's lock screen and notification
+  show the song and control it
+- **Waits until you agree:** until you accept the terms, NetherFlow no longer looks up lyrics, the next song, lists,
+  downloads or music videos by itself. Covers and the check for a new version still load
+- **From Wi-Fi to mobile data, or back:** a song waiting for the internet starts by itself
+- **Radio and podcasts:** a station that drops out is still tried again by itself, waiting longer if it keeps failing,
+  and a dead station or episode is asked for far less often
+- **Lyrics tags:** a lyrics site that says it is busy is left alone for a while, and the tags fill in later
+- **Mixes:** one with nothing to play yet says so. Before, it said YouTube Music didn't answer
+
 ## 1.6.8: No more previews, and the sounds on the player
 
 - **No more 30-second previews:** NetherFlow no longer plays one when it can't get a song. It looks in more places, and

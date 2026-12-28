@@ -31,30 +31,25 @@
 
 <a id="whats-new"></a>
 
-## What's new in 1.6.8
+## What's new in 1.6.9
 
 **Coming from 1.6.5?** The Windows installer and the Linux .deb take the place of 1.6.5, and NetherFlow can bring over
 your playlists, likes and settings. If you installed 1.6.5 for all users on Windows, or use a portable copy, remove the
 old one yourself. On Android it installs as a new app beside 1.6.5, not as an update of it.
 
-- **No more 30-second previews:** NetherFlow no longer plays one when it can't get a song. It looks in more places, and
-  takes another upload when the first won't open. When YouTube doesn't answer, or turns your connection away, it says so,
-  keeps trying for up to an hour and carries on by itself. A song it can't get is passed over, and after ten in a row
-  it stops
-- **The music goes on:** pressing Next before Autoplay has found its next song no longer stops the music, and Autoplay
-  keeps looking when it gets no answer. On Android, we've fixed ways the music could stop, while still shown as playing,
-  after you opened another app. A phone call or another player still pauses it
-- **Lyrics tags on Android:** songs in your lists and in Search say whether they have lyrics (Lyrics, Unsynced lyrics or No
-  lyrics), as on a computer
-- **Listen together:** a guest's app no longer skips a song for everyone when the one before it ends
-- **The sounds, on the player:** a headphones button opens 360 sound (Orbit, Wander, Comet, Ping-pong, Around, Wide and
-  Hall), Dream mode and the audio profiles. Before, they were only in the equalizer
-- **Opening animation:** turn it off in Settings to go straight to your music
-- **Tap the cover on Android** to go from the lyrics to the cover to the visualiser, and round again
-- **Neon, Disco, Marquee and Laser** lyrics glow softly again
-- **Timeline:** the look you pick shows on Home too, on Android phones and TVs
+- **A TV on your lock screen (Android):** while a TV or speaker plays your music, the phone's lock screen and notification
+  show the song and control it
+- **Waits until you agree:** until you accept the terms, NetherFlow no longer looks up lyrics, the next song, lists,
+  downloads or music videos by itself. Covers and the check for a new version still load
+- **From Wi-Fi to mobile data, or back:** a song waiting for the internet starts by itself
+- **Radio and podcasts:** a station that drops out is still tried again by itself, waiting longer if it keeps failing,
+  and a dead station or episode is asked for far less often
+- **Lyrics tags:** a lyrics site that says it is busy is left alone for a while, and the tags fill in later
+- **Mixes:** one with nothing to play yet says so. Before, it said YouTube Music didn't answer
+- **New in 1.6.8, released 28 December:** no more 30-second previews, a button for the sounds on the player, lyrics tags
+  on Android, and an opening animation you can turn off
 - **New in 1.6.7, released 27 December:** quicker everywhere, a new opening, NetherFlow for Android TV and Google TV (in
-  its own file, NetherFlow-1.6.8-android-tv.apk), import from more places, and Listen together from Discord (Windows and
+  its own file, NetherFlow-1.6.9-android-tv.apk), import from more places, and Listen together from Discord (Windows and
   Linux)
 
 The full notes for this release and every earlier one are in the [changelog](CHANGELOG.md).
@@ -151,7 +146,7 @@ The full notes for this release and every earlier one are in the [changelog](CHA
   plays from your phone, so open it there first. Android Auto shows apps from outside Google Play once its *Unknown
   sources* developer setting is on
 - **Android TV and Google TV**: NetherFlow for the TV, worked by the remote, from its own file
-  (NetherFlow-1.6.8-android-tv.apk). A few phone features, such as Make a story, aren't on it.
+  (NetherFlow-1.6.9-android-tv.apk). A few phone features, such as Make a story, aren't on it.
   Needs Android 8 or newer; older TVs stay on version 1.6.5. It can't be played to from a phone or computer (version
   1.6.5 can)
 - **Updates**: the Windows and Android apps look for a newer release on GitHub and, when you choose to get it, download it

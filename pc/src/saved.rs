@@ -505,7 +505,7 @@ fn whole(url: &str, to: &Path, came: &dyn Fn(u64, u64), stop: &AtomicBool, again
         let (code, all, b) = got_part.map_err(|e| if e.starts_with("HTTP ") { no() } else { End::NoNet })?;
         // ("too many requests": never asked again now — YouTube limiting this connection, the song waits with the rest)
         if code == 429 {
-            return Err(if net::resting() { End::NoNet } else { no() });
+            return Err(if net::resting() || !net::refused_for(&url).is_zero() { End::NoNet } else { no() });
         }
         // (its address gone partway, or refused from its first byte — YouTube doesn't trust the visitor id it was found
         // with: flow::refused —: the same upload's asked for anew, as playing does (stream.rs: part_anew), and the rest
@@ -1134,6 +1134,9 @@ impl App {
     // the page's pumpDl: three at once, each on a thread of its own — and the next ones looked up meanwhile (AHEAD), once
     // their streams are sure to come; what's still to come is kept for the next start
     fn saved_pump(&mut self) {
+        if !self.about_agreed() {
+            return; // (nothing's asked of anyone before the terms are agreed to: saved_agreed)
+        }
         if !self.saved.swept && !self.saved.queue.is_empty() {
             // (what a run before left half-written — it closed mid-way: a song's still to come is carried on from it
             // (whole's left_of), the rest deleted)
@@ -1248,9 +1251,18 @@ impl App {
         }
     }
 
+    /// The terms agreed to: what a run before left to save goes on.
+    pub fn saved_agreed(&mut self) {
+        self.saved_pump();
+        self.saved_lyrics();
+    }
+
     // the lyrics still to find of songs that are here or coming, three songs' at a time (one tried again by itself: once it's
     // here, not at every try). Nothing waits for them: they join their song when they come (Msg::Lyrics)
     fn saved_lyrics(&mut self) {
+        if !self.about_agreed() {
+            return;
+        }
         let s = &mut self.saved;
         while s.asked.len() < AT_ONCE && !net::offline() {
             let coming = s.cur.iter().filter(|j| j.lyrics && !j.again && j.words.is_none()).map(|j| &j.t);
@@ -1370,7 +1382,7 @@ impl App {
     // an internet)
     fn saved_liked(&mut self) {
         let s = &self.saved;
-        if self.store.get(LIKED) != "On" || crate::phone::metered() || !net::on() || !net::room() || !s.cur.is_empty() || !s.queue.is_empty() {
+        if self.store.get(LIKED) != "On" || !self.about_agreed() || crate::phone::metered() || !net::on() || !net::room() || !s.cur.is_empty() || !s.queue.is_empty() {
             return;
         }
         let next: Vec<Track> = self.lib.liked.iter().filter(|t| t.src.is_empty() && !s.ids.contains(&t.id) && !s.liked_tried.contains(&t.id) && !s.fails.contains(&t.id)).take(3).cloned().collect();

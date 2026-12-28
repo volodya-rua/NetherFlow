@@ -714,8 +714,8 @@ impl App {
     // the next of those links: one at a time, a second apart, one of YouTube's only while its hour has room
     pub(super) fn more_link(&mut self) {
         let left = |r: &Value| r["links"].as_array().is_some_and(|l| !l.is_empty());
-        if self.bridge.linking || !self.bridge.kept.values().any(left) {
-            return;
+        if self.bridge.linking || !self.about_agreed() || !self.bridge.kept.values().any(left) {
+            return; // (the terms agreed to: bridge_auto goes on with them)
         }
         let at = if net::on() { self.bridge.link_at } else { self.t + 60. };
         if self.t < at {

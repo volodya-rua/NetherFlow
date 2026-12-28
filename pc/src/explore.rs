@@ -456,9 +456,9 @@ fn radio_from(j: &Value, seed: &str) -> Vec<Track> {
     out
 }
 
-fn radio(id: &str) -> Vec<Track> {
-    let j = search::ytm_post("next", json!({ "context": search::web_music(), "videoId": id, "playlistId": format!("RDAMVM{id}"), "isAudioOnly": true }));
-    j.map(|j| radio_from(&j, id)).unwrap_or_default()
+fn radio(id: &str) -> Result<Vec<Track>, String> {
+    let j = search::ytm_post("next", json!({ "context": search::web_music(), "videoId": id, "playlistId": format!("RDAMVM{id}"), "isAudioOnly": true }))?;
+    Ok(radio_from(&search::answered(j)?, id))
 }
 
 // ---------- the mixes ----------
@@ -531,15 +531,21 @@ fn make_mix(m: MixJob) -> Result<Data, String> {
         _ => m.seeds.iter().take(5).cloned().collect(),
     };
     // (each song's own upload, and its radio: all at once)
-    let radios: Vec<Vec<Track>> = std::thread::scope(|s| {
-        let hs: Vec<_> = pick.iter().map(|t| s.spawn(move || uploads::videos_for(t, &[]).ok().and_then(|v| v.first().map(|x| radio(&x.id))).unwrap_or_default())).collect();
-        hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+    let of = |t: &Track| match uploads::videos_for(t, &[]) {
+        Ok(v) => v.first().map_or(Ok(Vec::new()), |x| radio(&x.id)),
+        Err(e) if e == uploads::NONE || t.id.starts_with("au:") => Ok(Vec::new()), // (not on YouTube, or Audius's own: it has no radio)
+        Err(e) => Err(e),
+    };
+    let radios: Vec<Result<Vec<Track>, String>> = std::thread::scope(|s| {
+        let hs: Vec<_> = pick.iter().map(|t| s.spawn(move || of(t))).collect();
+        hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Ok(Vec::new()))).collect()
     });
-    let tracks = mix_from(m.kind, &pick, radios, &m.known, &m.taste);
-    if tracks.is_empty() {
+    let lost = radios.iter().any(Result::is_err);
+    let tracks = mix_from(m.kind, &pick, radios.into_iter().map(Result::unwrap_or_default).collect(), &m.known, &m.taste);
+    if tracks.is_empty() && lost {
         return Err("YouTube Music didn't answer".into());
     }
-    Ok(Data::List(Songs { name: m.name, sub: m.sub, tracks, ..Default::default() }))
+    Ok(Data::List(Songs { name: m.name, sub: m.sub, tracks, empty: "Nothing found for this mix yet. Play and like more songs, and it fills up.".into(), ..Default::default() }))
 }
 
 /// New albums and singles (out since `since`) of the artists named: Apple's, the newest first, 24 at most.

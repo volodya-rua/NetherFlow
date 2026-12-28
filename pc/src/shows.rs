@@ -612,13 +612,13 @@ fn json_of(url: &str, headers: &[(&str, &str)], who: &str) -> Result<Value, Stri
     serde_json::from_str(&body).map_err(|_| format!("{who} didn't answer"))
 }
 
-// Apple's directory (the page's itunes()): its answer's results, asked once more when the first try fails
+// Apple's directory (the page's itunes()): its answer's results, asked once more when the first try fails — not when it says no
 fn itunes(path: &str, pairs: &[(&str, &str)]) -> Result<Vec<Value>, String> {
     search::asked();
     let mut all = vec![("media", "podcast"), ("country", search::country())];
     all.extend_from_slice(pairs);
     let url = format!("https://itunes.apple.com/{path}?{}", net::query(&all));
-    let j = json_of(&url, &[], "Apple").or_else(|_| json_of(&url, &[], "Apple"))?;
+    let j = json_of(&url, &[], "Apple").or_else(|e| if e.starts_with("HTTP ") { Err(e) } else { json_of(&url, &[], "Apple") })?;
     Ok(j["results"].as_array().cloned().unwrap_or_default())
 }
 

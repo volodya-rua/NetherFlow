@@ -23,6 +23,13 @@ go "explore,look,look,xalbum:1,look,look,back,look,xtrend,look,look" 5.5 'explor
 # a chart that's down: asked three times, then said, with Try again — which asks again
 go "explore,look,look,xchart:1,look,look,look,look,look,look,look,look,look,look,look,look,look,xagain,look" 9 "explore list Global Top 50 | Chart | songs failed | said Couldn't load it (YouTube Music didn't answer)."
 [ "$(grep '^explore ' "$T/log" | tail -n 1)" = "explore list Global Top 50 | Chart | songs loading" ] || { echo "FAILED, run $n: Try again didn't ask again"; grep '^explore ' "$T/log" | tail -n 3; exit 1; }
+# (the demo's own song, 24 s: as long as its upload is from here on — one three minutes longer isn't that song: uploads.rs's wrong_length)
+python - "$T/p/store.json" <<'EOF' || { echo "FAILED: the song played wasn't in the kept stats"; exit 1; }
+import json, sys
+p = sys.argv[1]; s = json.load(open(p, encoding='utf-8')); v = s['netherflow.stats']; own = isinstance(v, str); v = json.loads(v) if own else v
+v['mine']['songs']['crystal clear|the testers']['t']['trackTimeMillis'] = 215000
+s['netherflow.stats'] = json.dumps(v, ensure_ascii=False) if own else v; json.dump(s, open(p, 'w', encoding='utf-8'), ensure_ascii=False)
+EOF
 # Your mix: made from the songs played and liked, and their radios
 go "explore,xmix:0,look,look,look,look,look,look,look" 5
 grep -qE "^explore list Your mix \| Made for you \| songs [1-9]" "$T/log" || { echo "FAILED, run $n: Your mix came empty"; grep '^explore ' "$T/log" | tail -n 2; exit 1; }

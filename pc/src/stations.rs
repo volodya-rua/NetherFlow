@@ -21,15 +21,15 @@ const HEAD: [(&str, &str); 1] = [("User-Agent", "NetherFlow")];
 pub const TAGS: [&str; 12] = ["Pop", "Rock", "Jazz", "Classical", "Electronic", "Hip hop", "Lofi", "News", "Talk", "Country", "Ambient", "Reggae"];
 pub const LANDS: [(&str, &str); 12] = [("United States", "US"), ("United Kingdom", "GB"), ("India", "IN"), ("Germany", "DE"), ("France", "FR"), ("Brazil", "BR"), ("Japan", "JP"), ("Spain", "ES"), ("Italy", "IT"), ("Canada", "CA"), ("Mexico", "MX"), ("Australia", "AU")];
 
-// the directory's server this run asks (one of those all.api.radio-browser.info names, picked at random once; none
-// found: the one it's known by); forgotten when it fails, so the next ask picks again
+// the directory's server this run asks (one of those all.api.radio-browser.info names, picked at random once — none that
+// said to come back later; none found: the one it's known by); forgotten when it fails, so the next ask picks again
 static SERVER: Mutex<Option<String>> = Mutex::new(None);
 
 fn server() -> String {
     let mut g = SERVER.lock().unwrap();
     g.get_or_insert_with(|| {
         let all = net::get("https://all.api.radio-browser.info/json/servers", &HEAD).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok());
-        let mut names: Vec<String> = all.as_ref().and_then(Value::as_array).into_iter().flatten().map(|x| s(x, "name").to_string()).filter(|n| n.ends_with(".api.radio-browser.info")).collect();
+        let mut names: Vec<String> = all.as_ref().and_then(Value::as_array).into_iter().flatten().map(|x| s(x, "name").to_string()).filter(|n| n.ends_with(".api.radio-browser.info") && net::refused_for(&format!("https://{n}/")).is_zero()).collect();
         names.sort();
         names.dedup();
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize);
@@ -41,7 +41,11 @@ fn server() -> String {
 fn ask(path: &str) -> Result<Value, String> {
     let mut last = String::new();
     for _ in 0..2 {
-        match net::get(&format!("https://{}/json/{path}", server()), &HEAD).and_then(|b| serde_json::from_str(&b).map_err(|_| "the radio directory didn't answer".to_string())) {
+        let url = format!("https://{}/json/{path}", server());
+        let no = || "the radio directory didn't answer".to_string();
+        // (one that said when to come back isn't asked before)
+        let got = if net::refused_for(&url).is_zero() { net::get(&url, &HEAD) } else { Err(no()) };
+        match got.and_then(|b| serde_json::from_str(&b).map_err(|_| no())) {
             Ok(v) => return Ok(v),
             Err(e) => last = e,
         }
@@ -119,10 +123,17 @@ fn mime_of(codec: &str) -> &'static str {
     }
 }
 
-// the stream's address, asked for as it plays (the directory counts it as a listen)
-fn resolve(id: &str) -> Result<String, String> {
+// the stream's address, asked for as it plays (the directory counts it as a listen) — `alone`: tried again by itself, its line
+// broken off: the one it was told last, not a listen more
+fn resolve(id: &str, alone: bool) -> Result<String, String> {
+    static LAST: Mutex<(String, String)> = Mutex::new((String::new(), String::new())); // (the station's id, its address)
+    if let Some(l) = Some(LAST.lock().unwrap().clone()).filter(|l| alone && l.0 == id) {
+        return Ok(l.1);
+    }
     let j = ask(&format!("url/{}", net::enc(id)))?;
-    Some(s(&j, "url").to_string()).filter(|u| outside(u)).ok_or_else(|| "the station has no stream".into())
+    let url = Some(s(&j, "url").to_string()).filter(|u| outside(u)).ok_or("the station has no stream")?;
+    *LAST.lock().unwrap() = (id.into(), url.clone());
+    Ok(url)
 }
 
 impl App {
@@ -133,13 +144,13 @@ impl App {
         self.fs = None;
         self.eng.hold(0, 0.);
         self.status = "● loading".into();
-        let (tx, ctx, which, door) = (self.tx.clone(), self.ctx.clone(), self.load, self.door);
+        let (tx, ctx, which, door, alone) = (self.tx.clone(), self.ctx.clone(), self.load, self.door, self.radio.alone);
         let (id, codec) = t.ep.strip_prefix("radio:").and_then(|r| r.split_once('|')).map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or_default();
         std::thread::spawn(move || {
             let r = if !net::on() {
                 Err("offline".to_string())
             } else {
-                resolve(&id).map(|url| {
+                resolve(&id, alone).map(|url| {
                     door_open(&url);
                     let mime = mime_of(&codec);
                     Ready { url: format!("{}&live=1", stream::address(door, &url, mime)), vid: String::new(), itag: 0, mime: mime.into(), bitrate: 0, dur: 0., loud: 0. }

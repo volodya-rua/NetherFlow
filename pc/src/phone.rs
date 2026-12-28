@@ -357,7 +357,7 @@ impl App {
             // (from Wi-Fi to paid data, or back: another network — the lines made on the one before go nowhere)
             "metered" => {
                 own::METERED.store(data == "1", Relaxed);
-                crate::net::other();
+                crate::net::back();
             }
             #[cfg(target_os = "android")]
             "net" => crate::net::seen(data == "1"),

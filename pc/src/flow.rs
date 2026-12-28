@@ -225,6 +225,10 @@ impl<T: Clone> Default for Once<T> {
 
 impl<T: Clone> Once<T> {
     pub fn ask(&self, key: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        self.ask_for(1, key, f)
+    }
+    /// ask(), one nobody was waiting for waited for `most` seconds (a lyrics site's isn't sent after all else: soon in).
+    pub fn ask_for(&self, most: u64, key: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let (slot, mine) = {
             let mut m = self.0.lock().unwrap();
             match m.get(key) {
@@ -244,13 +248,12 @@ impl<T: Clone> Once<T> {
         };
         if !mine {
             let hurry = slot.2 && !net::unwaited();
-            let most = Duration::from_secs(if hurry { 1 } else { 3600 });
-            let r = slot.1.wait_timeout_while(slot.0.lock().unwrap(), most, |r| r.is_none()).unwrap().0.clone();
+            let r = slot.1.wait_timeout_while(slot.0.lock().unwrap(), Duration::from_secs(if hurry { most } else { 3600 }), |r| r.is_none()).unwrap().0.clone();
             return match r {
                 Some(r) if r.is_ok() || !hurry => r,
                 _ => {
                     done(); // (its place taken: the next asker waits for this one)
-                    self.ask(key, f)
+                    self.ask_for(most, key, f)
                 }
             };
         }

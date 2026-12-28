@@ -307,11 +307,22 @@ impl App {
                 }
                 // the found song that waited for it: its sound asked for now
                 if std::mem::take(&mut self.about.waiting) {
-                    if let Some(c) = self.pl.current.clone().filter(|_| self.fs.is_none()) {
+                    if let Some(c) = self.pl.current.clone().filter(|c| self.fs.is_none() && c.src.is_empty() && self.saved_file(c).is_none()) {
                         let at = self.clock().0;
                         self.load_song(&c, at);
+                        if !self.playing {
+                            self.eng.play(0, false); // (paused meanwhile: an episode starts at once)
+                        }
                     }
                 }
+                // (and what goes with it, the songs a run before left to save, the imported lists': nobody's asked for any of
+                // that till now either)
+                if let Some(c) = self.pl.current.clone().filter(|_| self.resume.is_none()) {
+                    self.eq_song(&c, 0.);
+                }
+                self.lyrics_agreed();
+                self.saved_agreed();
+                self.bridge_auto();
             }
             Act::Decline => self.act(ctx, crate::Act::Close), // (the desktop app's: the window closed)
             // (the start played again, as the app starts: About and what's open closed, home shown — its parts come in as
