@@ -43,9 +43,9 @@
         android:theme="@style/App">
         <!-- (a picture copied, lent to the app it's pasted in: Files.kt) -->
         <provider android:name=".Copied" android:authorities="${applicationId}.copied" android:exported="false" android:grantUriPermissions="true" />
-        <!-- (every change the phone makes — turned, resized, a keyboard, dark mode — kept in the one window) -->
+        <!-- (every change the phone makes — turned, resized, a keyboard, dark mode, its own colours — kept in the one window) -->
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale|colorMode|touchscreen|mcc|mnc"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale|colorMode|touchscreen|mcc|mnc|assetsPaths"
             android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

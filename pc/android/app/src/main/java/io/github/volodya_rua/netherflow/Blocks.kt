@@ -369,7 +369,8 @@ fun SongRow(s: Item, go: String, menu: String, modifier: Modifier = Modifier, gr
                 Caps(s.a, size = 9.5.sp) { pal.ink(0.5f) }
             }
         }
-        if (s.x.isNotEmpty()) Caps(s.x, size = 10.sp) { if (s.x == "Add") pal.a else pal.ink(0.5f) }
+        if (s.x.isNotEmpty()) Caps(s.x, if (Core.tv) Modifier.padding(end = 6.dp) else Modifier, 10.sp) { // (a TV: clear of the ring round the button after it)
+            if (s.x == "Add") pal.a else pal.ink(0.5f) }
         if (grip != null) grip() else if (menu.isNotEmpty() && s.drop.isEmpty()) Tool("MORE", 16.dp, 42.dp) { Core.press(menu) }
         if (s.drop.isNotEmpty()) Tool("X", 14.dp, 42.dp) { Core.press(s.drop) }
     }
@@ -643,11 +644,12 @@ fun Input(b: Block, modifier: Modifier = Modifier) {
     val typing = box.on
     val here = remember { mutableStateOf(false) } // (a TV: the remote's on it)
     var sent by remember(b.id) { mutableStateOf(b.v) }
+    val said = remember(b.id) { mutableListOf<String>() } // (typed here and sent, not come back yet: in Search, words that aren't among them are the app's own — a suggestion or a recent search pressed)
     // (changed by the app itself — a search picked, cleared —, never under the finger that's typing)
-    LaunchedEffect(b.v) { if (b.v != sent && (!typing || b.v.isEmpty())) { v = TextFieldValue(b.v, TextRange(b.v.length)); sent = b.v } }
-    if (b.live) LaunchedEffect(v.text) { if (v.text != sent) { delay(280); sent = v.text; Core.press(b.go, v.text) } }
+    LaunchedEffect(b.v) { val i = said.indexOf(b.v); said.subList(0, i + 1).clear(); if (b.v != sent && (!typing || b.v.isEmpty() || b.id == "find" && i < 0)) { v = TextFieldValue(b.v, TextRange(b.v.length)); sent = b.v } }
+    if (b.live) LaunchedEffect(v.text) { if (v.text != sent) { delay(280); sent = v.text; said += v.text; Core.press(b.go, v.text) } }
     val big = b.id == "find" // (Search's own: what's typed, large)
-    val go = { sent = v.text; Core.press(b.go, v.text); keys.clearFocus(); if (big) Tv.found() }
+    val go = { if (v.text != sent) said += v.text; sent = v.text; Core.press(b.go, v.text); keys.clearFocus(); if (big) Tv.found() }
     if (b.focus) LaunchedEffect(b.id) { delay(280); box.start() }
     val style = if (big) poster(if (v.text.isEmpty()) 44.sp else 30.sp) else if (b.lines > 1) mono(12.sp) else serif(22.sp)
     val lit by animateFloatAsState(if (typing || here.value) 1f else 0f, tween(180), label = "typing")

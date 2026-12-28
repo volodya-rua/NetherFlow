@@ -356,7 +356,7 @@ impl App {
         let words = vec![
             (lay("NETHERFLOW | A PLAYLIST FOR YOU", Fam::Mono, 30., 600., f32::INFINITY), [80., 120.], 0.7),
             (lay(&s.name, Fam::Poster, 96., 400., 920.), [76., 236.], 1.),
-            (lay(&format!("{} SONGS", s.total), Fam::Mono, 32., 600., f32::INFINITY), [82., 296.], 0.75),
+            (lay(&crate::ui::many(s.total, "song").to_uppercase(), Fam::Mono, 32., 600., f32::INFINITY), [82., 296.], 0.75),
             (scan.clone(), [540. - scan.size().x * ppp * 0.5, 1250.], 0.7),
         ];
         // (the glyphs' pictures, as they are now that every word above is laid out)
@@ -498,6 +498,7 @@ impl App {
             let id = p.id.clone();
             let (added, name) = self.lib.add(&id, &tracks).unwrap_or_default();
             self.keep_lib();
+            self.store.soon();
             self.people.opened = format!("{name} again (+{added})");
             return self.say(match added {
                 0 => format!("{name}: nothing new in it"),
@@ -511,9 +512,10 @@ impl App {
         }
         self.lib.add(&id, &tracks);
         self.keep_lib();
+        self.store.soon();
         let n = self.lib.playlist(&id).map_or(0, |p| p.tracks.len());
         self.people.opened = format!("{} ({n})", r.name);
-        self.say(format!("Imported {}: {n} songs, ready to play", r.name));
+        self.say(format!("Imported {}: {}, ready to play", r.name, crate::ui::many(n, "song")));
         let ctx = self.ctx.clone();
         self.act(&ctx, crate::Act::Open(crate::View::Playlist(id)));
     }

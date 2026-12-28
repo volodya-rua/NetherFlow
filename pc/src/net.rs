@@ -23,8 +23,8 @@
 // request fails at once; --net real is the one that asks for the real thing.
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 mod lines;
@@ -203,10 +203,38 @@ pub fn behind<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
+thread_local!(static WANTED: std::cell::RefCell<Vec<Arc<AtomicU8>>> = const { std::cell::RefCell::new(Vec::new()) });
+
+/// `f`, asking for nobody (behind), told by `by` once somebody waits for it after all (want): on from there it asks as that
+/// one would — its turn at once, not after all else — and nothing's asked a second time (flow.rs: Once).
+pub fn wanted<T>(by: &Arc<AtomicU8>, f: impl FnOnce() -> T) -> T {
+    WANTED.with_borrow_mut(|w| w.push(by.clone()));
+    let out = f();
+    WANTED.with_borrow_mut(Vec::pop);
+    out
+}
+pub fn want(by: &AtomicU8) {
+    let _g = guard().0.lock().unwrap(); // (so that none of those waiting for a turn misses it)
+    by.store(1 + u8::from(FRONT.get()), Relaxed);
+    guard().1.notify_all();
+}
+// (0: nobody waits for it; 1: somebody does; 2: for the song someone picked — front)
+fn hurried() -> u8 {
+    WANTED.with_borrow(|w| w.iter().map(|w| w.load(Relaxed)).max().unwrap_or(0))
+}
+
 /// `f`, about to run on a thread of its own, asks as this one does: what nobody's waiting for here, nobody is there.
 pub fn as_here<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
-    let unwaited = unwaited();
-    move || if unwaited { behind(f) } else { f() }
+    let (unwaited, by) = (unwaited(), WANTED.with_borrow(Vec::clone));
+    move || {
+        if !unwaited {
+            return f();
+        }
+        let was = WANTED.replace(by);
+        let out = behind(f);
+        WANTED.set(was);
+        out
+    }
 }
 
 thread_local!(static SAVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
@@ -327,7 +355,7 @@ fn paced((m, cv): &(Mutex<Guard>, Condvar), what: usize, stale: &dyn Fn() -> boo
     if stale() {
         return Err(STALE.into());
     }
-    let (front, behind, saving, minute) = (FRONT.get(), BEHIND.get(), SAVING.get(), knobs().3);
+    let (mut front, mut behind, saving, minute) = (FRONT.get() || hurried() == 2, unwaited(), SAVING.get(), knobs().3);
     let mut g = m.lock().unwrap();
     if g.closed(what) {
         if behind || g.probe[what].is_some_and(|p| p.elapsed() < Duration::from_secs(8)) {
@@ -337,6 +365,13 @@ fn paced((m, cv): &(Mutex<Guard>, Condvar), what: usize, stale: &dyn Fn() -> boo
     }
     g.front += u32::from(front);
     loop {
+        if behind && !unwaited() {
+            behind = false; // (somebody waits for it now)
+            if hurried() == 2 && !front {
+                front = true;
+                g.front += 1;
+            }
+        }
         // (passed over while it waited; or, wanted by nobody yet, YouTube refused something meanwhile)
         let no = if stale() { STALE } else if behind && resting() { LIMITED } else { "" };
         if !no.is_empty() {
@@ -502,9 +537,9 @@ pub fn rest() {
     pace(|p| p.refused(now(), knobs().1));
 }
 
-/// Whether what's asked on this thread is something nobody is waiting for (behind()).
+/// Whether what's asked on this thread is something nobody is waiting for (behind(), and not since: want).
 pub fn unwaited() -> bool {
-    BEHIND.get()
+    BEHIND.get() && hurried() == 0
 }
 
 /// A YouTube list is due a read and the hour has no room: the lookups, which take every turn that comes free, leave it
@@ -537,7 +572,7 @@ impl Pace {
 // then_of). It answers: over. Legal, 28 Dec
 struct No {
     of: String, // (the host — or the one address that led on to another, which said it)
-    at: Instant, // (when it last did)
+    at: Option<Instant>, // (when it last did: None, its askers only gave up on it — gave_up)
     all: Instant,
     behind: Instant,
     times: u32,
@@ -552,18 +587,45 @@ pub fn refused_for(url: &str) -> Duration {
     till.map_or(Duration::ZERO, |t| t.saturating_duration_since(now))
 }
 
+/// Whether an address's host said till when it's to be left alone, and that's still to come.
+pub fn told(url: &str) -> bool {
+    let (host, now) = (host_of(url), Instant::now());
+    NOES.lock().unwrap().iter().any(|n| (n.of == host || n.of == url) && n.all > now)
+}
+
+/// Whether an address's host has said no since `t`: to a question just asked, or to another's while one waited its turn.
+pub fn refused_since(url: &str, t: Instant) -> bool {
+    let host = host_of(url);
+    NOES.lock().unwrap().iter().any(|n| (n.of == host || n.of == url) && n.at >= Some(t))
+}
+
+/// As refused_since, and it didn't say till when (one that did is over once that time is).
+pub fn refused_untold(url: &str, t: Instant) -> bool {
+    let host = host_of(url);
+    NOES.lock().unwrap().iter().any(|n| (n.of == host || n.of == url) && n.at >= Some(t) && Some(n.all) <= n.at)
+}
+
 /// A host (or an address) said no: `after`, its Retry-After (seconds, or a date); `secs`, its first rest when it says none.
 pub fn said_no(of: &str, after: Option<&str>, secs: u64) {
+    leave(of, after, secs, true);
+}
+
+/// What nobody's waiting for gave up on a host that's only busy: such a rest from all of that, and no "no" of the host's.
+pub fn gave_up(of: &str, secs: u64) {
+    leave(of, None, secs, false);
+}
+
+fn leave(of: &str, after: Option<&str>, secs: u64, refused: bool) {
     let now = Instant::now();
     let till = |s: &str| u64::try_from(crate::shows::when(s) - crate::epoch_ms() as i64 / 1000).ok();
     let said = after.and_then(|s| s.trim().parse::<u64>().ok().or_else(|| till(s))).filter(|s| *s > 0).map(|s| s.min(3600));
     let mut l = NOES.lock().unwrap();
     let i = l.iter().position(|n| n.of == of).unwrap_or_else(|| {
-        l.push(No { of: of.into(), at: now, all: now, behind: now, times: 0 });
+        l.push(No { of: of.into(), at: None, all: now, behind: now, times: 0 });
         l.len() - 1
     });
     let n = &mut l[i];
-    n.at = now;
+    n.at = if refused { Some(now) } else { n.at };
     n.times += u32::from(now >= n.behind); // (several asked at one moment: one refusal)
     let rest = (said.unwrap_or(secs) << n.times.saturating_sub(1).min(6)).min(3600);
     n.all = n.all.max(now + Duration::from_secs(said.unwrap_or(0)));
@@ -575,16 +637,19 @@ pub fn host(url: &str) -> &str {
     host_of(url)
 }
 
-// what a host's answer says of that (at: the address asked, a test's stand-in's maybe; sent: when)
-fn heard(url: &str, at: &str, sent: Instant, res: &ureq::http::Response<ureq::Body>) {
+// what a host's answer says of that (at: the address asked, a test's stand-in's maybe; sent: when; words: a lookup's, not
+// a stream's: any error of it that says when to come back is a no, but a 404, "there's none")
+fn heard(url: &str, at: &str, sent: Instant, res: &ureq::http::Response<ureq::Body>, words: bool) {
+    let till = res.headers().get("retry-after").and_then(|v| v.to_str().ok());
     match res.status().as_u16() {
-        429 => {
+        // (an error page that says when to come back is a no too; a stream's of YouTube's passes)
+        s if s == 429 || (s >= 500 || words && s >= 400 && s != 404) && till.is_some() && !host_of(url).ends_with(".googlevideo.com") => {
             let own = host_of(&ureq::ResponseExt::get_uri(res).to_string()) == host_of(at);
-            said_no(if own { host_of(url) } else { url }, res.headers().get("retry-after").and_then(|v| v.to_str().ok()), 600);
+            said_no(if own { host_of(url) } else { url }, till, 600);
         }
         200 | 206 | 404 => {
             let now = Instant::now();
-            NOES.lock().unwrap().retain(|n| now < n.all || sent < n.at || n.of != host_of(url) && n.of != url);
+            NOES.lock().unwrap().retain(|n| now < n.all || Some(sent) < n.at || n.of != host_of(url) && n.of != url);
         }
         _ => {}
     }
@@ -652,7 +717,7 @@ pub fn text_unless(url: &str, headers: &[(&str, &str)], body: Option<&str>, stal
             return Err(format!("HTTP {}", res.status().as_u16()));
         }
         if !yt && !apple {
-            heard(&from, &to, sent, &res);
+            heard(&from, &to, sent, &res, true);
         }
         let status = res.status().as_u16();
         let text = res.body_mut().read_to_string().map_err(e)?;
@@ -919,7 +984,7 @@ pub fn part_in(url: &str, from: u64, last: u64, secs: u64, some: bool) -> Result
             e.to_string()
         })
     })?;
-    heard(url, &at, sent, &res);
+    heard(url, &at, sent, &res, false);
     let code = res.status().as_u16();
     let head = |k: &str| res.headers().get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
     let total = head("content-range").and_then(|s| s.rsplit('/').next().and_then(|n| n.trim().parse().ok()));
@@ -1081,7 +1146,7 @@ pub fn open(url: &str, range: Option<&str>, live: bool) -> Result<(u16, Vec<(&'s
         })
     };
     let res = straight(&at, range.is_none_or(|r| r.starts_with("bytes=0-")), live, ask)?;
-    heard(url, &at, sent, &res);
+    heard(url, &at, sent, &res, false);
     let head = ["content-length", "content-range", "accept-ranges"].into_iter().filter_map(|k| Some((k, res.headers().get(k)?.to_str().ok()?.to_string()))).collect();
     Ok((res.status().as_u16(), head, res.into_body().into_reader()))
 }
@@ -1130,6 +1195,7 @@ mod tests {
         said_no("no.example", None, 600);
         said_no("no.example", None, 600); // (the same moment's)
         assert_eq!((left(u), left("https://no.example/two"), left("https://yes.example/one")), ((0., 600.), (0., 600.), (0., 0.)));
+        assert!(!told(u));
         let over = || NOES.lock().unwrap().iter_mut().for_each(|n| (n.all, n.behind) = (Instant::now(), Instant::now()));
         over();
         said_no("no.example", None, 600);
@@ -1137,6 +1203,7 @@ mod tests {
         over();
         said_no("no.example", Some("30"), 600);
         assert_eq!(left(u), (30., 120.));
+        assert!(told(u));
         said_no("no.example", Some("86400"), 600);
         assert_eq!(left(u), (3600., 3600.));
         // (a date: till then; one that's past, no time at all)
@@ -1149,10 +1216,27 @@ mod tests {
         // (it answers what was asked before that: it rests on; what was asked since: over)
         let ok = ureq::http::Response::builder().status(200).body(ureq::Body::builder().data("")).unwrap();
         said_no("busy.example", None, 600);
-        heard("https://busy.example/a", "http://127.0.0.1:1/busy.example/a", Instant::now() - Duration::from_millis(5), &ok);
+        heard("https://busy.example/a", "http://127.0.0.1:1/busy.example/a", Instant::now() - Duration::from_millis(5), &ok, true);
         assert_eq!(left("https://busy.example/b"), (0., 600.));
-        heard("https://busy.example/a", "http://127.0.0.1:1/busy.example/a", Instant::now(), &ok);
+        heard("https://busy.example/a", "http://127.0.0.1:1/busy.example/a", Instant::now(), &ok, true);
         assert_eq!(left("https://busy.example/b"), (0., 0.));
+        // (since when it said no: what's asked after that isn't it; an error of a lookup's that names a time, a stream's not)
+        let began = Instant::now();
+        assert!(!refused_since("https://since.example/a", began));
+        for (s, words, no) in [(403, false, false), (404, true, false), (403, true, true)] {
+            let url = format!("https://since.example/{s}");
+            crate::stream::fake::host(&url, move |_, c| drop(std::io::Write::write_all(c, format!("HTTP/1.1 {s} No\r\nRetry-After: 30\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes())));
+            if words {
+                let _ = get(&url, &[]);
+            } else {
+                let _ = open(&url, None, false);
+            }
+            assert_eq!(refused_since("https://since.example/b", began), no, "{s} {words}");
+        }
+        assert!(!refused_since("https://since.example/a", Instant::now() + Duration::from_millis(1)));
+        // (one only busy, given up on by what nobody's waiting for: left alone by that, and it said no "no")
+        gave_up("tired.example", 60);
+        assert_eq!((left("https://tired.example/a"), refused_since("https://tired.example/a", began)), ((0., 60.), false));
     }
 
     // a request that reached no internet (no name found, no route) says so; a host down, or one that said no, doesn't
@@ -1253,6 +1337,27 @@ mod tests {
         assert!(out.into_iter().all(|t| t.join().unwrap().is_ok()));
         let g = gd.0.lock().unwrap();
         assert_eq!((g.live, g.back), (0, 0));
+    }
+
+    // a lookup nobody was waiting for, waiting for its turn after all else, goes at once when somebody does wait for it (flow.rs:
+    // Once) — on a thread of its own too (as_here)
+    #[test]
+    fn a_lookup_somebody_waits_for_after_all_goes_at_once() {
+        let gd = Arc::new((Mutex::new(Guard::new(1.)), Condvar::new())); // (a turn for what's picked, none for the rest: LEFT)
+        let by = Arc::<AtomicU8>::default();
+        let (g, b, t) = (gd.clone(), by.clone(), Instant::now());
+        let ahead = std::thread::spawn(move || {
+            let ask = || (paced(&g, LOOK, &|| false, || Ok(String::new())), unwaited());
+            wanted(&b, || behind(|| std::thread::scope(|s| s.spawn(as_here(ask)).join().unwrap())))
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!ahead.is_finished() && gd.0.lock().unwrap().front == 0);
+        front(|| want(&by));
+        gd.1.notify_all();
+        assert_eq!(ahead.join().unwrap(), (Ok(String::new()), false));
+        assert!(t.elapsed() < Duration::from_millis(900), "{:?}", t.elapsed());
+        let g = gd.0.lock().unwrap();
+        assert_eq!((g.front, g.live, g.back), (0, 0, 0));
     }
 
     // songs being saved leave two turns to one picked meanwhile, till the last of them is on its way
@@ -1385,7 +1490,7 @@ pub fn open_stream(url: &str, range: &str) -> Result<(u16, Vec<(&'static str, St
         lines::doubt(host_of(&at));
         e.to_string()
     }))?;
-    heard(url, &at, sent, &res);
+    heard(url, &at, sent, &res, false);
     let head = ["content-length", "content-range", "accept-ranges"].into_iter().filter_map(|k| Some((k, res.headers().get(k)?.to_str().ok()?.to_string()))).collect();
     Ok((res.status().as_u16(), head, res.into_body().into_reader()))
 }

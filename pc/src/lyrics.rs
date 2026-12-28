@@ -68,6 +68,7 @@ pub struct State {
     // turn or being asked, "?" no answer — with when its row was last drawn. The rows waiting, the latest shown last,
     // with their upload's title; how many are being asked; the times rows were last drawn: the frame before, this one)
     marks: HashMap<String, (&'static str, f64)>,
+    knew: HashMap<String, f64>, // (those asked again that had words alone: their mark stays meanwhile, and since when)
     wait: Vec<(Track, String)>,
     marking: usize,
     drawn: (f64, f64),
@@ -331,6 +332,9 @@ fn look<L: FnOnce() -> (fetch::Listed, Option<Yt>, bool)>(
     by_name: impl Fn(f64) -> fetch::Found + Sync, words: impl Fn() -> Option<fetch::Timed> + Sync, theirs: impl Fn(&Plays) -> L, again: impl Fn() -> bool, send: impl Fn(Lyr, bool),
 ) {
     let (a, d) = (t.artist.as_str(), t.dur);
+    // (the database said "too many requests" to this look, and not till when: not asked again for it)
+    let began = Instant::now();
+    let no = || net::refused_untold(fetch::LRCLIB, began);
     std::thread::scope(|s| {
         let w = s.spawn(net::as_here(&words));
         let f = s.spawn(net::as_here(|| by_name(d)));
@@ -348,7 +352,7 @@ fn look<L: FnOnce() -> (fetch::Listed, Option<Yt>, bool)>(
         if certain && !soon {
             send(Lyr::new(&f.raw, false, "", f.kind, &f.src, NONE, false, &[]), true);
         }
-        let for_length = |f: fetch::Found| fetch::for_length(f, d, p.len, || by_name(p.len));
+        let for_length = |f: fetch::Found| if f.unsure() && no() { f } else { fetch::for_length(f, d, p.len, || by_name(p.len)) };
         let mut found = for_length(f);
         let mut timed = w.join().ok().flatten();
         let ours = fetch::pick(&found, timed.clone(), a, d, p.len, alts, want);
@@ -361,14 +365,15 @@ fn look<L: FnOnce() -> (fetch::Listed, Option<Yt>, bool)>(
         if !(first.unsure && first.raw.is_empty() || first.retry) || !again() {
             return;
         }
-        if found.unsure() {
+        if found.unsure() && !no() {
             found = for_length(by_name(d));
         }
+        // (by itself, this time: a word-timing site that has said no isn't asked, by the song's other names neither — pick)
         if timed.is_none() {
-            timed = words();
+            timed = net::behind(&words);
         }
         let (y, by, _) = theirs(&p)();
-        let again = fetch::with_listed(fetch::pick(&found, timed, a, d, p.len, alts, want), &y, by.as_ref(), want);
+        let again = fetch::with_listed(net::behind(|| fetch::pick(&found, timed, a, d, p.len, alts, want)), &y, by.as_ref(), want);
         if !(first.retry && (again.retry || again.raw.is_empty())) {
             send(Lyr::of(&again, true), false);
         }
@@ -388,7 +393,7 @@ fn mark(t: Track, upload: String, tx: std::sync::mpsc::Sender<crate::Msg>, ctx: 
     } else if l.kind == "synced lyrics" || fetch::words(a, n, d, &Default::default()).is_some() {
         "synced"
     } else if fetch::words_rest() {
-        "" // (they may have it timed: not known)
+        if l.raw.is_empty() { "" } else { "plain?" } // (they may have it timed: not known, or its words alone till they answer again)
     } else if !l.raw.is_empty() {
         "plain"
     } else {
@@ -419,10 +424,14 @@ pub fn lines_now(t: &Track, upload: &str) -> Vec<(f64, String)> {
 }
 
 /// A song's lyrics to keep with it on this device (saved.rs: the page's "with its lyrics"), looked for as when it plays
-/// (once, no second try): what lyrics_song reads back, as JSON — None when there are none, or nobody answered.
-pub fn to_keep(t: &Track, upload: &str) -> Option<String> {
+/// (once, no second try): what lyrics_song reads back, as JSON — Some(None): there are none. None: nobody answered, or the
+/// database was busy (something found elsewhere or not): to be asked again.
+pub fn to_keep(t: &Track, upload: &str) -> Option<Option<String>> {
     let (a, n, d) = (t.artist.as_str(), t.title.as_str(), t.dur);
-    if a.trim().is_empty() || n.trim().is_empty() || !net::on() {
+    if a.trim().is_empty() || n.trim().is_empty() {
+        return Some(None);
+    }
+    if !net::on() {
         return None;
     }
     let alts = fetch::alts(n, a, upload);
@@ -432,10 +441,20 @@ pub fn to_keep(t: &Track, upload: &str) -> Option<String> {
     };
     let (found, timed) = std::thread::scope(|s| {
         let w = s.spawn(net::as_here(|| fetch::words(a, n, d, &Default::default())));
-        (fetch::by_name(a, n, d, &alts, 15), w.join().ok().flatten())
+        (fetch::by_name(a, n, d, &alts, if net::unwaited() { 0 } else { 15 }), w.join().ok().flatten())
     });
     let p = fetch::pick(&found, timed, a, d, d, &alts, want); // (its sound still downloading: the catalogue's length is the one timed to)
-    (!p.raw.is_empty() && !p.unsure && !p.retry).then(|| serde_json::json!({ "raw": p.raw, "yrc": p.yrc, "guide": p.guide, "kind": p.kind, "src": p.src, "extra": p.extra }).to_string())
+    (!p.unsure && !p.retry).then(|| (!p.raw.is_empty()).then(|| serde_json::json!({ "raw": p.raw, "yrc": p.yrc, "guide": p.guide, "kind": p.kind, "src": p.src, "extra": p.extra }).to_string()))
+}
+
+/// The open lyrics database is left alone just now by all that nobody's waiting for (net.rs).
+pub fn rests() -> bool {
+    !net::behind(|| net::refused_for(fetch::LRCLIB)).is_zero()
+}
+
+/// … and a word-timing site.
+pub fn words_rest() -> bool {
+    net::behind(fetch::words_rest)
 }
 
 // word timing with its translations and backing vocals after it (fetch::ttml_to_yrc's rows: timing::parse_yrc reads them)
@@ -494,7 +513,8 @@ impl App {
             Msg::Got(load, lyr, early) => (load, lyr, early),
             Msg::Mark(id, k) => {
                 self.lyrics.marking -= 1;
-                self.lyrics.marks.insert(id, (if k.is_empty() { "?" } else { k }, self.t));
+                let knew = if k.is_empty() { None } else { self.lyrics.knew.remove(&id) };
+                self.lyrics.marks.insert(id, (if k.is_empty() { "?" } else { k }, knew.filter(|_| k.starts_with("plain")).unwrap_or(self.t)));
                 return;
             }
             Msg::Timed(d) => return self.lyrics_timed(d),
@@ -775,15 +795,18 @@ impl App {
         let st = &mut self.lyrics;
         if st.drawn.1 != now {
             st.drawn = (st.drawn.1, now);
-            let rests = net::behind(|| (!net::refused_for(fetch::LRCLIB).is_zero(), fetch::words_rest()));
+            let rests = (rests(), words_rest());
             let was = std::mem::replace(&mut st.rests, rests);
             st.woken = was.0 && !rests.0 || was.1 && !rests.1;
         }
         let ask = match st.marks.get_mut(id) {
             Some(m) => {
                 // (no answer, and its row shown anew — not while a word-timing site rests: that's what's missing —, or a rest over: asked again)
-                let again = m.0 == "?" && (now - m.1 > 1. && !st.rests.1 || st.woken);
-                if m.0.is_empty() || m.0 == "?" {
+                let again = m.0 == "?" && (now - m.1 > 1. && !st.rests.1 || st.woken) || m.0 == "plain?" && !st.rests.1;
+                if again && m.0 == "plain?" {
+                    st.knew.insert(id.clone(), m.1);
+                }
+                if m.0.is_empty() || m.0 == "?" || again {
                     *m = (if again { "" } else { m.0 }, now);
                 }
                 again
@@ -805,7 +828,8 @@ impl App {
                 _ => {}
             }
         }
-        st.marks.get(id).copied().filter(|m| !m.0.is_empty() && m.0 != "?")
+        let m = st.marks.get(id).map(|m| (m.0.trim_end_matches('?'), m.1)).filter(|m| !m.0.is_empty());
+        m.or_else(|| Some(("plain", *st.knew.get(id)?)))
     }
 
     /// The song playing's lyrics still being found (the stage's Loading says so: screen.rs).
@@ -1178,7 +1202,10 @@ impl App {
         if shows == Shows::Loading {
             self.flow_for(0.5);
         }
-        let mut s = stage::Stage { p: c.p.clone(), th: c.th, win: egui::vec2(c.w, c.h), room: mid, ls: self.sing_ls(self.lyrics_size().1) * self.place_ls(), al: self.lyrics_align().1, t, since: if crate::cursor::motion() { (self.flow - self.lyrics.since) as f32 } else { 1e4 } }; // (less motion: each entrance done)
+        let near = if crate::ui::low(c.h) { 0. } else { self.phone.stage[5] }; // (Horizontal layout's Classic: the sung line alone till its controls go — Player.kt)
+        // (…and with no look of the lyrics' picked, 1.6.5's: that line large — Shell.kt's classic())
+        let old = crate::phone::on() && !crate::phone::tv() && c.w > c.h && self.own_classic() && !self.side_by() && self.store.get("netherflow.lanim").is_empty();
+        let mut s = stage::Stage { near, kit: self.phone.stage[5], p: c.p.clone(), th: c.th, win: egui::vec2(c.w, c.h), room: mid, ls: self.sing_ls(self.lyrics_size().1) * self.place_ls(), al: self.lyrics_align().1, t, since: if crate::cursor::motion() { (self.flow - self.lyrics.since) as f32 } else { 1e4 } }; // (less motion: each entrance done)
         let mut lean = self.lean_from(&s.p); // (the deck leans to the mouse: cursor.rs)
         stage::under::set(self.knob("Translation line") == "Under the line", self.knob("Backing vocals") == "Small", lyr.as_ref(), idx); // (the sung line's translation and backing vocals)
         match (shows, lyr) {
@@ -1193,11 +1220,11 @@ impl App {
                 // — the page's phone .mid)
                 let up = crate::ui::upright(c.w, c.h);
                 let strip = if up { egui::Rect::from_min_max(mid.min, egui::pos2(mid.max.x, mid.min.y + if crate::phone::on() { 52. } else { (0.26 * mid.height()).round() })) } else { mid };
-                let w = if mid.width() < 0.55 * c.w || parts == "Off" || crate::ui::low(c.h) { 0. } else { stage::map(ui, &s, &l, idx, ip, dur, strip, &mut self.lyrics.map_y, show, self.panel.is_none(), parts, acts) };
+                let w = if mid.width() < 0.55 * c.w || parts == "Off" || near <= 0. { 0. } else { stage::map(ui, &s, &l, idx, ip, dur, strip, &mut self.lyrics.map_y, show.min(near), self.panel.is_none(), parts, acts) };
                 if w > 0. && up {
                     s.room.min.y = strip.max.y + 16.;
                 } else if w > 0. {
-                    s.room.max.x -= w + 48.;
+                    s.room.max.x -= (w + 48.) * near;
                 }
                 lean = self.lean_from(&s.p); // (not the map)
                 s.th = self.lyrics_th(s.th); // (the words in Customize › Lyrics colours: the map keeps the mood's)
@@ -1206,7 +1233,7 @@ impl App {
                         let art = crate::screen::cover(&mut self.covers, &c.ctx, &song, room);
                         stage::intro(&s, &song, art, first, &l.lines[0].text, (t / 3.5 % 1.) as f32 * std::f32::consts::TAU, &self.lyrics_status(), crate::phone::on() && self.side_by());
                     }
-                    Some(i) if !kin && anim::draw(&mut self.lyrics.anim, &s, &l, i, dur, c, self.flow, &self.store) => {
+                    Some(i) if !kin && !old && anim::draw(&mut self.lyrics.anim, &s, &l, i, dur, c, self.flow, &self.store) => {
                         if self.soul_in(false) {
                             lean = self.lean_from(&s.p); // (the light's the backdrop's: the words stay over it)
                         }
@@ -1351,6 +1378,38 @@ mod look_tests {
                 assert_eq!((&last.0, last.2), (&want, false), "case {i}, order {late:?}");
                 assert!(early.contains(&got.len()) && got.iter().all(|g| g.2) && got.windows(2).all(|g| !g[0].1 && g[1].1), "case {i}, order {late:?}: {got:?}");
             }
+        }
+    }
+
+    // the second look, six seconds on: the database asked again when it was only busy — though the rows' marks gave up on it
+    // meanwhile — or named a time that's over by then; neither then nor for the upload's own length when it said "too many
+    // requests" and no time
+    #[test]
+    fn the_second_look_leaves_a_site_that_said_no() {
+        let t = Track { id: "1".into(), title: "Two Looks".into(), artist: "The Testers".into(), dur: 100., ..Default::default() };
+        for (no, asks) in [(None, 3), (Some(None), 1), (Some(Some("1")), 3)] {
+            let (asked, got) = (std::sync::Mutex::new(0), std::cell::RefCell::new(Vec::new()));
+            let (tx, plays) = mpsc::channel();
+            tx.send(Plays { len: 130., vid: None, others: Vec::new() }).unwrap();
+            let by_name = |_: f64| {
+                let mut k = asked.lock().unwrap();
+                *k += 1;
+                if *k > 2 {
+                    return fetch::Found { raw: LINES.into(), dur: 130., src: "x".into(), exact: true, instrumental: false, kind: "synced lyrics" };
+                }
+                match no {
+                    Some(after) => net::said_no(net::host(fetch::LRCLIB), after, 600),
+                    None => net::gave_up(net::host(fetch::LRCLIB), 60),
+                }
+                fetch::Found { kind: "lyrics busy", ..Default::default() }
+            };
+            let none = |_: &Plays| || (fetch::Listed::default(), None, true);
+            let again = || {
+                std::thread::sleep(std::time::Duration::from_millis(if no == Some(Some("1")) { 1100 } else { 0 }));
+                true
+            };
+            look(&t, "", &[], plays, false, by_name, || None, none, again, |l, _| got.borrow_mut().push(!l.lines.is_empty()));
+            assert_eq!((*asked.lock().unwrap(), got.into_inner().last()), (asks, Some(&(asks > 1))), "{no:?}");
         }
     }
 

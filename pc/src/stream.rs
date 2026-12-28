@@ -888,8 +888,8 @@ fn gave_up(url: &str) -> bool {
     FAILING.lock().unwrap().iter().any(|f| f.0 == url && fresh(f) && f.1.elapsed() >= Duration::from_secs(30))
 }
 
-// addresses whose host said "too many requests" (429): none asked again for ten minutes, by whoever wants it — asking on
-// makes it worse —, nor any other of that host's as long as it said, or, by what nobody's waiting for, while it rests (net.rs)
+// addresses whose host said "too many requests" (429), and not till when: none asked again for ten minutes, by whoever wants
+// it — asking on makes it worse —, nor any other of that host's as long as it said, or, by what nobody's waiting for, while it rests (net.rs)
 static ENOUGH: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
 fn enough(url: &str) -> bool {
@@ -916,7 +916,9 @@ pub fn failing() -> bool {
 // it was said now: a stream's of YouTube's, it's limiting this connection — what nobody pressed rests (net.rs), and the
 // song waits instead of being skipped (main.rs). (Said to a start fetched ahead: only the rest, what's pressed still goes)
 fn too_many(url: &str) {
-    ENOUGH.lock().unwrap().push((url.to_string(), Instant::now()));
+    if url.contains(".googlevideo.com/") || !net::told(url) {
+        ENOUGH.lock().unwrap().push((url.to_string(), Instant::now()));
+    }
     if url.contains(".googlevideo.com/") {
         if net::unwaited() {
             net::rest();

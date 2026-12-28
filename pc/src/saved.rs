@@ -19,11 +19,11 @@ use eframe::egui::epaint::RectShape;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Pos2, Rect, Stroke};
 use serde_json::{json, Value};
 use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const AT_ONCE: usize = 3; // (the page's DL_AT_ONCE: many more, and their host starts to slow them down)
 // (the songs after those whose upload and address are found meanwhile: their bytes start the moment a place is free. Two,
@@ -71,8 +71,8 @@ pub enum Act {
 pub enum Msg {
     /// A song's saving is over: which try of it, and how it went.
     Done(u64, End),
-    /// A song's lyrics looked for (its id), to keep with it: none when there are none, or nobody answered.
-    Lyrics(String, Option<String>),
+    /// A song's lyrics looked for (its id), to keep with it: Some(None) when there are none; None: nobody answered.
+    Lyrics(String, Option<Option<String>>),
     /// The first stream has come past its first megabyte (Line): the next songs are looked up.
     Sure,
     /// A minute's gone by: what waits for the internet is tried, liked songs are saved by themselves.
@@ -92,6 +92,8 @@ pub enum End {
     Stopped,
     /// No internet, or YouTube limiting this connection: it waits, and carries on when it's back.
     NoNet,
+    /// Its own site said "too many requests": it waits for that.
+    Busy,
     /// It couldn't be saved: why, in the page's own words.
     Failed(String),
 }
@@ -143,7 +145,8 @@ struct Job {
     lyrics: bool, // (its lyrics kept with it: the page's withLyrics)
     words: Option<Option<String>>, // (those, or that there are none: found before its sound was whole)
     upgrade: bool, // (saved again in place of its old copy: Save again, better quality)
-    many: bool, // (one of more than a few pressed at once, left by a run before, or refused once: it waits for room in the hour — net::room_in)
+    many: bool, // (a song — an episode asks nothing of YouTube — of more than a few pressed at once, left by a run before, or refused once: it waits for room in the hour — net::room_in)
+    busy: bool, // (End::Busy: its own site is what it waits for)
 }
 
 /// The places songs' bytes come in, AT_ONCE of them. A song looked up ahead waits here for its own: the first in line goes
@@ -235,6 +238,9 @@ pub struct State {
     line: Arc<Line>,
     left: Vec<u64>, // (the jobs written down as still to come, in their order: saved_left)
     asked: HashSet<String>, // (the songs whose lyrics are being looked for: three at a time)
+    mute: HashMap<String, u32>, // (those nobody answered for, how often this run, one left over from the run before having had one: looked for again after the others, one at a time, five times at most)
+    lull: (f64, u32), // (nobody answered: none looked for again till then — a minute, twice as long each time)
+    news: bool, // (one more waits than saved_idle last said)
     loaded: (u64, f64), // (the song pressed last — which load of the app's — and where it began)
     done: Vec<String>,
     failed: Vec<(String, String)>,
@@ -262,9 +268,9 @@ impl State {
     }
 
     /// Songs waiting for the internet, one of them tried each minute, or for room in YouTube's hour: the computer doesn't
-    /// fall asleep on them (mood.rs).
+    /// fall asleep on them (mood.rs) — on one whose own site refused it twice, it does.
     pub fn waits(&self) -> bool {
-        !self.waiting.is_empty() || !self.queue.is_empty()
+        self.waiting.iter().any(|j| !(j.busy && j.again)) || !self.queue.is_empty()
     }
 
     fn job(&self, id: &str) -> Option<(u8, &Job)> {
@@ -354,6 +360,16 @@ fn stay(was: &[u64], now: &[u64]) -> Option<Vec<bool>> {
     rest.peek().is_none().then_some(stays)
 }
 
+// what a download of its own site's asks, but for a song (YouTube's, Audius's): the site — the host its address names, and
+// its show: many shows' files are reached through one counter's host
+fn site(t: &Track) -> Option<String> {
+    (!t.ep.is_empty()).then(|| format!("{}\n{}\n{}", net::host(&t.ep), t.artist, t.album))
+}
+// whether that site rests still, by what it said of this file, or its host of all of them
+fn rests(j: &Job) -> bool {
+    !net::behind(|| net::refused_for(&j.t.ep)).is_zero()
+}
+
 /// A size as the page says it: "12 MB", "1.4 GB".
 fn mb(n: u64) -> String {
     if n >= 1_000_000_000 {
@@ -378,17 +394,31 @@ fn words_of(k: u8, j: &Job) -> String {
         (0, 1000..) => "Finishing".into(),
         (0, got) => format!("Downloading | {}", Some(pct(&j.t, got)).filter(|p| !p.is_empty()).unwrap_or("starting".into())),
         (1, _) if j.upgrade => "Waiting | downloading again in better quality".into(),
-        _ => match net::room_in().filter(|_| k == 2 || j.many) {
-            Some(s) => format!("{} | goes on in {} min", waits_for(), (s / 60.).ceil().max(1.)),
-            None if k == 2 => waits_for().into(),
+        _ => match net::room_in().filter(|_| !j.busy && j.many) {
+            Some(s) => format!("{} | goes on in {} min", waits_for(false, true), (s / 60.).ceil().max(1.)),
+            None if k == 2 => waits_for(j.busy, j.many).into(),
             None => "Waiting".into(),
         },
     }
 }
 
-// what a song that couldn't be asked for waits for: YouTube (the hour full, or its rest after a refusal), or the internet
-fn waits_for() -> &'static str {
-    if net::room_in().is_some() { "Waiting for YouTube" } else { "Waiting for the internet" }
+// what a song that couldn't be asked for waits for: its own site (`busy`: Job's), YouTube (the hour full, or its rest after a
+// refusal: `song` — an episode asks nothing of it), or the internet
+fn waits_for(busy: bool, song: bool) -> &'static str {
+    if busy {
+        "Waiting for its site"
+    } else if song && net::room_in().is_some() {
+        "Waiting for YouTube"
+    } else if no_net() {
+        "Waiting for the internet"
+    } else {
+        "Waiting for an answer"
+    }
+}
+
+// whether it's the internet that's gone, by the system's word or the last request's (else somebody didn't answer, or only in part)
+fn no_net() -> bool {
+    !net::online() || net::nothing()
 }
 
 // a failure's words without its kind ("unplayable: Video unavailable": "Video unavailable") — what the page says
@@ -418,7 +448,7 @@ fn how_it_went(done: &[String], failed: &[(String, String)]) -> Option<String> {
         ([one], []) => Some(format!("Saved for offline: {one}")),
         ([], [(name, why)]) => Some(format!("Couldn't save {name}: {why}")),
         _ => {
-            let came = (!done.is_empty()).then(|| format!("Saved {} songs for offline", done.len()));
+            let came = (!done.is_empty()).then(|| format!("Saved {} for offline", crate::ui::many(done.len(), "song")));
             let not = failed.first().map(|(_, why)| format!("{} couldn't be saved ({why})", failed.len()));
             Some(came.into_iter().chain(not).collect::<Vec<_>>().join(" | "))
         }
@@ -472,7 +502,7 @@ fn left_of(part: &Path) -> PathBuf {
 
 // a try given up: what it wrote kept to carry on from when it waits for the internet (left_of), else deleted
 fn give_up(part: &Path, e: &End) {
-    if !matches!(e, End::NoNet) || std::fs::rename(part, left_of(part)).is_err() {
+    if !matches!(e, End::NoNet | End::Busy) || std::fs::rename(part, left_of(part)).is_err() {
         let _ = std::fs::remove_file(part);
     }
 }
@@ -503,9 +533,10 @@ fn whole(url: &str, to: &Path, came: &dyn Fn(u64, u64), stop: &AtomicBool, again
         }
         // (no answer at all: the internet's gone, and it waits; an answer that isn't the stream: this upload won't come)
         let (code, all, b) = got_part.map_err(|e| if e.starts_with("HTTP ") { no() } else { End::NoNet })?;
-        // ("too many requests": never asked again now — YouTube limiting this connection, the song waits with the rest)
+        // ("too many requests": never asked again now — YouTube limiting this connection, the song waits with the rest; its own
+        // site, for that alone)
         if code == 429 {
-            return Err(if net::resting() || !net::refused_for(&url).is_zero() { End::NoNet } else { no() });
+            return Err(if url.contains(".googlevideo.com/") { End::NoNet } else { End::Busy });
         }
         // (its address gone partway, or refused from its first byte — YouTube doesn't trust the visitor id it was found
         // with: flow::refused —: the same upload's asked for anew, as playing does (stream.rs: part_anew), and the rest
@@ -667,7 +698,7 @@ fn fetch(t: &Track, known: &[Yt], dir: &Path, seat: &Seat, came: &dyn Fn(u64, u6
             }
             Err(e) => {
                 give_up(&part, &e);
-                if matches!(e, End::Stopped | End::NoNet) {
+                if matches!(e, End::Stopped | End::NoNet | End::Busy) {
                     return e;
                 }
                 flow::forget(&v.id); // (its address may have stopped working: asked anew next time)
@@ -739,8 +770,14 @@ fn episode(t: &Track, dir: &Path, seat: &Seat, came: &dyn Fn(u64, u64)) -> End {
     if let Err(e) = std::fs::create_dir_all(dir) {
         return disk(e);
     }
+    let (began, show) = (Instant::now(), site(t).unwrap_or_default());
     if !seat.take() {
         return End::Stopped;
+    }
+    // (its site said "too many requests" to another while this one waited for its turn — or the host its show's files are led
+    // to, noted by the show below: net.rs notes such a no by the one address —: not asked)
+    if net::refused_since(&t.ep, began) || net::refused_since(&show, began) {
+        return End::Busy;
     }
     let ext = t.ep.split(['?', '#']).next().and_then(|u| u.rsplit('/').next()?.rsplit_once('.')).map(|(_, x)| x.to_ascii_lowercase());
     let file = format!("{}.{}", name_of(&t.id), ext.filter(|x| EP_KINDS.contains(&x.as_str())).unwrap_or_else(|| "mp3".into()));
@@ -751,7 +788,10 @@ fn episode(t: &Track, dir: &Path, seat: &Seat, came: &dyn Fn(u64, u64)) -> End {
             Ok(size) => break size,
             Err(e) => {
                 give_up(&part, &e);
-                if matches!(e, End::Stopped | End::NoNet) || tries == 2 {
+                if matches!(e, End::Busy) {
+                    net::said_no(&show, None, 600);
+                }
+                if matches!(e, End::Stopped | End::NoNet | End::Busy) || tries == 2 {
                     return e;
                 }
                 tries += 1;
@@ -784,6 +824,7 @@ fn len(f: &Path) -> u64 {
 // (saved again) gone, unless another of its songs plays that file too.
 fn place(s: &mut State, k: Kept, upgrade: bool, cover: Option<PathBuf>, lyrics: Option<String>) {
     let (name, title) = (name_of(&k.t.id), k.t.title.clone());
+    let t = k.t.clone();
     if let Some(c) = cover {
         let _ = std::fs::rename(c, s.dir.join(format!("{name}.cover")));
     }
@@ -806,7 +847,7 @@ fn place(s: &mut State, k: Kept, upgrade: bool, cover: Option<PathBuf>, lyrics: 
         s.done.push(title.clone()); // (saved again: said as it began, not again here — the page's way)
     }
     s.last = format!("{title} whole");
-    s.queue.extend(s.waiting.drain(..)); // (one came: the internet's there — those that waited for it go on)
+    s.queue.extend(s.waiting.extract_if(.., |j| !j.busy || site(&j.t).is_some() && site(&j.t) == site(&t) && !rests(j))); // (one came: the internet's there — those that waited for it go on, and its own site's others)
 }
 
 // A song's file already here whole, though the list doesn't have it — the app closed after it came, before the list was
@@ -850,6 +891,7 @@ impl App {
         let _ = DIR.set(dir.clone());
         let mut ids = HashSet::new();
         let list: Vec<Kept> = self.store.json(KEPT).as_array().map(|a| a.iter().filter_map(kept_from).filter(|k| ids.insert(k.t.id.clone())).collect()).unwrap_or_default();
+        self.saved.mute = list.iter().filter(|k| k.due).map(|k| (k.t.id.clone(), 1)).collect();
         (self.saved.dir, self.saved.list, self.saved.ids) = (dir, list, ids);
         self.saved.fails = self.store.json(FAILS).as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
         self.saved_tidy();
@@ -923,7 +965,6 @@ impl App {
                 let job = self.saved.cur.remove(i);
                 let s = &mut self.saved;
                 let title = job.t.title.clone();
-                let mut quiet = false;
                 let at = crate::epoch_ms() as u64;
                 // (its upload saved for another of the user's songs as it came: that file plays this one too — no second copy)
                 if let End::Whole { part, cover, size, vid, dur, mv, .. } = &mut end {
@@ -967,14 +1008,21 @@ impl App {
                         place(s, Kept { t: job.t, file, size, at, vid, off: String::new(), dur, mv: None, old: false, due: job.lyrics && job.words.is_none() }, job.upgrade, cover, job.words.flatten());
                         self.saved_new();
                     }
-                    End::NoNet => {
-                        quiet = job.again;
+                    end @ (End::NoNet | End::Busy) => {
+                        let busy = matches!(end, End::Busy);
+                        s.news |= !job.again;
                         job.got.store(0, Relaxed);
-                        s.last = format!("{title} {}", waits_for().replacen("Waiting", "waits", 1));
+                        s.last = format!("{title} {}", waits_for(busy, job.t.ep.is_empty()).replacen("Waiting", "waits", 1));
                         if net::resting() {
-                            s.queue.iter_mut().for_each(|j| j.many = true); // (YouTube refused: what was pressed before that waits with it)
+                            s.queue.iter_mut().for_each(|j| j.many = j.t.ep.is_empty()); // (YouTube refused: the songs pressed before that wait with it)
                         }
-                        s.waiting.push(Job { many: true, words: job.words.filter(Option::is_some), ..job }); // (no lyrics found says little with no internet: looked for again)
+                        if busy && site(&job.t).is_some() {
+                            // (its site's others in line wait with it: none of them is asked meanwhile)
+                            let (held, on): (VecDeque<Job>, _) = std::mem::take(&mut s.queue).into_iter().partition(|j| site(&j.t) == site(&job.t) || site(&j.t).is_some() && rests(j));
+                            s.queue = on;
+                            s.waiting.extend(held.into_iter().map(|j| Job { busy: true, again: true, ..j }));
+                        }
+                        s.waiting.push(Job { many: job.t.ep.is_empty(), busy, words: job.words.filter(Option::is_some), ..job }); // (no lyrics found says little with no internet: looked for again)
                     }
                     End::Failed(why) => {
                         s.last = format!("{title} failed: {why}");
@@ -989,18 +1037,24 @@ impl App {
                     }
                     End::Stopped => {}
                 }
-                if !quiet {
-                    self.saved_idle();
-                }
+                self.saved_idle();
                 self.saved_pump();
                 self.keep_pace(); // (what YouTube was asked, or its refusal: the app started again goes on from there)
             }
             Msg::Lyrics(id, found) => {
                 let s = &mut self.saved;
                 s.asked.remove(&id);
-                if found.is_none() && net::offline() {
-                    return; // (nobody was reached: still to come)
-                }
+                // (nobody answered: still to come — Msg::Minute, and at the next start)
+                let Some(found) = found else {
+                    if !net::offline() && !net::nothing() {
+                        *s.mute.entry(id).or_default() += 1;
+                        if self.t >= s.lull.0 {
+                            s.lull = (self.t + f64::from(60u32 << s.lull.1.min(6)), s.lull.1 + 1);
+                        }
+                    }
+                    return;
+                };
+                s.lull = (0., 0);
                 if let Some(j) = s.cur.iter_mut().find(|j| j.lyrics && j.t.id == id) {
                     j.words = Some(found); // (its sound's still coming: beside it once it's here)
                 } else if let Some(k) = s.list.iter_mut().find(|k| k.due && k.t.id == id) {
@@ -1020,20 +1074,26 @@ impl App {
             Msg::Sure => self.saved_pump(),
             Msg::Minute => {
                 self.saved_lyrics(); // (those the internet was away for)
-                let s = &mut self.saved;
-                if s.cur.is_empty() && s.queue.is_empty() && !s.waiting.is_empty() {
-                    // (what waits for the internet, or for YouTube once it has rested after a refusal — nothing is asked of it
-                    // meanwhile: one of them tried — if it comes, the rest follow)
-                    if net::room_in().is_none() {
-                        let mut j = s.waiting.remove(0);
-                        j.again = true;
-                        s.queue.push_back(j);
-                        self.saved_pump();
-                    }
-                } else if !s.queue.is_empty() {
-                    self.saved_pump(); // (those that waited for room in YouTube's hour)
-                } else {
+                // (nothing's waiting but for its own busy site: that holds no liked song up, nor do they hold it up)
+                let busy = self.saved.waiting.iter().all(|j| j.busy);
+                if busy {
                     self.saved_liked();
+                }
+                let s = &mut self.saved;
+                // (what waits for the internet, or for YouTube once it has rested after a refusal — nothing is asked of it
+                // meanwhile: one of them tried — if it comes, the rest follow)
+                let room = net::room_in().is_none();
+                if let Some(i) = s.waiting.iter().position(|j| !j.busy && (room || !j.many)).filter(|_| s.queue.is_empty() && s.cur.is_empty()) {
+                    let j = s.waiting.remove(i);
+                    s.queue.push_back(Job { again: true, ..j });
+                }
+                // (those whose own site was busy go on once its rest is over, whatever else is coming: one of each site's — if it
+                // comes, the rest follow (place). A song's, that Audius refused: from YouTube, at once)
+                let mut shut: HashSet<String> = s.waiting.iter().filter(|j| j.busy && rests(j)).filter_map(|j| site(&j.t)).collect();
+                let over: Vec<Job> = s.waiting.extract_if(.., |j| j.busy && site(&j.t).is_none_or(|x| shut.insert(x))).collect();
+                over.into_iter().rev().for_each(|j| s.queue.push_front(Job { again: true, ..j }));
+                if !s.queue.is_empty() {
+                    self.saved_pump(); // (those that waited for room in YouTube's hour, too)
                 }
             }
             Msg::Copies(same) => {
@@ -1078,9 +1138,10 @@ impl App {
                     continue;
                 }
                 s.tries += 1;
+                s.mute.remove(&t.id); // (its lyrics looked for afresh)
                 fresh.push(t.title.clone());
                 let song = t.ep.is_empty(); // (an episode has no lyrics, and asks nothing of YouTube)
-                s.queue.push_back(Job { n: s.tries, t, got: Default::default(), stop: Default::default(), on: Default::default(), again: false, lyrics: lyrics && song, words: None, upgrade: false, many: many && song });
+                s.queue.push_back(Job { n: s.tries, t, got: Default::default(), stop: Default::default(), on: Default::default(), again: false, lyrics: lyrics && song, words: None, upgrade: false, many: many && song, busy: false });
             }
         }
         if found {
@@ -1116,7 +1177,7 @@ impl App {
         let (t, lyrics) = (k.t.clone(), k.due || s.dir.join(format!("{}.lyrics", name_of(id))).is_file());
         s.tries += 1;
         let title = t.title.clone();
-        s.queue.push_back(Job { n: s.tries, t, got: Default::default(), stop: Default::default(), on: Default::default(), again: false, lyrics, words: None, upgrade: true, many: !pressed });
+        s.queue.push_back(Job { n: s.tries, t, got: Default::default(), stop: Default::default(), on: Default::default(), again: false, lyrics, words: None, upgrade: true, many: !pressed, busy: false });
         self.saved_pump();
         Some(title)
     }
@@ -1264,14 +1325,20 @@ impl App {
             return;
         }
         let s = &mut self.saved;
-        while s.asked.len() < AT_ONCE && !net::offline() {
+        while s.asked.len() < AT_ONCE && !net::offline() && !crate::lyrics::rests() {
             let coming = s.cur.iter().filter(|j| j.lyrics && !j.again && j.words.is_none()).map(|j| &j.t);
-            let Some(t) = s.list.iter().rev().filter(|k| k.due).map(|k| &k.t).chain(coming).find(|t| !s.asked.contains(&t.id)).cloned() else { return };
+            let mute = |t: &Track| s.mute.get(&t.id).copied().unwrap_or(0);
+            let Some(t) = s.list.iter().rev().filter(|k| k.due).map(|k| &k.t).chain(coming).filter(|t| !s.asked.contains(&t.id) && mute(t) < 5).min_by_key(|t| mute(t)).cloned() else { return };
+            let again = mute(&t) > 0;
+            if again && (self.t < s.lull.0 || !s.asked.is_empty() || crate::lyrics::words_rest()) {
+                return;
+            }
             s.asked.insert(t.id.clone());
             let upload = self.uploads.get(&t.id).and_then(|y| y.first()).map_or(String::new(), |y| y.title.clone());
             let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
             std::thread::spawn(move || {
-                let found = std::panic::catch_unwind(|| crate::lyrics::to_keep(&t, &upload)).ok().flatten();
+                let look = || std::panic::catch_unwind(|| crate::lyrics::to_keep(&t, &upload)).unwrap_or(Some(None));
+                let found = if again { net::behind(look) } else { look() };
                 let _ = tx.send(crate::Msg::Saved(Msg::Lyrics(t.id, found)));
                 ctx.request_repaint();
             });
@@ -1285,12 +1352,13 @@ impl App {
             return;
         }
         let (done, failed, waiting) = (std::mem::take(&mut s.done), std::mem::take(&mut s.failed), s.waiting.len());
+        let (busy, song, news) = (s.waiting.iter().all(|j| j.busy), s.waiting.iter().any(|j| !j.busy && j.many), std::mem::take(&mut s.news));
         if let Some(words) = how_it_went(&done, &failed) {
             self.say(words);
         }
-        if waiting > 0 {
-            let (them, by) = if waiting > 1 { (format!("{waiting} downloads carry"), "themselves") } else { ("the download carries".to_string(), "itself") };
-            self.say(if net::room_in().is_some() { format!("YouTube is slowing this connection down: {them} on by {by}") } else { format!("No internet: {them} on when it's back") });
+        if waiting > 0 && news {
+            let (them, by, its) = if waiting > 1 { (format!("{waiting} downloads carry"), "themselves", "Their") } else { ("the download carries".to_string(), "itself", "Its") };
+            self.say(if busy { format!("{its} site is busy just now: {them} on by {by}") } else if song && net::room_in().is_some() { format!("YouTube is slowing this connection down: {them} on by {by}") } else if no_net() { format!("No internet: {them} on when it's back") } else { format!("No answer yet: {them} on by {by}") });
         }
     }
 
@@ -1556,7 +1624,7 @@ impl App {
     }
     pub fn saved_sub(&self) -> String {
         let n = self.saved_n();
-        format!("{n} songs{}", if n > 0 { format!(" | {}", self.saved_mb()) } else { String::new() })
+        format!("{}{}", crate::ui::many(n, "song"), if n > 0 { format!(" | {}", self.saved_mb()) } else { String::new() })
     }
     /// What they take on this device, as the page says it ("12 MB").
     pub fn saved_mb(&self) -> String {
@@ -1587,7 +1655,7 @@ impl App {
         let job = s.job(&t.id).map(|(k, j)| match k {
             0 => ("Downloading…", pct(&j.t, j.got.load(Relaxed))),
             1 => ("Waiting to download", String::new()),
-            _ => (waits_for(), String::new()),
+            _ => (waits_for(j.busy, j.many), String::new()),
         });
         if s.ids.contains(&t.id) {
             if let Some((words, far)) = job {
@@ -1721,7 +1789,7 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     pub fn saved_rows(&mut self, ui: &mut egui::Ui, c: &Cx, pl: &egui::Painter, list: Rect, top: f32, inner: f32, songs: &[Track], acts: &mut Vec<crate::Act>, room: &mut u32) -> f32 {
         let s = &self.saved;
-        if s.cur.is_empty() && s.queue.is_empty() {
+        if s.jobs().next().is_none() {
             return 0.;
         }
         let front = self.page == Some(View::Library);
@@ -1779,8 +1847,11 @@ mod tests {
     #[test]
     fn a_song_waiting_for_the_internet_waits_and_is_not_coming() {
         let mut s = State::default();
-        s.waiting.push(Job { n: 1, t: Track::default(), got: Default::default(), stop: Default::default(), on: Default::default(), again: false, lyrics: false, words: None, upgrade: false, many: false });
+        s.waiting.push(Job { n: 1, t: Track::default(), got: Default::default(), stop: Default::default(), on: Default::default(), again: false, lyrics: false, words: None, upgrade: false, many: false, busy: false });
         assert!(s.waits() && !s.coming());
+        // (its own site refused it twice: the computer may fall asleep on it)
+        (s.waiting[0].busy, s.waiting[0].again) = (true, true);
+        assert!(!s.waits());
     }
 
     #[test]
@@ -1822,9 +1893,11 @@ mod tests {
         assert!(kept_from(&file).is_none());
         // the page's words: sizes, how far a song's come, a list's button, how a batch went, why one couldn't be saved
         assert_eq!((mb(400_000), mb(12_345_678), mb(1_449_000_000)), ("1 MB".to_string(), "12 MB".to_string(), "1.4 GB".to_string()));
-        let job = |dur: f64, got: u32| Job { n: 1, t: Track { dur, ..Default::default() }, got: Arc::new(AtomicU32::new(got)), stop: Default::default(), on: Default::default(), again: false, lyrics: true, words: None, upgrade: false, many: false };
+        let job = |dur: f64, got: u32| Job { n: 1, t: Track { dur, ..Default::default() }, got: Arc::new(AtomicU32::new(got)), stop: Default::default(), on: Default::default(), again: false, lyrics: true, words: None, upgrade: false, many: false, busy: false };
         assert_eq!((words_of(0, &job(200., 0)), words_of(0, &job(200., 424)), words_of(0, &job(200., 999)), words_of(0, &job(0., 424)), words_of(0, &job(200., 1000))), ("Downloading | 0%".to_string(), "Downloading | 42%".to_string(), "Downloading | 99%".to_string(), "Downloading | starting".to_string(), "Finishing".to_string()));
-        assert_eq!((words_of(1, &job(200., 0)), words_of(2, &job(200., 0))), ("Waiting".to_string(), "Waiting for the internet".to_string()));
+        assert_eq!(words_of(1, &job(200., 0)), "Waiting");
+        assert_eq!(words_of(2, &job(200., 0)), if no_net() { "Waiting for the internet" } else { "Waiting for an answer" });
+        assert_eq!(words_of(2, &Job { busy: true, ..job(200., 0) }), "Waiting for its site");
         assert_eq!(words_of(1, &Job { upgrade: true, ..job(200., 0) }), "Waiting | downloading again in better quality");
         assert_eq!((all_words(3, 0, 0), all_words(3, 1, 0), all_words(3, 1, 2), all_words(3, 3, 0)), ("Download all".to_string(), "Download 2 more".to_string(), "Downloading | 1 of 3".to_string(), "All downloaded".to_string()));
         let (a, b, why) = ("A".to_string(), "B".to_string(), ("C".to_string(), "Video unavailable".to_string()));
@@ -1832,7 +1905,7 @@ mod tests {
         assert_eq!(how_it_went(&[a.clone()], &[]).unwrap(), "Saved for offline: A");
         assert_eq!(how_it_went(&[], &[why.clone()]).unwrap(), "Couldn't save C: Video unavailable");
         assert_eq!(how_it_went(&[a.clone(), b], &[]).unwrap(), "Saved 2 songs for offline");
-        assert_eq!(how_it_went(&[a], &[why.clone(), why]).unwrap(), "Saved 1 songs for offline | 2 couldn't be saved (Video unavailable)");
+        assert_eq!(how_it_went(&[a], &[why.clone(), why]).unwrap(), "Saved 1 song for offline | 2 couldn't be saved (Video unavailable)");
         assert_eq!((said("unplayable: Video unavailable"), said("blocked: Sign in to confirm your age"), said("it didn't download")), ("Video unavailable".to_string(), "Sign in to confirm your age".to_string(), "it didn't download".to_string()));
     }
 
@@ -1840,7 +1913,7 @@ mod tests {
     fn with_lyrics_or_without_is_still_the_answer_after_a_restart() {
         // a download still to come, kept and read back: with its lyrics, or without them (the question's two answers)
         let t = Track { id: "yt:abc".into(), title: "A song".into(), artist: "Somebody".into(), dur: 200., yt: "abc".into(), ..Default::default() };
-        let job = |lyrics| Job { n: 1, t: t.clone(), got: Default::default(), stop: Default::default(), on: Default::default(), again: false, lyrics, words: None, upgrade: false, many: false };
+        let job = |lyrics| Job { n: 1, t: t.clone(), got: Default::default(), stop: Default::default(), on: Default::default(), again: false, lyrics, words: None, upgrade: false, many: false, busy: false };
         assert_eq!(pending_from(&pending_json(&job(true))), Some((t.clone(), true)));
         assert_eq!(pending_from(&pending_json(&job(false))), Some((t.clone(), false)));
         // (one being saved again, better quality: kept as that, so it's saved again after a restart too)
@@ -1998,6 +2071,34 @@ mod tests {
         assert!(!s.take() && t0.elapsed() < Duration::from_secs(20));
         drop(s);
         assert_eq!(*line.places.lock().unwrap(), (0, BTreeSet::new()));
+    }
+
+    // an episode in line for a place while its site says "too many requests" to another of its — or a host its show's files are
+    // led to, which net.rs notes by that one's address alone —: that site isn't asked for it
+    #[test]
+    fn a_busy_site_is_not_asked_for_what_waited_in_line() {
+        let (line, url) = (Arc::new(Line::default()), "https://line.example/two.mp3");
+        let seat = |n: u64| Seat { line: line.clone(), n, stop: Default::default(), on: Default::default() };
+        let dir = std::env::temp_dir().join(format!("netherflow-line-{}", std::process::id()));
+        let ep = |id: &str, ep: &str| Track { id: id.into(), ep: ep.into(), artist: "The Show".into(), ..Default::default() };
+        let one = "https://line.example/one.mp3";
+        stream::fake::host(one, |_, s| drop(std::io::Write::write_all(s, b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+        let show = site(&ep("ep:one", one)).unwrap();
+        for by_show in [false, true] {
+            let had: Vec<Seat> = (1..=3).map(seat).collect();
+            assert!(had.iter().all(Seat::take));
+            let (s, to, t) = (seat(4), dir.clone(), ep("ep:two", url));
+            let waits = std::thread::spawn(move || matches!(episode(&t, &to, &s, &|_, _| {}), End::Busy));
+            while line.places.lock().unwrap().1.is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            net::said_no(if by_show { &show } else { "line.example" }, None, 600);
+            drop(had);
+            assert!(waits.join().unwrap() && stream::fake::asked(url).is_empty(), "{:?}", stream::fake::asked(url));
+        }
+        let t0 = Instant::now();
+        assert!(matches!(episode(&ep("ep:one", one), &dir, &seat(5), &|_, _| {}), End::Busy) && net::refused_since(&show, t0));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     // the saved files that are copies of one another: only of the same upload, only byte for byte, the oldest kept

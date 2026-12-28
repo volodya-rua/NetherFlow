@@ -27,6 +27,18 @@ lgo collab "netherflow://p/%23e.ABCDEFGHJKLMNPQR" 2 'link other'
 lgo code "netherflow://code/NF1-abc" 2 'link code' 'presets dlg Add'
 # anything else: said, nothing run
 lgo other "netherflow://run/calc.exe" 2 'link other' "This version can't open that NetherFlow link"
+# under the terms' sheet a link waits: nothing's looked up till they're agreed to, and it opens then
+kept() { # kept <presses> <seconds>
+    n=$((n + 1))
+    rm -f "$T/log" "$T/net.log"
+    timeout 180 "$EXE" --offscreen --mute --demo --size 1280x800 --profile "$T/links-kept" --log "$T/log" $NET --agreement --do "$1" --quit "$2" "netherflow://song/1001" || { echo "FAILED, run $n: the app stopped answering or fell over (a link under the terms' sheet)"; exit 1; }
+    grep -qF 'link kept' "$T/log" || { echo "FAILED, run $n: a link under the terms' sheet wasn't kept"; exit 1; }
+}
+kept "look,look,look,look" 3
+! grep -qE '^link song|opened song' "$T/log" && ! grep -v ' api\.github\.com/' "$T/net.log" 2>/dev/null || { echo "FAILED, run $n: a link was opened before the terms were agreed to"; exit 1; }
+kept "look,look,countbox,agree,look,look,look,look" 5
+grep -qF 'link song 1001' "$T/log" && grep -qF 'opened song Crystal Clear' "$T/log" || { echo "FAILED, run $n: the link kept wasn't opened once the terms were agreed to"; grep -E "^(do|link|said|play |   share)" "$T/log"; exit 1; }
+echo "ok $n: a link under the terms' sheet waited for them"
 # the address Discord's button opens (its /o/ page, the link after its #), pasted in Search or shared to a phone's app:
 # the link in it opened, never searched for (a friend's name and code are in it)
 # — also with words before it, or without its https:// as browsers copy it

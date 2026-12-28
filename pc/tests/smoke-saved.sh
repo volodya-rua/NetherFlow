@@ -188,6 +188,68 @@ was=$(asks)
 go "rest:1,minute,look" 3 ' | downloading 0 | queued 3 | waiting 0'
 [ "$(asks)" = "$was" ] || { echo "FAILED: started again, it asked for a song YouTube had refused before its rest was over"; exit 1; }
 rm -f "$SAVED_T/yt-most"
+# an episode whose own site says "too many requests" (ep-429): it waits for that site, said so, and holds up no liked song;
+# that site isn't asked again a minute on, before its time's over
+long Fresh%3D%3D 1
+python -I - "$T/p/store.json" <<'PY'
+import json, sys
+f = sys.argv[1]; s = json.load(open(f, encoding="utf-8"))
+s["netherflow.library"]["liked"] = s["netherflow.library"]["playlists"][0]["tracks"]
+json.dump(s, open(f, "w", encoding="utf-8"))
+PY
+echo "9 600" > "$SAVED_T/ep-429"
+was=$(grep -c '^GET media.standin.example/' "$SAVED_T/net.log")
+go "podcasts,look,showfind:made-up,look,look,showfound:0,look,look,showsave:1,look,look,look,set:Liked songs offline=On,minute,$(printf 'look,%.0s' $(seq 1 8))minute,look,look" 14 \
+    'said Its site is busy just now: the download carries on by itself' ' waits for its site | downloading 0 | queued 0 | waiting 1' 'said Saved for offline: Long list 0' ' | downloading 0 | queued 0 | waiting 1'
+[ $(($(grep -c '^GET media.standin.example/' "$SAVED_T/net.log") - was)) = 1 ] || { echo "FAILED, run $n: a site that said when to come back was asked $(($(grep -c '^GET media.standin.example/' "$SAVED_T/net.log") - was)) times for a download"; exit 1; }
+! grep -q "^said No internet" "$T/log" || { echo "FAILED, run $n: a busy site was called no internet"; exit 1; }
+python -I - "$T/p/store.json" "$SAVED_T/left.json" <<'PY'
+import json, sys
+v = json.load(open(sys.argv[1], encoding="utf-8"))["netherflow.dlpending"]
+json.dump((json.loads(v) if isinstance(v, str) else v)[0], open(sys.argv[2], "w", encoding="utf-8"))
+PY
+# …and goes on by itself at the first minute after that time's over, though a song is on its way too
+long Fresh%3D%3D 1
+python -I - "$T/p/store.json" <<'PY'
+import json, sys
+f = sys.argv[1]; s = json.load(open(f, encoding="utf-8"))
+s["netherflow.library"]["liked"] = s["netherflow.library"]["playlists"][0]["tracks"]
+json.dump(s, open(f, "w", encoding="utf-8"))
+PY
+echo "2 3" > "$SAVED_T/ep-429"
+go "podcasts,look,showfind:made-up,look,look,showfound:0,look,look,showsave:1,look,look,look,set:Liked songs offline=On,rest:3,minute,$(printf 'look,%.0s' $(seq 1 8))look" 15 \
+    ' waits for its site | downloading 0 | queued 0 | waiting 1' ' saved 2 | ' ' | downloading 0 | queued 0 | waiting 0'
+# (five of one show's left by a run before: the three asked at once are refused — the first alone, where its answer is in before
+# the others' turn —, not till when, and the rest wait with them: none asked, nor any a minute on. Then a site that names a second:
+# one of the five tried once that's over, refused again, the others not asked; it comes the next time, and they follow)
+long Fresh%3D%3D 1
+python -I - "$T/p/store.json" "$SAVED_T/left.json" <<'PY'
+import json, sys
+s, j = (json.load(open(f, encoding="utf-8")) for f in sys.argv[1:])
+left = [json.loads(json.dumps(j)) for _ in range(5)]
+for i, x in enumerate(left):
+    x["t"].update(trackId=x["t"]["trackId"] + str(i), trackName="Left %d" % i, epUrl=x["t"]["epUrl"] + "?n=%d" % i)
+s["netherflow.dlpending"] = left
+json.dump(s, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+asked() { grep -c '^GET media.standin.example/' "$SAVED_T/net.log"; }
+echo 99 > "$SAVED_T/ep-429"
+was=$(asked)
+go "look,look,rest:2,look,minute,rest:2,look" 9 'said Their site is busy just now: 5 downloads carry on by themselves' ' | downloading 0 | queued 0 | waiting 5'
+no=$(($(asked) - was))
+[ $no -ge 1 ] && [ $no -le 3 ] || { echo "FAILED, run $n: a site that had refused was asked for $no downloads, not 3 at most"; exit 1; }
+echo "$((no + 6)) 1" > "$SAVED_T/ep-429" # (these refused, and two before: four more)
+go "rest:3,look,minute,rest:2,look,rest:2,minute,rest:5,look" 17 ' | downloading 0 | queued 0 | waiting 5' ' saved 5 | ' ' | downloading 0 | queued 0 | waiting 0'
+[ "$(grep -c 'queued 0 | waiting 5' "$T/log")" -ge 2 ] || { echo "FAILED, run $n: more than one of a busy site's downloads tried once its rest was over"; grep 'queued' "$T/log"; exit 1; }
+rm -f "$SAVED_T/ep-429"
+# a song saved with its lyrics while the lyrics' site gives an error page: they're still to come, not lost
+rm -rf "$T/p"
+echo 503 > "$SAVED_T/lrc-no"
+go "search,type:crystal,look,look,look,save:0,look,look,look,look,look,look,look,look" 7 'said Saved for offline: Crystal Clear'
+[ ! -e "$T/p/saved/1001.lyrics" ] || { echo "FAILED, run $n: lyrics kept that nobody gave"; exit 1; }
+rm -f "$SAVED_T/lrc-no"
+go "minute,look,look,look,look,look,look,look,look" 5 'saved 1'
+[ -s "$T/p/saved/1001.lyrics" ] || { echo "FAILED, run $n: a saved song's lyrics were lost with one error page"; ls -la "$T/p/saved"; exit 1; }
 T=$SAVED_T
 rm -rf "$T/long"
-echo "ok: a long list is saved whole, an old visitor id or a refusal half-way"
+echo "ok: a long list is saved whole, an old visitor id or a refusal half-way; a busy site holds nothing else up, and loses no lyrics"

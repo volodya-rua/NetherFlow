@@ -73,7 +73,7 @@ impl App {
         for (head, set) in [("Albums", albs), ("Singles & EPs", sing)].into_iter().filter(|s| !s.1.is_empty()) {
             b.push(title(head));
             let items: Vec<Value> = set.into_iter().map(|a| {
-                let kind = match single_kind(&a.name) { Some((k, _)) => k.to_string(), None if a.count > 0 => format!("{} songs", a.count), None => String::new() };
+                let kind = match single_kind(&a.name) { Some((k, _)) => k.to_string(), None if a.count > 0 => crate::ui::many(a.count as usize, "song"), None => String::new() };
                 json!({ "t": single_kind(&a.name).map_or(a.name.as_str(), |k| k.1), "s": bar(&[&a.year, &kind]), "art": pic(&a.art), "icon": "NOTE", "do": self.tap(Act::Artist(artist::Act::Album(a.clone()))) })
             }).collect();
             b.push(json!({ "k": "grid", "items": items }));

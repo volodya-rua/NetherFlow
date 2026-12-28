@@ -163,14 +163,24 @@ object Lay {
     fun size(id: String, k: Float, w: Float, done: Boolean) { val s = at[id] ?: return; draft = at + (id to s.copy(k = k, w = w)); if (done) keepPlaces() }
 }
 
-/** A line of parts as the app has them, in the order kept. `fill`: the one as wide as there's room for. */
+/** A line of parts as the app has them, in the order kept. `fill`: the one as wide as there's room for — the song's name left
+ *  out where that's a letter or two of it (a small phone held sideways). */
 @Composable
 fun Arranged(line: String, modifier: Modifier, fill: String = "", has: (String) -> Boolean = { true }, part: @Composable (String) -> Unit) {
     val l = Lay.of(line).filter(has)
+    if (line != "song" || fill !in l || !low() || Lay.edit) return Line(line, l, modifier, fill, part)
+    // (Part: the cover 46 dp and 12 beside it, a button 38, a name of 64 at the least)
+    BoxWithConstraints(modifier) { Line(line, if (maxWidth < l.sumOf { if (it == "COVER") 58 else if (it == fill) 64 else 38 }.dp) l - fill else l, Modifier.fillMaxSize(), fill, part) }
+}
+
+@Composable
+private fun Line(line: String, l: List<String>, modifier: Modifier, fill: String, part: @Composable (String) -> Unit) {
+    // (a narrow phone: all of them closer together, not the last one squeezed)
+    val share = !Core.tv && (line == "play" || line == "top" || line == "song" && fill !in l)
     Row(modifier, if (l.size == 1 && fill.isEmpty()) Arrangement.Center else Arrangement.SpaceBetween, Alignment.CenterVertically) {
         for (id in l) key(id) {
-            val m = if (id == fill) Modifier.weight(1f) else Modifier
-            if (Lay.edit) Box(m.onGloballyPositioned { Lay.saw(id, it.boundsInRoot()) }) { part(id) } else if (id == fill) Box(m, if (id == "SOUND") Alignment.Center else Alignment.TopStart) { part(id) } else part(id)
+            val m = if (id == fill) Modifier.weight(1f) else if (share && id != "PLAY" && id != "COVER") Modifier.weight(1f, false) else Modifier
+            if (Lay.edit) Box(m.onGloballyPositioned { Lay.saw(id, it.boundsInRoot()) }) { part(id) } else if (m != Modifier) Box(m, if (id == "SOUND") Alignment.Center else Alignment.TopStart) { part(id) } else part(id)
         }
     }
 }

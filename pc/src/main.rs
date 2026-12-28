@@ -3182,7 +3182,7 @@ impl eframe::App for App {
                 Msg::Takeover(m) => self.takeover_msg(m),
                 Msg::Update(m) => self.update_msg(m),
                 Msg::Again(f) => self.again(f),
-                Msg::Link(l) => self.open_nf_link(&l),
+                Msg::Link(l) => self.link_given(&ctx, &l),
                 Msg::Files(n, l) => {
                     if n == self.opening {
                         self.opening_over();

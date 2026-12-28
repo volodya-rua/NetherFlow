@@ -1282,7 +1282,7 @@ impl App {
                 let line = match self.x_got(&format!("mood:{params}")) {
                     None => "Loading…".to_string(),
                     Some(Ok(d)) => match &*d {
-                        Data::Shelves { groups, .. } => format!("{} playlists | by YouTube Music", groups.iter().map(|g| g.1.len()).sum::<usize>()),
+                        Data::Shelves { groups, .. } => format!("{} | by YouTube Music", crate::ui::many(groups.iter().map(|g| g.1.len()).sum(), "playlist")),
                         _ => String::new(),
                     },
                     Some(Err(_)) => String::new(),
@@ -1297,7 +1297,7 @@ impl App {
                         let Data::List(s) = &*d else { unreachable!() };
                         let n = s.tracks.len();
                         let mins = (s.tracks.iter().map(|t| t.dur).sum::<f64>() / 60.).round();
-                        let line = if !s.sub.is_empty() { s.sub.clone() } else if mins > 0. { format!("{n} songs | {mins} min") } else { format!("{n} songs") };
+                        let line = if !s.sub.is_empty() { s.sub.clone() } else if mins > 0. { format!("{} | {mins} min", crate::ui::many(n, "song")) } else { crate::ui::many(n, "song") };
                         let art = if s.art.is_empty() { spec.art.clone() } else { s.art.clone() };
                         let sleeve = if art.is_empty() { Sleeve::Songs(s.tracks.clone(), spec.title.clone()) } else { Sleeve::Art(art) };
                         let mut b: Vec<(B, String, crate::Act)> = Vec::new();

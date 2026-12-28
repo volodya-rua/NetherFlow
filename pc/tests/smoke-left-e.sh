@@ -55,7 +55,7 @@ grep -A 2 '^episode Episode 11' "$T/log" | grep -q '^play Episode 11: Last order
 # A road trip's songs are saved with their lyrics (the page's "with its lyrics"): kept beside the song's file; started
 # again with NO internet, the song plays from this device with them — not "you're offline"
 le_go le-t "search,type:crystal,look,look,look,result:0,like,liked,look,trip,look,tripgo:0$(le_looks 8)" 8.5 \
-    'trip said Road trip: 1 songs' 'saved 1 | Crystal Clear whole'
+    'trip said Road trip: 1 song,' 'saved 1 | Crystal Clear whole'
 grep -q '"kind":"word-synced lyrics"' "$T/le-t/saved/1001.lyrics" 2>/dev/null || { echo "FAILED, run $n: the road trip's song was saved without its lyrics"; ls -la "$T/le-t/saved"; exit 1; }
 net_le="$NET"
 NET=""

@@ -115,4 +115,8 @@ echo "$sheet" | grep -qF '"t":"Lyrics size"' && { echo "FAILED, run $n: the phon
 echo "$sheet" | grep -qF '"t":"Show hidden"' || { echo "FAILED, run $n: no Show hidden on the phone"; exit 1; }
 sed -n '/^do phone:rowset/,$p' "$T/log" | grep -aq '^phone sheet .*"key":"rowmenu"' && { echo "FAILED, run $n: the phone's row menu stayed open"; exit 1; }
 sp_phone "settings,look,set:Settings pages=One long list,set:Settings notes=Hidden,look,look" 5 '"tabs":false' '"s":"","t":"Lyrics animation"'
+# held sideways: the new look, or Classic, as 1.6.5 had it (its row; the theme Kotlin's screens are given says which)
+sp_phone "settings,look,look" 3 '"t":"Horizontal layout"' '"old":false'
+sp_phone "settings,look,phone:own:Horizontal layout=Classic,look,look" 3.5 '"old":true'
+sp_phone "look,look" 2.5 '"old":true'
 echo "ok: the phone's Settings sheet"

@@ -31,6 +31,12 @@ at=$(grep -F '   episode "Stand-in Pop"' "$T/log" | tail -1 | sed -E 's/.* \| at
 grep -q '^GET radio.standin.example/live/st-0005.mp3' "$T/net.log" && [ "$(grep -c '/json/url/st-0005' "$T/net.log")" = 1 ] || { echo "FAILED, run $n: the station's address wasn't asked for once as it played"; grep -E "json/url|live/" "$T/net.log"; exit 1; }
 grep -F '   episode "Stand-in Pop"' "$T/log" | tail -1 | grep -q 'kept -' || { echo "FAILED, run $n: a live station's place was kept"; exit 1; }
 ! grep -E "(youtube.com|audius.co).*Stand-in Pop" "$T/net.log" || { echo "FAILED, run $n: a station was looked for as a song"; exit 1; }
+# (the directory saying no, all of it: the list of its servers is asked for once, not again for each thing looked for)
+echo 1 > "$T/dir-no"
+lists=$(grep -c '^GET all.api.radio-browser.info/' "$T/net.log")
+go "stations,look,look,showfind:tag:jazz,look,look,look,showfind:moonlight,look,look,look,showfind:tag:pop,look,look,look" 7
+rm -f "$T/dir-no"
+[ $(($(grep -c '^GET all.api.radio-browser.info/' "$T/net.log") - lists)) = 1 ] || { echo "FAILED, run $n: the radio directory's list of servers, which said no, was asked for $(($(grep -c '^GET all.api.radio-browser.info/' "$T/net.log") - lists)) times"; exit 1; }
 # A station whose line breaks off (radio-cut beside the port file: each of its streams ends after 2 s): waited for, said so,
 # and it plays on by itself (28 Dec: it went silent, and Play did nothing)
 echo 2 > "$T/radio-cut"

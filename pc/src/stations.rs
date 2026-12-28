@@ -24,11 +24,13 @@ pub const LANDS: [(&str, &str); 12] = [("United States", "US"), ("United Kingdom
 // the directory's server this run asks (one of those all.api.radio-browser.info names, picked at random once — none that
 // said to come back later; none found: the one it's known by); forgotten when it fails, so the next ask picks again
 static SERVER: Mutex<Option<String>> = Mutex::new(None);
+const ALL: &str = "https://all.api.radio-browser.info/json/servers";
 
 fn server() -> String {
     let mut g = SERVER.lock().unwrap();
     g.get_or_insert_with(|| {
-        let all = net::get("https://all.api.radio-browser.info/json/servers", &HEAD).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok());
+        // (the list itself said no a while ago: not asked, the name it's known by does)
+        let all = net::behind(|| net::refused_for(ALL)).is_zero().then(|| net::get(ALL, &HEAD).ok()).flatten().and_then(|b| serde_json::from_str::<Value>(&b).ok());
         let mut names: Vec<String> = all.as_ref().and_then(Value::as_array).into_iter().flatten().map(|x| s(x, "name").to_string()).filter(|n| n.ends_with(".api.radio-browser.info") && net::refused_for(&format!("https://{n}/")).is_zero()).collect();
         names.sort();
         names.dedup();
@@ -42,7 +44,7 @@ fn ask(path: &str) -> Result<Value, String> {
     let mut last = String::new();
     for _ in 0..2 {
         let url = format!("https://{}/json/{path}", server());
-        let no = || "the radio directory didn't answer".to_string();
+        let (no, sent) = (|| "the radio directory didn't answer".to_string(), std::time::Instant::now());
         // (one that said when to come back isn't asked before)
         let got = if net::refused_for(&url).is_zero() { net::get(&url, &HEAD) } else { Err(no()) };
         match got.and_then(|b| serde_json::from_str(&b).map_err(|_| no())) {
@@ -50,6 +52,9 @@ fn ask(path: &str) -> Result<Value, String> {
             Err(e) => last = e,
         }
         *SERVER.lock().unwrap() = None;
+        if net::refused_since(&url, sent) {
+            break; // ("too many requests": not asked a second time at once)
+        }
     }
     Err(last)
 }

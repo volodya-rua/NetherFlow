@@ -175,7 +175,8 @@ impl App {
                 crate::knobs::ROW => json!({ "k": "rows", "items": [{ "t": r.label, "s": r.note, "icon": "LOOK", "do": format!("set:{}=Open", r.label), "go": true }] }), // (Customize: its own sheet)
                 _ => held(self.setting(r), r.label, notes),
             }));
-            of.extend(own);
+            let i = of.iter().position(|r| r["t"] == crate::place::ROW).map_or(of.len(), |i| i + 1); // (Player's own: right after its Layout)
+            of.splice(i..i, own);
             if !of.is_empty() {
                 pages.push((n, of));
             }

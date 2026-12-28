@@ -33,6 +33,8 @@ def route(h, me, host, path, q, sent, body):
         if path.startswith("/live/"):
             return stream(h, me.knob("radio-cut"))
         return h.answer(200, me.picture(path), "image/png") or True
+    if host.endswith("api.radio-browser.info") and me.knob("dir-no"):  # (beside the port file: too many requests, all of it)
+        return h.answer(429, "", "text/plain") or True
     if host == "all.api.radio-browser.info" and path == "/json/servers":
         return h.answer(200, json.dumps([{"ip": "127.0.0.1", "name": SERVER}, {"ip": "::1", "name": SERVER}])) or True
     if host != SERVER:

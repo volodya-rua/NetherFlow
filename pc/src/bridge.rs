@@ -341,6 +341,11 @@ fn own_of<'a>(mut l: impl Iterator<Item = &'a Track>, s: &Track) -> Option<&'a T
     l.find(|t| !pending(t) && t.ep.is_empty() && has(t) && fits_song(&t.title, &t.artist, t.dur, s) && song_key(&t.title, &t.artist) == key)
 }
 
+/// "3 songs are in", "1 song is in": the words after how many.
+fn are_in(n: usize) -> &'static str {
+    if n == 1 { "song is in" } else { "songs are in" }
+}
+
 /// What a list names that didn't come in, and why: " | the other 222 are gone from YouTube", " | the other 3: Daily talk
 /// (not a song), 2 gone from Spotify". (read.rs's gone: "" for one the service has no name of any more.)
 fn gone_words(gone: &[String], from: &str) -> String {
@@ -906,7 +911,7 @@ impl App {
                 }
                 let of = if pl.all > 0 { format!(" of {}", grouped(pl.all)) } else { String::new() };
                 if had < 500 {
-                    self.bridge_say(quiet, format!("{}: {}{of} songs ready to play{}", pl.name, grouped(pl.tracks.len()), if whole { "" } else { " | the rest on its way" }));
+                    self.bridge_say(quiet, format!("{}: {}{of} {} ready to play{}", pl.name, grouped(pl.tracks.len()), if pl.all.max(pl.tracks.len()) == 1 { "song" } else { "songs" }, if whole { "" } else { " | the rest on its way" }));
                 } // (those after: its loader's number grows — bridge/load.rs)
                 return;
             }
@@ -920,7 +925,7 @@ impl App {
                 let run = self.bridge.runs.remove(&key).unwrap();
                 // (some of its songs in already: kept, and the rest read again by itself, a little later each time)
                 if let Some(l) = run.p.as_ref().filter(|id| cut(&self.bridge, id)).and_then(|id| self.lib.playlist(id)) {
-                    let (id, words) = (l.id.clone(), format!("{}: {} songs are in | the rest comes by itself", l.name, grouped(l.tracks.len())));
+                    let (id, words) = (l.id.clone(), format!("{}: {} {} | the rest comes by itself", l.name, grouped(l.tracks.len()), are_in(l.tracks.len())));
                     self.bridge_rest(&id, &run.link);
                     return self.bridge_say(quiet, words);
                 }
@@ -979,7 +984,7 @@ impl App {
         // (how many of its songs are in, and what became of the others)
         let all = pl.all.max(pl.tracks.len() + pl.gone.len());
         let in_ = grouped(if pl.partial { got.all.max(n.min(pl.all)) } else { got.all });
-        let mut words = if pl.partial && pl.all == 0 { format!("{in_} songs are in") } else { format!("{in_} of {} songs are in", grouped(all)) };
+        let mut words = if pl.partial && pl.all == 0 { format!("{in_} {}", are_in(got.all)) } else { format!("{in_} of {} {}", grouped(all), are_in(all)) };
         words += &if pl.partial { " | the rest comes by itself".into() } else { gone_words(&pl.gone, pl.from) };
         if run.again && !quiet {
             words = format!("{} | {words}", if got.new > 0 { added } else { "nothing new in it".into() });
@@ -1025,7 +1030,7 @@ impl App {
         }
         self.bridge_keep();
         self.bridge_prep();
-        self.bridge_say(quiet, format!("{name}: {0} of {0} songs are in", grouped(n)));
+        self.bridge_say(quiet, format!("{name}: {0} of {0} {1}", grouped(n), are_in(n)));
     }
 
     // a list cut short: its rest read again by itself — 30 s from now, then 1, 2, 4… minutes; after eight tries with the
@@ -1434,7 +1439,7 @@ impl App {
                 r.remove("prep");
                 self.bridge_keep();
                 if let Some((name, None)) = next {
-                    self.bridge_say(false, format!("{name}: every cover in{}", if miss.is_empty() { String::new() } else { format!(" ({} get theirs when played)", miss.len()) }));
+                    self.bridge_say(false, format!("{name}: every cover in{}", match miss.len() { 0 => String::new(), 1 => " (one song gets its cover when played)".into(), n => format!(" ({n} get theirs when played)") }));
                 }
                 continue;
             };

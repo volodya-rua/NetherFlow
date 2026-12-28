@@ -56,6 +56,8 @@ did=$(tv_did)
 [[ "$did" =~ ^described,SetAVTransportURI\ Crystal\ Clear,Play,Seek\ 0:00:0[1-9],Pause,Play,Seek\ 0:01:04,SetVolume\ 40,Seek\ 0:03:30,ended\ Crystal\ Clear,SetAVTransportURI\ [^,]+,Play,Stop,$ ]] || { echo "FAILED, run $n: the TV was told \"$did\""; exit 1; }
 # (only the pretend TV was asked, and each of the four questions three times)
 [ "$(grep -c ' asked .*from 127.0.0.1\| asked mDNS ' "$TVL")" = 12 ] || { echo "FAILED, run $n: the questions for TVs weren't the four, three times each"; grep asked "$TVL"; exit 1; }
+# (that one looked for while the TV played the one before it, not only once it was over)
+sed '/^cast ended/q' "$T/log" | grep -q 'radio from Crystal Clear | added' || { echo "FAILED, run $n: Autoplay's next was looked for only once the TV's song was over"; grep -E "^(do|cast|radio|   radio)" "$T/log" | cut -c1-200 | tail -n 30; exit 1; }
 # (Autoplay's next song, the one the TV was given, back here)
 back_here "$(grep -o 'SetAVTransportURI [^|]* |' "$TVL" | tail -1 | sed 's/^SetAVTransportURI //; s/ |$//')"
 

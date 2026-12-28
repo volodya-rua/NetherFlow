@@ -170,10 +170,25 @@ fn without(s: &str, out: fn(&str) -> bool) -> String {
     if !s.split_whitespace().any(out) {
         return s.trim().into();
     }
+    let s = &unlinked(s);
     let name = |w: &str| w.find("http").map(|i| w[..i].trim_end_matches([',', ';', '|', '(', ']', '<']).to_string()).filter(|h| !h.contains(['/', '\\', ':', '@', '%']) && (!h.contains([',', ';', '|']) || a_song(&w[h.len()..]))).unwrap_or_default();
     let of = |w: &str| if !out(w) { w.to_string() } else { let n = name(w); let end = if w.ends_with('\t') { "\t" } else if n.is_empty() { "" } else { " " }; n + end };
     let l: String = s.split_inclusive(char::is_whitespace).map(of).collect();
     l.trim_end_matches(|c: char| c.is_whitespace() || "-–—|:".contains(c)).trim().into()
+}
+
+// a link in Markdown, "[Fen - Moon](https://…)": its words without their brackets, its address apart from them
+fn unlinked(s: &str) -> String {
+    let mut s = s.to_string();
+    while let Some(e) = s.find("](http") {
+        let mut deep = 1;
+        let Some(a) = s[..e].rfind(|c: char| {
+            deep += i32::from(c == ']') - i32::from(c == '[');
+            deep == 0
+        }) else { break };
+        s = format!("{}{} {}", &s[..a], &s[a + 1..e], &s[e + 1..]);
+    }
+    s
 }
 
 fn a_song(w: &str) -> bool {
@@ -662,9 +677,11 @@ impl App {
             self.more_next();
             return true;
         }
-        if lists.is_empty() && songs.is_empty() && !text.contains("://") && text.trim().lines().filter(|l| !l.trim().is_empty()).count() > 1 {
+        // (addresses the app can't read among them: a list only when two of its lines at least name an artist and a song)
+        let own = lines(text);
+        if lists.is_empty() && songs.is_empty() && (!text.contains("://") || own.iter().filter(|s| !s.artist.is_empty()).count() > 1) && text.trim().lines().filter(|l| !l.trim().is_empty()).count() > 1 {
             self.bridge.q.clear();
-            let mut l = list("Pasted songs", lines(text));
+            let mut l = list("Pasted songs", own);
             l.from = "a paste";
             self.more_in(named_ones(vec![l]));
             return true;
@@ -703,10 +720,11 @@ impl App {
     // with it (links; lost: those nothing came for, tried twice more): the app closed meanwhile, on at its next start
     fn more_songs(&mut self, links: Vec<String>) {
         let id = self.lib.new_playlist("Pasted songs", crate::epoch_ms());
-        self.bridge_say(false, format!("Looking up {} songs…", links.len()));
+        self.bridge_say(false, format!("Looking up {}…", crate::ui::many(links.len(), "song")));
         self.bridge.kept.insert(id.clone(), json!({ "of": links.len(), "links": links, "lost": [] }));
         self.keep_lib();
         self.bridge_keep();
+        self.store.soon();
         self.act(&self.ctx.clone(), crate::Act::Open(View::Playlist(id)));
         self.more_link();
     }
@@ -759,7 +777,8 @@ impl App {
             Err(e) if e == "list" => self.bridge.links.push_back(link),
             Err(_) => lost.push(json!(link)),
         }
-        let mut words = format!("{}: {} of {} songs are in", p.name, super::grouped(p.tracks.len()), super::grouped(rec["of"].as_u64().unwrap_or(0) as usize));
+        let of = rec["of"].as_u64().unwrap_or(0) as usize;
+        let mut words = format!("{}: {} of {} {} in", p.name, super::grouped(p.tracks.len()), super::grouped(of), if of == 1 { "song is" } else { "songs are" });
         let (pass, over) = (rec["pass"].as_u64().unwrap_or(0), links.is_empty());
         let again = over && !lost.is_empty() && pass < 2;
         if again {
@@ -1004,6 +1023,8 @@ mod tests {
             ("Fen - Moon - https://youtu.be/dQw4w9WgXcQ", ("Fen", "Moon")),
             ("https://youtu.be/dQw4w9WgXcQ - Fen - Moon", ("Fen", "Moon")),
             ("Fen - Moon (https://youtu.be/dQw4w9WgXcQ)", ("Fen", "Moon")),
+            ("[Fen - Moon](https://youtu.be/dQw4w9WgXcQ)", ("Fen", "Moon")),
+            ("[Fen - Moon [Live]](https://x.example/a) 3:09", ("Fen", "Moon [Live]")),
             ("Fen - Moon www.x.example/a/Moon.mp3", ("Fen", "Moon")),
             ("Fen - Moon,https://youtu.be/dQw4w9WgXcQ", ("Fen", "Moon")),
             ("Fen - Moon;https://youtu.be/dQw4w9WgXcQ 3:09", ("Fen", "Moon")),

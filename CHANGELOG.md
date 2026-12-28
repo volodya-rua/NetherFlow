@@ -2,6 +2,22 @@
 
 What changed in each NetherFlow release. The builds are on the [releases page](https://github.com/volodya-rua/NetherFlow/releases).
 
+## 1.6.10: The classic sideways view, and small fixes
+
+- **Your phone sideways, the classic way (Android):** Settings › Player › Horizontal layout brings back the view of 1.6.5,
+  with the timeline and the controls along the bottom. It starts with New, the view of 1.6.9
+- **Radio:** a station that drops out is back sooner. For the first ten minutes the app waits a minute at most before it
+  tries again, unless the station asks for longer
+- **Downloads:** when a podcast's, audiobook's or concert's own site says it has had too many requests, the app says so
+  and carries on by itself later. Liked songs that are saved by themselves don't wait for it
+- **Lyrics with your downloads:** if the LRCLIB lyrics database is busy while a song is saved, its lyrics are looked for
+  again later
+- **Lyrics tags:** after an error from the lyrics site a song's tag is tried once more, so a single error doesn't hold up
+  the rest of the list
+- **Autoplay on a TV:** the next song is looked for before the last one ends
+- **Small fixes:** the opening animation could play twice on a phone just switched on, a song could miss its lyrics from
+  YouTube Music after a quick Next, and stopping a TV while its song was still being found left the app silent
+
 ## 1.6.9: Your TV on the lock screen, and fewer requests
 
 - **A TV on your lock screen (Android):** while a TV or speaker plays your music, the phone's lock screen and notification

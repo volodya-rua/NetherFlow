@@ -156,8 +156,8 @@ impl App {
         if done {
             let (_, songs) = self.prep_list(id).unwrap_or_default();
             let (prep, bare) = (matches!(l, Load::Prep(..)), songs.iter().filter(|t| pending(t) && t.art.is_empty()).count());
-            let get = if prep && bare > 0 { format!(" | {} get their cover when played", g(bare)) } else { String::new() };
-            return ("100%".into(), if prep { "Every cover in" } else { "All of it is in" }, format!("{} songs, ready to play{get}", g(songs.len())));
+            let get = if prep && bare > 0 { format!(" | {} {} cover when played", g(bare), if bare == 1 { "gets its" } else { "get their" }) } else { String::new() };
+            return ("100%".into(), if prep { "Every cover in" } else { "All of it is in" }, format!("{} song{}, ready to play{get}", g(songs.len()), if songs.len() == 1 { "" } else { "s" }));
         }
         match l {
             Load::Prep(d, left, all) => {
@@ -165,7 +165,7 @@ impl App {
                 let how = if paused { "Apple asked for a pause: going on in a few minutes".to_string() } else { format!("{} | it plays meanwhile", left_said(left)) };
                 (format!("{}%", (d * 100).checked_div(all).unwrap_or(0)), "Getting every cover", format!("{} of {} | {how}", g(d), g(all)))
             }
-            Load::Read(n) => (g(n), "Reading the playlist", format!("{} songs in so far | they play as they come in", g(n))),
+            Load::Read(n) => (g(n), "Reading the playlist", format!("{} song{} in so far | they play as they come in", g(n), if n == 1 { "" } else { "s" })),
             Load::Rest(n) => (g(n), "The rest of it is on its way", "The service paused: the rest comes by itself".into()),
         }
     }

@@ -259,6 +259,17 @@ pub fn totals(v: &Value, period: &str, today: &str) -> Totals {
     Totals { secs, days, songs, artists: top(artists), genres: top(genres), hours, streak }
 }
 
+/// "42 minutes", "1 minute".
+pub fn minutes(s: f64) -> String {
+    let m = fmt_mins(s);
+    format!("{m} {}", unit(&m, "minutes"))
+}
+
+/// A number's word, for just one too: "1", "play".
+pub fn unit<'a>(n: &str, w: &'a str) -> &'a str {
+    if n == "1" { w.strip_suffix(['s', 'S']).unwrap_or(w) } else { w }
+}
+
 /// Minutes as the page writes them: 42, 999, 1k, 1.3k.
 pub fn fmt_mins(s: f64) -> String {
     let m = (s / 60.).round() as i64;
@@ -600,10 +611,10 @@ impl App {
         };
         put(&format!("NETHERFLOW | {}", name.to_uppercase()), Fam::Mono, 30., 600., [80., 140.], 0.7, f32::INFINITY);
         put(&fmt_mins(s.secs), Fam::Poster, 260., 400., [70., 420.], 1., f32::INFINITY);
-        put("MINUTES LISTENED", Fam::Mono, 40., 600., [84., 490.], 1., f32::INFINITY);
+        put(&format!("{} LISTENED", unit(&fmt_mins(s.secs), "MINUTES")), Fam::Mono, 40., 600., [84., 490.], 1., f32::INFINITY);
         let streak = if s.streak > 1 { format!(" | {}-DAY STREAK", s.streak) } else { String::new() };
         let genre = s.genres.first().map_or(String::new(), |g| format!(" | {}", g.0.to_uppercase()));
-        put(&format!("{} DAYS{streak}{genre}", s.days), Fam::Mono, 34., 600., [84., 550.], 0.75, f32::INFINITY);
+        put(&format!("{}{streak}{genre}", crate::ui::many(s.days, "day").to_uppercase()), Fam::Mono, 34., 600., [84., 550.], 0.75, f32::INFINITY);
         put("TOP SONGS", Fam::Mono, 30., 600., [84., 680.], 1., f32::INFINITY);
         let top: Vec<Track> = s.songs.iter().take(5).map(|x| x.0.clone()).collect();
         for (i, t) in top.iter().enumerate() {
@@ -663,7 +674,7 @@ impl App {
 
         // ---------- the head, a list's: the sleeve, the minutes over the period's name, the periods and Save card ----------
         let name = PERIODS.iter().find(|x| x.0 == period).map_or("This month", |x| x.1);
-        let sub = format!("{} minutes | {} days{}", fmt_mins(s.secs), s.days, if s.streak > 1 { format!(" | a {}-day streak", s.streak) } else { String::new() });
+        let sub = format!("{} | {}{}", minutes(s.secs), crate::ui::many(s.days, "day"), if s.streak > 1 { format!(" | a {}-day streak", s.streak) } else { String::new() });
         // (0: the period shown, a pill; 1: the other two, outlined; 2: Save card, a link)
         let mut btns: Vec<(usize, &str, Act)> = PERIODS.iter().map(|&(k, n)| (if k == period { 0 } else { 1 }, n, Act::Period(k))).collect();
         btns.push((2, "Save card", Act::Card));
@@ -759,7 +770,7 @@ impl App {
                 pl.rect_filled(r, 14., fade(th.a, 0.09));
                 pl.rect_stroke(r, 14., Stroke::new(1., th.hair()), StrokeKind::Inside);
                 txt(n, nf, Fam::Poster, th.ink).paint(&pl, pos2(r.left() + 15., r.top() + 15. + nf * 0.5), Align2::LEFT_CENTER);
-                lbl(l, th.ink(0.6)).size(10.).paint(&pl, pos2(r.left() + 15., r.top() + 15. + nf + 8.8), Align2::LEFT_CENTER);
+                lbl(unit(n, l), th.ink(0.6)).size(10.).paint(&pl, pos2(r.left() + 15., r.top() + 15. + nf + 8.8), Align2::LEFT_CENTER);
             }
             let n_rows = nums.len().div_ceil(cols);
             y += n_rows as f32 * bh + (n_rows - 1) as f32 * 10. + 18.;

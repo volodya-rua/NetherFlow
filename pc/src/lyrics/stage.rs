@@ -24,6 +24,8 @@ pub struct Stage {
     pub al: f32,    // (Settings › Lyrics alignment: 0 left, .5 center, 1 right)
     pub t: f64,     // (the song's clock, with the bar's Sync)
     pub since: f32, // (how long what's on it has been there: its entrance)
+    pub near: f32,  // (how much is there of the lines beside the sung one: 0, that alone — ui::low, a phone sideways)
+    pub kit: f32,   // (… in the kit's looks (anim.rs): only Horizontal layout's Classic takes theirs away)
 }
 
 /// Customize › Lyrics (knobs/lyrics.rs) as it's in force while the stage is drawn: today's look till picked. Kept for
@@ -239,8 +241,8 @@ pub fn fit(max: f32, w: f32, max_h: f32, k: f32, wide: impl Fn(f32) -> f32, tall
 
 // a line beside the sung one: on one row, cut short with "…", aligned as the lyrics are; its middle at y
 fn beside(s: &Stage, q: &Painter, t: Txt, y: f32, w: f32, al: f32) {
-    if !t.s.trim().is_empty() && !crate::ui::low(s.win.y) {
-        t.max(w).paint(q, pos2(s.room.left() + w * al, y), align2(al));
+    if !t.s.trim().is_empty() && s.near > 0. {
+        t.max(w).paint(&faded(q, s.near), pos2(s.room.left() + w * al, y), align2(al));
     }
 }
 
@@ -250,8 +252,8 @@ fn beside(s: &Stage, q: &Painter, t: Txt, y: f32, w: f32, al: f32) {
 fn classic(s: &Stage, d: &Deck) {
     let (p, th, vw, vh) = (&s.p, s.th, s.win.x, s.win.y);
     let w = s.room.width().min(1500.);
-    let low = crate::ui::low(vh); // (a phone sideways: the sung line alone)
-    let (sp, sn) = if low { (0., 0.) } else { ((0.024 * vw).clamp(18., 32.) * s.ls, (0.024 * vw).clamp(16., 34.) * s.ls) };
+    let near = s.near; // (a phone sideways: the sung line alone)
+    let (sp, sn) = if near <= 0. { (0., 0.) } else { ((0.024 * vw).clamp(18., 32.) * s.ls, (0.024 * vw).clamp(16., 34.) * s.ls) };
     let kn = lk(); // (Customize › Lyrics)
     let face = |i: usize, px: f32| caps(if d.accent == Some(i) { txt(&d.words[i], px * 1.12, Fam::Lyr(2), th.ink).ls(-0.01) } else { txt(&d.words[i], px, Fam::Lyr(0), th.ink).ls(0.012).up() });
     // (its words measured once, at 100 px; between them the face's space, its spacing and the page's .04em more)
@@ -276,19 +278,20 @@ fn classic(s: &Stage, d: &Deck) {
     let phone = vw <= 720.;
     let max = (vh * if phone { 0.095 } else { 0.15 }).min(if phone { 80. } else { 150. }) * s.ls;
     let widest = w100.iter().fold(0f32, |a, b| a.max(*b)) / 100.;
-    let px = fit(max, w, s.room.height() * if vh <= 400. { 0.92 } else { 0.58 }, spare(), |px| widest * px, |px| rows(px).len() as f32 * lh * px);
+    let px = fit(max, w, s.room.height() * if vh <= 400. { 0.92 } else { egui::lerp(0.92..=0.58, near) }, spare(), |px| widest * px, |px| rows(px).len() as f32 * lh * px);
     let lines = rows(px);
-    let (mb, mt) = if low { (0., 0.) } else { (0.018 * vh, 0.034 * vh) };
-    let top = s.room.center().y - (1.1 * sp + mb + lines.len() as f32 * lh * px + mt + 1.1 * sn) * 0.5;
+    let (mb, mt) = (0.018 * vh, 0.034 * vh);
+    let (over, after) = (near * (1.1 * sp + mb), near * (mt + 1.1 * sn));
+    let top = s.room.center().y - (over + lines.len() as f32 * lh * px + after) * 0.5;
     let below = under::rows(s, px, sn, w); // (its backing vocals and translation, when shown: the deck taller by them)
     let top = top - 0.5 * below.h;
 
     // the line before (.45 s up from below)
     let e = bez(0.16, 1., 0.3, 1., s.since / 0.45);
-    beside(s, &faded(p, 0.45 * e), caps(txt(&d.prev, sp, Fam::Lyr(2), th.ink)), top + 0.55 * sp + (1. - e) * 1.32 * sp, w, s.al);
+    let cur = top + over;
+    beside(s, &faded(p, 0.45 * e), caps(txt(&d.prev, sp, Fam::Lyr(2), th.ink)), cur - mb - 0.55 * sp + (1. - e) * 1.32 * sp, w, s.al);
 
     // the sung line: each row's words on its baseline, the row aligned as the lyrics are
-    let cur = top + 1.1 * sp + mb;
     let probe = txt("A", px, Fam::Lyr(0), th.ink).galley(p);
     let base = (lh * px - probe.size().y) * 0.5 + baseline(&probe);
     for (r, &(from, to, rw)) in lines.iter().enumerate() {
@@ -520,28 +523,32 @@ fn record(s: &Stage, art: Option<(TextureId, Rect)>, c: Pos2, sz: f32, turn: f32
 pub fn intro(s: &Stage, song: &Track, art: Option<(TextureId, Rect)>, first: f64, first_words: &str, turn: f32, status: &str, bare: bool) {
     let (p, th, vw, vh) = (&s.p, s.th, s.win.x, s.win.y);
     let w = s.room.width().min(1500.);
-    let low = crate::ui::low(vh); // (a phone sideways: all of it within the room there is)
+    let near = s.near; // (none beside the sung line, a phone sideways: all of it within the room there is)
     // (a phone held upright: the sleeve and its record, smaller, the words under them the whole width — 1.6.5's)
-    let up = crate::phone::on() && vw <= 720. && !low;
+    let up = crate::phone::on() && vw <= 720. && near >= 1.;
     let status = if up || bare { "" } else { status };
     let sn = (0.024 * vw).clamp(16., 34.) * s.ls;
-    let sz = if bare { 0. } else if low { (0.75 * s.room.height()).min(130.) } else if up { (0.22 * vh).min(s.room.height() - 158.).clamp(56., 180.) } else { (0.3 * vh).clamp(130., 300.) };
-    let tx = s.room.left() + if up || bare { 0. } else { 1.66 * sz + (0.03 * vw).clamp(20., 48.) };
+    let sz = if bare { 0. } else if near < 1. { (0.75 * s.room.height()).min(130.) } else if up { (0.22 * vh).min(s.room.height() - 158.).clamp(56., 180.) } else { (0.3 * vh).clamp(130., 300.) };
+    let gap = (0.03 * vw).clamp(20., 48.);
+    let sz = if up || bare { sz } else { sz.min(((w - gap - 130.) / 1.66).max(56.)) }; // (a small phone sideways: "vocals in 00:04" whole beside it)
+    let tx = s.room.left() + if up || bare { 0. } else { 1.66 * sz + gap };
     let tw = (s.room.left() + w - tx).max(40.);
     // the song's name, as large as fits
     let tmax = (0.13 * vh).min(if vw <= 720. { 64. } else { 140. });
     let title = |px: f32| txt(&song.title, px, Fam::Lyr(2), th.ink).ls(-0.01).lh(px).wrap(tw);
     let widest = song.title.split_whitespace().map(|x| txt(x, 100., Fam::Lyr(2), th.ink).ls(-0.01).width(p)).fold(0f32, f32::max) / 100.;
-    let tall = if up { s.room.height() - sz - 20. - 98.4 - 0.034 * vh - 1.1 * sn } else { (if low { 0.25 } else { 0.42 }) * s.room.height() };
+    let tall = if up { s.room.height() - sz - 20. - 98.4 - 0.034 * vh - 1.1 * sn } else { egui::lerp(0.25..=0.42, near) * s.room.height() };
+    let by = if near < 1. && s.room.height() < 129. { 0. } else { 14. + 16.8 }; // (who it's by: not where there's next to no room, a phone's parts set large)
+    let tall = if crate::phone::on() && !up && !bare && !crate::phone::tv() { tall.min(s.room.height() - 88.4 - by - near * (0.034 * vh + 1.1 * sn)) } else { tall }; // (a phone sideways, its controls under it: the rest of the words have their room too)
     let tp = fit(tmax, tw, tall.max(30.), 1., |px| widest * px, |px| title(px).galley(p).size().y);
     let tg = title(tp).galley(p);
     // (the status beside "Now spinning" — under 1280 wide, where it isn't whole there: on a line of its own under it)
-    let under = vw < 1280. && !status.is_empty() && lbl("Now spinning", th.a).width(p) + 24. + lbl(status, th.ink).width(p) > tw;
-    let text_h = 16.8 + 12. + tg.size().y + 14. + 16.8 + 22. + 16.8 + if under { 16.8 + 4. } else { 0. };
+    let under = by > 0. && vw < 1280. && !status.is_empty() && lbl("Now spinning", th.a).width(p) + 24. + lbl(status, th.ink).width(p) > tw;
+    let text_h = 16.8 + 12. + tg.size().y + by + 22. + 16.8 + if under { 16.8 + 4. } else { 0. };
     let wrap_h = if bare { text_h } else if up { sz + 20. + text_h } else { sz.max(text_h) };
     // (a short phone: the first line only where there's room for it under them)
     let first_too = !(up || bare) || wrap_h + 0.034 * vh + 1.1 * sn <= s.room.height();
-    let top = s.room.center().y - (wrap_h + if (low && !bare) || !first_too { 0. } else { 0.034 * vh + 1.1 * sn }) * 0.5;
+    let top = s.room.center().y - (wrap_h + if !first_too { 0. } else { (0.034 * vh + 1.1 * sn) * if bare { 1. } else { near } }) * 0.5;
     let c = pos2(s.room.left() + 0.5 * sz, top + 0.5 * if up { sz } else { wrap_h });
 
     if !bare {
@@ -564,21 +571,25 @@ pub fn intro(s: &Stage, song: &Track, art: Option<(TextureId, Rect)>, first: f64
     soft(&faded(p, e), 12. * (1. - e), |q, off| {
         q.add(TextShape::new(pos2(tx, y + (1. - e) * 0.75 * tg.size().y) + off, tg.clone(), th.ink).with_angle_and_anchor((7. * (1. - e)).to_radians(), Align2::CENTER_CENTER));
     });
-    y += tg.size().y + 14.;
-    let meta = [song.artist.as_str(), song.album.as_str(), song.genre.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" | ");
-    let e = ease((s.since - 0.25) / 0.6);
-    lbl(&meta, th.ink).max(tw).paint(&faded(p, 0.6 * e), pos2(tx, y + 8.4 + (1. - e) * 5.), Align2::LEFT_CENTER);
-    y += 16.8 + 22. + 8.4;
+    y += tg.size().y;
+    if by > 0. {
+        let meta = [song.artist.as_str(), song.album.as_str(), song.genre.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" | ");
+        let e = ease((s.since - 0.25) / 0.6);
+        lbl(&meta, th.ink).max(tw).paint(&faded(p, 0.6 * e), pos2(tx, y + 14. + 8.4 + (1. - e) * 5.), Align2::LEFT_CENTER);
+    }
+    y += by + 22. + 8.4;
     let left = (first - s.t).ceil().max(0.);
     let cd = if left > 0. { format!("vocals in {}", ui::mmss(left)) } else { "here we go".into() };
-    let cd = lbl(&cd, th.a);
-    let bw = 360f32.min(tw - 16. - cd.width(p)).max(0.);
-    let bar = Rect::from_min_size(pos2(tx, y - 1.), vec2(bw, 2.));
-    p.rect_filled(bar, 0., th.hair());
-    let fill = Rect::from_min_size(bar.min, vec2(bw * if first > 0. { (s.t / first).clamp(0., 1.) as f32 } else { 1. }, 2.));
-    p.add(Shadow { offset: [0, 0], blur: 12, spread: 0, color: th.a }.as_shape(fill, 0.));
-    p.rect_filled(fill, 0., th.a);
-    cd.paint(p, pos2(tx + bw + 16., y), Align2::LEFT_CENTER);
+    let cd = lbl(&cd, th.a).max(tw);
+    let bw = 360f32.min(tw - 16. - cd.width(p));
+    if bw >= 16. {
+        let bar = Rect::from_min_size(pos2(tx, y - 1.), vec2(bw, 2.));
+        p.rect_filled(bar, 0., th.hair());
+        let fill = Rect::from_min_size(bar.min, vec2(bw * if first > 0. { (s.t / first).clamp(0., 1.) as f32 } else { 1. }, 2.));
+        p.add(Shadow { offset: [0, 0], blur: 12, spread: 0, color: th.a }.as_shape(fill, 0.));
+        p.rect_filled(fill, 0., th.a);
+    }
+    cd.paint(p, pos2(if bw >= 16. { tx + bw + 16. } else { tx }, y), Align2::LEFT_CENTER); // (no room for the bar, a small phone sideways: the words alone)
 
     // the first line, under it all (not aligned as the lyrics are: the intro is the page's own)
     if !first_too {
@@ -829,6 +840,7 @@ pub fn sheet(ui: &egui::Ui, s: &Stage, lines: &[&str], head: &str, frac: Option<
 pub fn message(s: &Stage, big: &str, small: &str) {
     let (p, th, vw, vh) = (&s.p, s.th, s.win.x, s.win.y);
     let sz = (0.15 * vw).clamp(40., 240.).min(100. * s.room.width() / txt(big, 100., Fam::Lyr(0), th.a).ls(0.005).up().width(p)); // (never past its room: Side by side's half)
+    let sz = if crate::phone::on() { sz.min((s.room.height() - 14. - 0.024 * vh) / 0.88).max(30.) } else { sz }; // (nor taller than it: a phone sideways, its controls under it)
     let x = s.room.left();
     let y = s.room.center().y - (14. + 0.024 * vh + 0.88 * sz) * 0.5;
     p.hline(x..=x + 34., y + 7., Stroke::new(1., th.a));

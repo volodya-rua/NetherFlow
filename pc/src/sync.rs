@@ -634,7 +634,7 @@ impl App {
                     s.say.clear();
                     self.sync_keep();
                     if joined {
-                        self.say(format!("Synced everywhere: {} liked songs and {} playlists here", self.lib.liked.len(), self.lib.playlists.len()));
+                        self.say(format!("Synced everywhere: {} and {} here", crate::ui::many(self.lib.liked.len(), "liked song"), crate::ui::many(self.lib.playlists.len(), "playlist")));
                     }
                 }
                 End::Stop(why) => self.sync_stop(why),

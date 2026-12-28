@@ -117,7 +117,7 @@ impl App {
 
     fn library_page(&mut self) -> Value {
         let mut b = Vec::new();
-        let s = format!("{} playlists{} | {} liked | {} saved", self.lib.playlists.len(), self.artist_albums_note(), self.lib.liked.len(), self.saved_n());
+        let s = format!("{}{} | {} liked | {} saved", crate::ui::many(self.lib.playlists.len(), "playlist"), self.artist_albums_note(), self.lib.liked.len(), self.saved_n());
         // (each number kept with its word: the line breaks between them, never "0" / "liked" — the checks', 23 Dec)
         let s = s.split(" | ").map(|x| x.replacen(' ', "\u{a0}", 1)).collect::<Vec<_>>().join(" | ");
         b.push(json!({ "k": "hero", "t": "Your library", "s": s, "over": "Library", "icon": "SHELF", "note": "Kept on this device only" }));

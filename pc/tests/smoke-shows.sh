@@ -14,9 +14,9 @@ got_to() {
 LOOKS=$(printf ',look%.0s' $(seq 16)) # (sixteen of them: 6.4 s)
 
 # off screen with no --net there is no internet: each page says so
-NET= go "podcasts,look,look" 2.5 "shows Podcasts | find \"\" | found - | mine 0 | new - | top You're offline: Explore needs the internet."
-NET= go "audiobooks,look,look" 2.5 "shows Audiobooks | find \"\" | found - | mine 0 | new - | top You're offline: Explore needs the internet."
-NET= go "concerts,look,look" 2.5 "shows Live concerts | find \"\" | found - | mine 0 | new - | top You're offline: Explore needs the internet."
+NET= go "podcasts,look,look" 2.5 "shows Podcasts | find \"\" | found - | mine 0 | new - | top You're offline: this page needs the internet."
+NET= go "audiobooks,look,look" 2.5 "shows Audiobooks | find \"\" | found - | mine 0 | new - | top You're offline: this page needs the internet."
+NET= go "concerts,look,look" 2.5 "shows Live concerts | find \"\" | found - | mine 0 | new - | top You're offline: this page needs the internet."
 # Podcasts: a show found by name, its page, its newest episode played (the page closes), then paused — where it was left
 # is kept; nothing of it is asked of YouTube or Audius: not the episode after it, nor songs like it
 rm -f "$T/net.log"

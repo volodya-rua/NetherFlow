@@ -35,7 +35,7 @@ import org.json.JSONObject
 }
 
 /** `c`: Customize's choices these screens draw, by their keys (phone.rs's look, knobs.rs's knob_look): read once, as the look comes. */
-@Immutable data class Look(val bg: Int = 0x0b0b10, val a: Int = 0xffffff, val b: Int = 0x8a8aff, val ink: Int = 0xffffff, val name: String = "", val motion: Boolean = true, val mood: String = "", val app: String = "NetherFlow", val skin: String = "", val badge: String = "", val mk: Float = 1f, val faces: List<String> = emptyList(), val mic: Boolean = false, val size: Float = 1f, val side: Boolean = false, val plate: Boolean = false, val ruler: Boolean = true, val frosted: Boolean = false, val bar: Boolean = false, val c: Map<String, String> = emptyMap())
+@Immutable data class Look(val bg: Int = 0x0b0b10, val a: Int = 0xffffff, val b: Int = 0x8a8aff, val ink: Int = 0xffffff, val name: String = "", val motion: Boolean = true, val mood: String = "", val app: String = "NetherFlow", val skin: String = "", val badge: String = "", val mk: Float = 1f, val faces: List<String> = emptyList(), val mic: Boolean = false, val size: Float = 1f, val side: Boolean = false, val plate: Boolean = false, val ruler: Boolean = true, val frosted: Boolean = false, val bar: Boolean = false, val old: Boolean = false, val c: Map<String, String> = emptyMap())
 @Immutable data class Toast(val t: String, val n: String)
 
 private fun JSONObject.s(k: String) = if (isNull(k)) "" else optString(k)
@@ -120,7 +120,7 @@ object Ui {
     fun take(kind: String, data: String) {
         val o = if (data == "null") null else try { JSONObject(data) } catch (e: Exception) { android.util.Log.w("NetherFlow", "$kind: $e"); return }
         when (kind) {
-            "theme" -> o?.let { val l = Look(it.optInt("bg"), it.optInt("a"), it.optInt("b"), it.optInt("ink"), it.s("name"), it.optBoolean("motion", true), it.s("mood"), it.s("app"), it.s("skin"), it.s("badge"), it.f("mk"), it.optJSONArray("faces")?.let { l -> List(l.length()) { i -> l.optString(i) } } ?: emptyList(), it.optBoolean("mic"), it.optDouble("size", 1.0).toFloat(), it.optBoolean("side"), it.optBoolean("plate"), it.optBoolean("ruler", true), it.optBoolean("frosted"), it.optBoolean("bar"), it.optJSONObject("c")?.let { m -> m.keys().asSequence().associateWith { k -> m.optString(k) } } ?: emptyMap()); Core.main.post { look = l } }
+            "theme" -> o?.let { val l = Look(it.optInt("bg"), it.optInt("a"), it.optInt("b"), it.optInt("ink"), it.s("name"), it.optBoolean("motion", true), it.s("mood"), it.s("app"), it.s("skin"), it.s("badge"), it.f("mk"), it.optJSONArray("faces")?.let { l -> List(l.length()) { i -> l.optString(i) } } ?: emptyList(), it.optBoolean("mic"), it.optDouble("size", 1.0).toFloat(), it.optBoolean("side"), it.optBoolean("plate"), it.optBoolean("ruler", true), it.optBoolean("frosted"), it.optBoolean("bar"), it.optBoolean("old"), it.optJSONObject("c")?.let { m -> m.keys().asSequence().associateWith { k -> m.optString(k) } } ?: emptyMap()); Core.main.post { look = l } }
             "now" -> {
                 val when_ = SystemClock.elapsedRealtime()
                 val n = o?.takeIf { it.has("id") }?.let {

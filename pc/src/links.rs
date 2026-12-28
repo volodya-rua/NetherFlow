@@ -11,6 +11,7 @@
 //   netherflow://knock/accept|reject/<reply code>/<this run's secret>   a request notification's buttons (people/knock.rs)
 use crate::people::share;
 use crate::App;
+use eframe::egui;
 
 /// The website's page Discord's button goes to: it opens the netherflow:// link after its #, or offers the app and the web.
 pub const OPEN_PAGE: &str = "https://volodya-rua.github.io/NetherFlow/o/#";
@@ -151,8 +152,27 @@ pub fn listen_url(page_link: &str, code: &str, name: &str) -> Option<String> {
 }
 
 impl App {
-    /// A netherflow:// link given to the app (at its start, or by a second start): opened as the same thing pasted in
-    /// the app opens; one it doesn't know only said, nothing run.
+    /// A link from outside — given at the app's start or by a second start, pressed on a phone or shared to its app (words
+    /// too): opened. Under the terms' sheet the last one waits till they're agreed to (about.rs): what it opens is looked up.
+    pub fn link_given(&mut self, ctx: &egui::Context, link: &str) {
+        if !self.about_agreed() {
+            self.about.link = link.into();
+            self.note("link kept".into());
+        } else if !crate::phone::on() {
+            self.open_nf_link(link);
+        } else {
+            let ours = self.people_open_shared(ctx, link);
+            self.note(format!("link opened {ours}"));
+            if !ours {
+                // (YouTube's, Spotify's or Apple Music's, or words: as put in Search)
+                self.phone_in(ctx, "do", "tab:search");
+                self.phone_in(ctx, "do", &format!("find:={link}"));
+                self.phone.low = self.page.is_some(); // (none: a song's link, it plays)
+            }
+        }
+    }
+
+    /// A netherflow:// link: opened as the same thing pasted in the app opens; one it doesn't know only said, nothing run.
     pub fn open_nf_link(&mut self, link: &str) {
         let ctx = self.ctx.clone();
         let k = parse(link);

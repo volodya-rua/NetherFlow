@@ -1,6 +1,6 @@
 [package]
 name = "netherflow"
-version = "1.6.9"
+version = "1.6.10"
 edition = "2021"
 description = "NetherFlow, native: the PC app in Rust"
 license = "GPL-3.0-only"

@@ -89,8 +89,9 @@ pub struct State {
     pub list: Option<String>, // (the playlist they're in, if it's one of the library's)
     rows: Vec<Track>, // (the songs whose rows are on the screen: whether they have lyrics is looked up — lyrics.rs)
     liked: std::collections::HashSet<String>, // (the liked songs, for a row's heart)
-    /// The stage on the screen, in points (x, y, w, h) and how far the player is up (0 … 1); the timeline's place.
-    pub stage: [f32; 5],
+    /// The stage on the screen, in points (x, y, w, h), how far the player is up (0 … 1), and how much is there of what's
+    /// beside the sung line (Horizontal layout's Classic: none till its controls go); the timeline's place.
+    pub stage: [f32; 6],
     pub hud: [f32; 2],  // (a theme's clock or dash in the head: its right end, its middle; 0: not there)
     pub disc: [f32; 2], // (the play button's middle: Redline's rev counter goes round it)
     pub line: [f32; 5], // (its place and size, and how much of it shows: faded as the controls are)
@@ -114,7 +115,7 @@ pub struct State {
 
 impl State {
     pub fn new() -> Self {
-        State { side: [0.; 4], acts: HashMap::new(), sent: HashMap::new(), due: true, looked: None, light: false, kept: None, pause: 0.5, at: (0., None, false), tab: 0, paths: Default::default(), songs: vec![], list: None, rows: vec![], liked: Default::default(), stage: [0.; 5], hud: [0.; 2], disc: [0.; 2], line: [0., 0., 0., 0., 1.], alone: None, area: 3.8e5, room: 8.3, dim: [0., 0., 0., 1.], group: String::new(), vol: false, snd: false, own: Default::default(), again: false, tell: vec![], edit: false, ahead: 0, open: false, low: false, wheel: false }
+        State { side: [0.; 4], acts: HashMap::new(), sent: HashMap::new(), due: true, looked: None, light: false, kept: None, pause: 0.5, at: (0., None, false), tab: 0, paths: Default::default(), songs: vec![], list: None, rows: vec![], liked: Default::default(), stage: [0., 0., 0., 0., 0., 1.], hud: [0.; 2], disc: [0.; 2], line: [0., 0., 0., 0., 1.], alone: None, area: 3.8e5, room: 8.3, dim: [0., 0., 0., 1.], group: String::new(), vol: false, snd: false, own: Default::default(), again: false, tell: vec![], edit: false, ahead: 0, open: false, low: false, wheel: false }
     }
 }
 
@@ -677,7 +678,7 @@ impl App {
 
     fn phone_theme(&self) -> Value {
         let m = self.mood_now();
-        let mut v = json!({ "bg": m.bg, "a": m.a, "b": m.b, "ink": m.ink, "name": m.name, "mood": if self.theme().is_some() { "Theme" } else { "Mood" }, "app": self.app_name(), "motion": crate::cursor::motion(), "mic": self.voice_mic(), "size": self.own_size(), "side": self.side_by(), "plate": self.plates(), "frosted": self.frosted(), "bar": self.phone_bar(), "ruler": self.ruler(), "c": self.knob_look() }); // ("c": Customize's choices Kotlin draws, Ui.kt's Look.c — knobs.rs)
+        let mut v = json!({ "bg": m.bg, "a": m.a, "b": m.b, "ink": m.ink, "name": m.name, "mood": if self.theme().is_some() { "Theme" } else { "Mood" }, "app": self.app_name(), "motion": crate::cursor::motion(), "mic": self.voice_mic(), "size": self.own_size(), "side": self.side_by(), "old": self.own_classic(), "plate": self.plates(), "frosted": self.frosted(), "bar": self.phone_bar(), "ruler": self.ruler(), "c": self.knob_look() }); // ("c": Customize's choices Kotlin draws, Ui.kt's Look.c — knobs.rs)
         // (a theme's own letters — files Kotlin opens —, how much larger its small ones are, the words round the button)
         if let Some(s) = self.theme() {
             let f = s.faces;
@@ -825,7 +826,7 @@ impl App {
         if !on() {
             return None;
         }
-        let [x, y, sw, sh, k] = self.phone.stage;
+        let [x, y, sw, sh, k, _] = self.phone.stage;
         let (most, high, cx, cy) = if w > h { (0.42 * sw, 0.9, x + 0.25 * sw, y + 0.5 * sh) } else { (0.62 * sw, 0.36, x + 0.5 * sw, y + 0.2 * sh) };
         let at = [(most.min(high * sh) * k.clamp(0., 1.)).max(1.), 0.5 * w - cx, if k < 0.03 { 9e3 } else { cy - 0.5 * h }, most.min(high * h).max(1.)]; // (not up: out of sight)
         if at != self.phone.side {
@@ -842,7 +843,7 @@ impl App {
         if let Some(s) = self.pl.current.as_ref() {
             crate::screen::cover(&mut self.covers, &c.ctx, s, room);
         }
-        let [x, y, w, h, k] = self.phone.stage;
+        let [x, y, w, h, k, _] = self.phone.stage;
         let [right, mid] = self.phone.hud;
         if right > 0. {
             if let Some(w) = self.themes_hud_w(c, 170.) {

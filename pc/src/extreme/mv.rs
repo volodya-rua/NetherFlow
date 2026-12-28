@@ -914,7 +914,7 @@ impl App {
         if let Some((t, left)) = self.mix_next().cloned().zip(self.mix_left()) {
             return Some((t, (left < 3.).then(|| self.eng.p[1].now() + left.max(0.) - 0.1)));
         }
-        if since < 15. || self.pl.repeat == crate::model::Repeat::One || crate::net::limited() || !crate::net::on() {
+        if since < 15. || self.pl.repeat == crate::model::Repeat::One || crate::net::limited() || !crate::net::on() || self.tg_guest() {
             return None;
         }
         crate::ahead::next_of(&mut self.pl).filter(found).map(|t| (t, near.then_some(0.)))

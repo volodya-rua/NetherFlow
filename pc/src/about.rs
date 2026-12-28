@@ -74,6 +74,7 @@ pub struct State {
     counting: bool,
     last: bool, // (the count on its way is the one more try: not through, it's left)
     waiting: bool, // (a found song's sound held back till the agreement)
+    pub(crate) link: String, // (a link from outside, too: links.rs, link_given)
     scroll: f32, // (the agreement's own, on a window too short for it)
     face: bool,  // (Segoe UI asked for)
     ui: bool,    // (… and there to draw with, this frame)
@@ -323,6 +324,10 @@ impl App {
                 self.lyrics_agreed();
                 self.saved_agreed();
                 self.bridge_auto();
+                let link = std::mem::take(&mut self.about.link);
+                if !link.is_empty() {
+                    self.link_given(ctx, &link);
+                }
             }
             Act::Decline => self.act(ctx, crate::Act::Close), // (the desktop app's: the window closed)
             // (the start played again, as the app starts: About and what's open closed, home shown — its parts come in as

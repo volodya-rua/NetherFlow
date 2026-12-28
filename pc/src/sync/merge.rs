@@ -78,7 +78,7 @@ pub fn ago(ms: f64) -> String {
     } else if m < 1440. {
         format!("{} h ago", (m / 60.).round())
     } else {
-        format!("{} days ago", (m / 1440.).round())
+        crate::ui::many((m / 1440.).round() as usize, "day") + " ago"
     }
 }
 
@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(lib_read("abcd-efgh-jkmn-pqrs"), Some("ABCDEFGHJKMNPQRS".into()));
         assert_eq!((lib_read("ABCD-EFGH-JKMN-PQRI"), lib_read("ABCDEFGH")), (None, None), "an I is never one of its letters; 16 of them");
         assert_eq!((groups("ABCDEFGHJKMNPQRS", 4, "-"), groups("123456789012", 3, " ")), ("ABCD-EFGH-JKMN-PQRS".into(), "123 456 789 012".into()));
-        assert_eq!([ago(20e3), ago(90e3), ago(150. * 6e4), ago(3. * 864e5)], ["just now", "2 min ago", "3 h ago", "3 days ago"]);
+        assert_eq!([ago(20e3), ago(90e3), ago(150. * 6e4), ago(3. * 864e5), ago(864e5)], ["just now", "2 min ago", "3 h ago", "3 days ago", "1 day ago"]);
         assert_eq!((said("your phone", (1, 0)), said("Ana's phone", (3, 2)), said("x", (0, 0))), ("Synced with your phone: 1 liked song new here".into(), "Synced with Ana's phone: 3 liked songs and 2 playlists new here".into(), "Synced with x: all up to date".into()));
     }
 

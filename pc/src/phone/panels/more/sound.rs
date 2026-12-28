@@ -57,7 +57,7 @@ impl App {
         let hp = self.store.json("netherflow.hp").clone();
         let has = hp["filters"].as_array().is_some_and(|f| !f.is_empty());
         let (name, what) = if has {
-            (hp["name"].as_str().unwrap_or("").to_string(), format!("measured by {} | {} filters | preamp {} dB", hp["by"].as_str().unwrap_or(""), hp["filters"].as_array().map_or(0, Vec::len), hp["pre"].as_f64().unwrap_or(0.)))
+            (hp["name"].as_str().unwrap_or("").to_string(), format!("measured by {} | {} | preamp {} dB", hp["by"].as_str().unwrap_or(""), crate::ui::many(hp["filters"].as_array().map_or(0, Vec::len), "filter"), hp["pre"].as_f64().unwrap_or(0.)))
         } else {
             ("None".into(), "Evens out your headphones' own sound (AutoEQ)".into())
         };

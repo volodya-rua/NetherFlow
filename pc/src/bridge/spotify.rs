@@ -16,7 +16,7 @@ use super::{pending, placed, read, Act, Own, Put, LIKED};
 use crate::model::Track;
 use crate::screen::Cx;
 use crate::search::{contains, same_words};
-use crate::ui::{self, fade, lbl, txt, Fam};
+use crate::ui::{self, fade, lbl, many, txt, Fam};
 use crate::App;
 use eframe::egui::{self, pos2, Color32, CornerRadius, Rect};
 use serde_json::{json, Value};
@@ -174,11 +174,6 @@ fn spot_read(files: &[PathBuf]) -> Result<Option<Lib>, ()> {
     Ok(Some(x))
 }
 
-// "3 albums", "1 album"
-fn many(k: usize, w: &str) -> String {
-    format!("{k} {w}{}", if k == 1 { "" } else { "s" })
-}
-
 // a song of the download's not matched yet (the page's pendingTrack: its id from its name and artist — no length known)
 fn waiting(s: &[String; 3]) -> Track {
     Track { id: format!("q:{}", read::hash36(&format!("{}|{}|undefined", s[0], s[1]))), title: s[0].clone(), artist: s[1].clone(), album: s[2].clone(), ..Default::default() }
@@ -324,6 +319,7 @@ impl App {
         }
         self.keep_lib();
         self.bridge_keep();
+        self.store.soon();
         self.bridge_look();
         self.bridge_prep();
         let now: Vec<String> = [(liked > 0).then(|| many(liked, "liked song")), (made > 0).then(|| many(made, "playlist")), (songs > 0 && made == 0).then(|| many(songs, "new song") + " in your playlists")].into_iter().flatten().collect();

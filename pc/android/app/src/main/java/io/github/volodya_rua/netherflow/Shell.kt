@@ -63,7 +63,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -88,6 +90,11 @@ import kotlin.math.sqrt
 /** A phone on its side: little height, so what's under each other elsewhere is side by side. */
 @Composable
 fun low(): Boolean { val s = LocalWindowInfo.current.containerSize; return s.width > s.height && s.height < 480 * LocalDensity.current.density }
+/** … and Settings › Player › Horizontal layout is Classic: 1.6.5's, its controls along the foot (Side by side, a TV and the
+ *  layout being edited have their own). */
+@Composable
+fun classic(): Boolean { val s = LocalWindowInfo.current.containerSize; return s.width > s.height && Ui.look.old && !Ui.look.side && !Core.tv && !Lay.edit }
+private val clockAt = mutableFloatStateOf(0f) // (its head: where the theme's clock ends)
 private val HEAD_H = 66.dp // (the head's first line: a panel opens under it, over its icons)
 private val RISE = 120.dp // (what a finger pulls the song's page up by)
 
@@ -144,8 +151,8 @@ fun Shell() {
     }
     // (a theme's clock or dash in the head: where, while the head's there)
     val room = LocalWindowInfo.current.containerSize
-    val top = if (Core.tv) edges.getTop(den) / Ui.ppp + 26 else WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(den) / Ui.ppp + 38 * Ui.front(room.width, room.height)
-    val right = if (Core.tv) room.width / Ui.ppp / 2 + 75 else room.width / Ui.ppp - WindowInsets.displayCutout.getRight(den, androidx.compose.ui.unit.LayoutDirection.Ltr) / Ui.ppp - 18 * Ui.front(room.width, room.height)
+    val top = if (Core.tv) edges.getTop(den) / Ui.ppp + 26 else WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(den) / Ui.ppp + (if (classic() || room.width > room.height && (Ui.look.side && !Lay.edit || room.height < 480 * Ui.ppp * Ui.front(room.width, room.height))) 26 else 38) * Ui.front(room.width, room.height)
+    val right = if (Core.tv) room.width / Ui.ppp / 2 + 75 else if (classic()) clockAt.floatValue / Ui.ppp else room.width / Ui.ppp - WindowInsets.displayCutout.getRight(den, androidx.compose.ui.unit.LayoutDirection.Ltr) / Ui.ppp - 18 * Ui.front(room.width, room.height)
     val head by remember { derivedStateOf { Ui.look.skin in HUDS && Ui.sheet?.key != "wheel" && (home(turn.key) || up.k > 0.5f) } }
     LaunchedEffect(head, top, right) { Core.nativeSend("hud", if (head) "$right $top" else "0 0") }
     // (the backdrop under home's words and the library's toned down, a page's own ground plain, as 1.6.5's: Rust draws it so,
@@ -230,24 +237,33 @@ fun Modifier.plate(x: Dp): Modifier {
 }
 
 /** The app's head, as 1.6.5's: its logo and name, the mood, and under them what opens over everything. `k`: how far the
- *  song's page is up — the way back to home comes in beside the logo with it. */
+ *  song's page is up — the way back to home comes in beside the logo with it. `old`: the mood in the middle, a little
+ *  smaller all of it (classic()). */
 @Composable
-fun Top(k: () -> Float, flat: Boolean, has: (String) -> Boolean, part: @Composable (String) -> Unit, back: () -> Unit) {
+fun Top(k: () -> Float, flat: Boolean, old: Boolean, has: (String) -> Boolean, part: @Composable (String) -> Unit, back: () -> Unit) {
     val pal = LocalPal.current
     val l = Ui.look
     val one = low() && !(LocalWindowInfo.current.containerSize.height > 480 * LocalDensity.current.density)
     val there by remember { derivedStateOf { k() > 0.02f } }
+    val den = LocalDensity.current
+    val e = edges
+    val wide = LocalWindowInfo.current.containerSize.width - e.getLeft(den, LayoutDirection.Ltr) - e.getRight(den, LayoutDirection.Ltr) // (a bar at its side: not the head's)
+    val slim = one && !flat && wide < 700 * den.density // (New on a small phone: "FM" would be under the mood)
+    val small = old || slim || one && !flat && l.skin in HUDS // (half the screen's width, and a clock in it)
     Column(Modifier.fillMaxWidth().padding(top = if (one || flat) 0.dp else 12.dp)) {
         Box(Modifier.fillMaxWidth().height(52.dp)) {
             if (there) Box(Modifier.align(Alignment.CenterStart).padding(start = 2.dp).graphicsLayer { alpha = k(); translationX = (k() - 1f) * 18.dp.toPx() }) { Tool("BACK", 20.dp, 44.dp, { pal.ink }, f = back) }
-            Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxSize().padding(start = 16.dp, end = if (old) 4.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.graphicsLayer { translationX = k() * 26.dp.toPx() }, verticalAlignment = Alignment.CenterVertically) {
-                    Image(painterResource(R.drawable.logo), null, Modifier.height(44.dp))
-                    Txt(if (skin == "Tactical") l.app.uppercase() else l.app, name(if (skin.isEmpty()) 28.sp else 25.sp), Modifier.padding(start = 11.dp))
-                    Caps("FM", Modifier.padding(start = 9.dp, top = 1.dp), 9.sp, true, ls = 0.15f) { pal.a }
+                    Image(painterResource(R.drawable.logo), null, Modifier.height(if (small) 34.dp else 44.dp))
+                    Txt(if (skin == "Tactical") l.app.uppercase() else l.app, name(if (skin.isEmpty()) (if (small) 22.sp else 28.sp) else if (small) 19.sp else 25.sp), Modifier.padding(start = if (small) 8.dp else 11.dp))
+                    if (!slim) Caps("FM", Modifier.padding(start = 9.dp, top = 1.dp), 9.sp, true, ls = 0.15f) { pal.a }
                 }
-                if (flat && !Core.tv) Arranged("top", Modifier.weight(1f).plate(18.dp).padding(horizontal = 30.dp), has = has, part = part) else Spacer(Modifier.weight(1f).widthIn(min = 6.dp))
-                if (!Core.tv) Mood(l)
+                if (old) {
+                    Box(Modifier.weight(1f), Alignment.Center) { Mood(l) }
+                    Arranged("top", Modifier.plate(0.dp), has = has, part = part)
+                } else if (flat && !Core.tv) Arranged("top", Modifier.weight(1f).plate(18.dp).padding(horizontal = 30.dp), has = has, part = part) else Spacer(Modifier.weight(1f).widthIn(min = 6.dp))
+                if (!Core.tv && !old) Mood(l)
             }
             // (a TV: the mood in the middle and the icons at the right, as 1.6.5's)
             if (Core.tv) {
@@ -265,7 +281,7 @@ fun Top(k: () -> Float, flat: Boolean, has: (String) -> Boolean, part: @Composab
 private fun Mood(l: Look) {
     val pal = LocalPal.current
     // (Tactical's and Ops' clock, Redline's dash: Rust draws them there)
-    if (l.skin in HUDS) Spacer(Modifier.size(150.dp, 44.dp).ring(8.dp).tap { Ui.panel("moods") }) else Row(Modifier.ring(y = 4.dp).clip(RoundedCornerShape(22.dp)).tap(deep = 0.05f) { Ui.panel("moods") }.height(44.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (l.skin in HUDS) Spacer(Modifier.size(150.dp, 44.dp).onGloballyPositioned { clockAt.floatValue = it.boundsInRoot().right }.ring(8.dp).tap { Ui.panel("moods") }) else Row(Modifier.ring(y = 4.dp).clip(RoundedCornerShape(22.dp)).tap(deep = 0.05f) { Ui.panel("moods") }.height(44.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.size(14.dp).drawBehind { orb(listOf(pal.a, pal.b, pal.ink, pal.a, pal.a), center, size.width / 2) })
         Caps(l.name, Modifier.padding(start = 10.dp).widthIn(max = 104.dp), 11.sp, bold = true) { pal.a }
     }
@@ -696,7 +712,7 @@ private fun Toasts(up: Lift, turn: Turn, modifier: Modifier) {
     LaunchedEffect(t) { if (t != null) { on = true; delay(2600); on = false } }
     val k by animateFloatAsState(if (on) 1f else 0f, if (on) spring(0.8f, 300f) else tween(220), label = "toast")
     if (t == null || k <= 0f) return
-    val foot = if (home(turn.key) || up.goal > 0.5f) (if (Core.tv) 152.dp else 262.dp) else 14.dp // (over the song's controls)
+    val foot = if (home(turn.key) || up.goal > 0.5f) (if (Core.tv) 152.dp else if (classic()) 170.dp else 262.dp) else 14.dp // (over the song's controls)
     Box(modifier.windowInsetsPadding(if (Core.tv) edges.only(WindowInsetsSides.Bottom) else WindowInsets.navigationBars).padding(bottom = foot, start = 24.dp, end = 24.dp).graphicsLayer { alpha = k.coerceIn(0f, 1f); translationY = (1 - k) * 22.dp.toPx(); scaleX = 0.94f + 0.06f * k; scaleY = scaleX }.clip(RoundedCornerShape(20.dp)).drawBehind { drawRect(pal.ink) }.padding(horizontal = 20.dp, vertical = 11.dp)) {
         Caps(t.t, bold = true, lines = 6, align = TextAlign.Center, ls = 0.1f) { pal.bg }
     }

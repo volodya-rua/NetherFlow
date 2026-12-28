@@ -856,7 +856,7 @@ impl App {
         let mut m = Meta { code: code.to_string(), name_seen: Some("Shared playlist".into()), ..Default::default() };
         let Some(p) = self.lib.playlists.iter_mut().find(|p| p.id == id) else { return };
         merge(p, &mut m, &s, crate::epoch_ms() as f64);
-        let said = format!("Joined {}: {} songs, edited together", p.name, p.tracks.len());
+        let said = format!("Joined {}: {}, edited together", p.name, crate::ui::many(p.tracks.len(), "song"));
         self.collab.meta.insert(id.clone(), m);
         if let Some(l) = self.collab.links.get_mut(code) {
             l.sent = sig(&s).unwrap_or_default();

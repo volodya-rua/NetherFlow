@@ -35,7 +35,7 @@ NET="$NET --agreement" sync_go sync-a "$(sync_looks 12)" 6 'sync ABCD-EFGH-JKMN-
 [ "$(grep -c "^GET $LIB" "$T/net.log") $(grep -c "^PUT $LIB" "$T/net.log")" = "1 1" ] || sync_fail "the library was synced before the terms were agreed to"
 # joined on another device by its code, typed as a person types it: the library there, and how much of it came
 sync_go sync-b "sync:join=abcd-efgh-jkmn-pqrs,$(sync_looks 5)" 3.8 \
-    'said Synced everywhere: 1 liked songs and 1 playlists here' 'liked 1 | lists ["Road songs (8)"]' 'sync ABCD-EFGH-JKMN-PQRS | busy false | synced true | ver 2'
+    'said Synced everywhere: 1 liked song and 1 playlist here' 'liked 1 | lists ["Road songs (8)"]' 'sync ABCD-EFGH-JKMN-PQRS | busy false | synced true | ver 2'
 # there: the playlist renamed, a song taken out of it, another song liked, a playlist made with a song in it — synced
 # by itself a few seconds after the last change (the songs came without the other device's place for them — sync's
 # theirs —, so their options are a found song's: Save for offline above Remove from, Start radio and more under it)
@@ -63,7 +63,7 @@ new=$(grep -o '^   sync [A-Z0-9-]* ' "$T/log" | tail -n 1 | cut -c9-27)
 [ "$(grep -c "^DELETE $LIB" "$T/net.log")" = 1 ] || sync_fail "the old code's copy wasn't deleted"
 # …so the other device is told, and stops; given the new code, it syncs again
 sync_go sync-b "$(sync_looks 8)" 4.6 'said Changed on another device: type its new code to sync' 'sync off | busy false'
-sync_go sync-b "sync:join=$new,$(sync_looks 5)" 3.8 'said Synced everywhere: 1 liked songs and 1 playlists here' "sync $new | busy false | synced true"
+sync_go sync-b "sync:join=$new,$(sync_looks 5)" 3.8 'said Synced everywhere: 1 liked song and 1 playlist here' "sync $new | busy false | synced true"
 # Turn off, pressed twice: off on this device only
 sync_go sync-b "sync:off,look,sync:off,look" 2.8 "sync $new | busy false" 'sync off | busy false | synced false | ver 0 | runs 0 | say -'
 [ ! -f "$T/sync-b/netherflow.libsync.base.json" ] || sync_fail "turned off, the copy the last run left was kept"

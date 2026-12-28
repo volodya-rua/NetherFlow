@@ -53,7 +53,7 @@ impl App {
         }
         let sh = self.people.sheet.as_ref().map(|s| (s.name.clone(), s.link.clone(), s.n, s.total, s.ours, s.sure, s.stopping))?;
         let (name, link, n, total, ours, sure, stopping) = sh;
-        let note = if matches!(share::kind(&link), Some(share::Kind::Collab(_))) { crate::collab::INVITE.to_string() } else if n < total { format!("The code holds {} of {} songs; the link has them all.", n, total) } else { format!("{} songs. Scan it, or paste the link in NetherFlow's search.", total) };
+        let note = if matches!(share::kind(&link), Some(share::Kind::Collab(_))) { crate::collab::INVITE.to_string() } else if n < total { format!("The code holds {} of {} songs; the link has them all.", n, total) } else { format!("{}. Scan it, or paste the link in NetherFlow's search.", crate::ui::many(total, "song")) };
         let stop = if stopping { "Stopping…" } else if self.t < sure { crate::phone::or_tv("Tap again: the link stops opening", "Press again: the link stops opening") } else { "Stop sharing" };
         let mut items = vec![json!({ "t": "Copy link", "icon": "QR", "do": self.tap(Act::People(people::Act::SheetCopy)), "main": true })];
         if ours {

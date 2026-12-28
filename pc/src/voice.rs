@@ -939,6 +939,8 @@ impl App {
             }
         } else if text.trim().is_empty() {
             self.car_play();
+        } else if !self.about_agreed() {
+            self.say("Agree to the terms first"); // (on the phone: what's said is searched for)
         } else {
             self.voice_do(&format!("play {}", text.trim()));
         }

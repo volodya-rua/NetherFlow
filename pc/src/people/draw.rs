@@ -490,7 +490,7 @@ impl App {
         let bw = (w - 32.).min(560.);
         let inner = bw - 58.;
         let fs = (0.05 * w).clamp(32., 46.);
-        let note = if sh.n < sh.total { format!("The code holds {} of {} songs; the link has them all.", sh.n, sh.total) } else { format!("{} songs. Scan it, or paste the link in NetherFlow's search.", sh.total) };
+        let note = if sh.n < sh.total { format!("The code holds {} of {} songs; the link has them all.", sh.n, sh.total) } else { format!("{}. Scan it, or paste the link in NetherFlow's search.", crate::ui::many(sh.total, "song")) };
         let note = if matches!(super::share::kind(&sh.link), Some(super::share::Kind::Collab(_))) { crate::collab::INVITE.to_string() } else { note }; // (a playlist edited together's invite: collab.rs)
         let ng = crate::bridge::para(&ctx, &note, 14., 23.8, th.ink(0.76), inner); // (.consent p: the system's face)
         // (its words' 12 under them and the buttons' 22 above: one gap of 22, as the page's margins meet)

@@ -364,7 +364,7 @@ impl App {
             } else if !crate::net::on() {
                 Lyr::Offline
             } else {
-                match crate::lyrics::to_keep(&Track { id: id.clone(), title, artist, dur, ..Default::default() }, "") {
+                match crate::lyrics::to_keep(&Track { id: id.clone(), title, artist, dur, ..Default::default() }, "").flatten() {
                     Some(j) => crate::saved::own_file(&id, "lyrics").filter(|p| std::fs::write(p, j).is_ok()).map_or(Lyr::Missing, |_| Lyr::Saved),
                     None => Lyr::Missing,
                 }

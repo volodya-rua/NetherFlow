@@ -166,6 +166,8 @@ def route(h, me, host, path, q, sent, body):
         # (ep-429 beside the port file, "<n> <seconds>": the first host's asks are "too many requests" till there have been n of
         # them, come back in so many seconds — if it says)
         n, _, secs = me.knob("ep-429", str).partition(" ")
+        if not n:
+            MANY.clear()  # (counted afresh for the next part's runs)
         if host == "media.standin.example" and len(MANY) < int(n or 0):
             MANY.append(path)
             return h.answer(429, b"", "text/plain", [("Retry-After", secs)] if secs else ()) or True

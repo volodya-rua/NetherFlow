@@ -209,7 +209,7 @@ object Tv {
         if (dy != 0 && list != null && room != null) {
             nearest(here, col(here), l.filter { room.contains(it.second.center) }, dx, dy)?.let { return to(it, dx) }
             if (list.state.isScrollInProgress) return
-            if (list.more(dy)) { if (scroll) list.by(dy * 0.6f * room.height) { read = list; go(dx, dy, false) }; return }
+            if (list.more(dy)) { if (scroll) { read = list; list.by(dy * 0.6f * room.height) { go(dx, dy, false) } }; return }
         }
         nearest(here, col(here), l, dx, dy)?.let { return to(it, dx) }
         if (dy != 0 && scroll) lists.firstOrNull { it.layer == open.lastOrNull()?.of && it !== list && it.more(dy) && it.rect() != null }?.let { x -> x.by(dy * 0.6f * x.rect()!!.height) {} }

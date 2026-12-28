@@ -947,6 +947,9 @@ fn decoder(i: usize, sh: Arc<Shared>, rx: mpsc::Receiver<Cmd>, tx: mpsc::Sender<
                             s.seek(at);
                         }
                         let _ = tx.send(json!({ "ev": "meta", "id": i, "d": s.dur, "n": k }).to_string());
+                        if sh.main.load(Relaxed) as usize == i && p.playing.load(Relaxed) {
+                            sh.tell.store(true, Relaxed); // (the media controls: the new song's own place and length at once)
+                        }
                         src = Some(s);
                     }
                     Err(m) => {

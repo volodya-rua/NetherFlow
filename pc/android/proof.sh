@@ -116,7 +116,7 @@ adb logcat -d -s NetherFlow:I | grep -q "from Kotlin: type 0 c" && yes_ "the key
 adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell input keyevent KEYCODE_BACK; sleep 2
 adb shell dumpsys activity activities | grep -m1 topResumedActivity | grep -q "$PKG" && no_ "Back on the home screen leaves the app" || yes_ "Back on the home screen leaves the app"
 adb shell am start -a android.intent.action.VIEW -d "'https://volodya-rua.github.io/NetherFlow/p/#t.ABC123XYZ'" $PKG > /dev/null 2>&1; sleep 4
-adb logcat -d -s NetherFlow:I | grep -q "link true" && yes_ "a NetherFlow link opens in the app" || no_ "a NetherFlow link"
+log | grep -q "link opened true" && yes_ "a NetherFlow link opens in the app" || no_ "a NetherFlow link"
 adb shell input keyevent KEYCODE_HOME
 echo "the stand-in was asked $(wc -l < "$T/net.log") times"
 echo "$ok ok, $bad missed"

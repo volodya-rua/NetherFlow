@@ -156,7 +156,8 @@ pub fn words_rest() -> bool {
 
 // The database's answer to one question (search: its finds; get: the one, or none). Busy — it says "retry in a moment",
 // or an error page — asked again five times, a little later each time (jittered); still busy, or the next try past
-// `until` (a song's lookups share one: a row's, over at once): Busy. The request itself failing: Offline, at once.
+// `until` (a song's lookups share one: a row's, over at once, is asked once more all the same): Busy. The request itself
+// failing: Offline, at once.
 fn lrclib(path: &str, q: &[(&str, &str)], until: Instant) -> Result<Vec<Hit>, Fail> {
     let url = format!("{LRCLIB}api/{path}?{}", net::query(q));
     let mut k = 0u64;
@@ -171,13 +172,19 @@ fn lrclib(path: &str, q: &[(&str, &str)], until: Instant) -> Result<Vec<Hit>, Fa
         }
         if k > 0 {
             let jitter = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() % 400) as u64;
-            let pause = Duration::from_millis(350 * k + jitter);
-            if k > 5 || Instant::now() + pause > until {
+            let (pause, nobody) = (Duration::from_millis(350 * k + jitter), net::unwaited());
+            if k > 5 || Instant::now() + pause > until && !(nobody && k == 1) {
+                // (given up, and nobody waits for it: nor does any other row ask it, for a minute — twice as long each time; a
+                // refusal rests by its own: net.rs)
+                if nobody {
+                    net::gave_up(net::host(LRCLIB), 60);
+                }
                 return Err(Fail::Busy);
             }
             std::thread::sleep(pause);
         }
         k += 1;
+        let sent = Instant::now();
         let text = net::get(&url, &[]).map_err(|e| if e.starts_with("HTTP ") { Fail::Busy } else { Fail::Offline })?;
         let j: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if path == "search" {
@@ -191,9 +198,9 @@ fn lrclib(path: &str, q: &[(&str, &str)], until: Instant) -> Result<Vec<Hit>, Fa
         if matches!(j["statusCode"].as_u64(), Some(400 | 404)) || j["name"] == "TrackNotFound" {
             return Ok(Vec::new());
         }
-        // (a row's: no other row asks it either, for a minute — twice as long each time; a refusal rests by its own: net.rs)
-        if net::unwaited() && Instant::now() > until && net::refused_for(&url).is_zero() {
-            net::said_no(net::host(LRCLIB), None, 60);
+        // ("too many requests", and not till when: not asked again for this song)
+        if net::refused_since(&url, sent) && net::refused_for(&url).is_zero() {
+            return Err(Fail::Busy);
         }
     }
 }

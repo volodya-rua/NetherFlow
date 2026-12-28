@@ -35,10 +35,13 @@ pub fn draw(s: &Stage, t: &Track) {
     let (head, about) = words(t);
     let (x, w) = (s.room.left(), s.room.width().min(1500.));
     let ts = (0.054 * vw).min(0.09 * vh).clamp(30., 78.);
-    let title = clamp(p, txt(&t.title, ts, Fam::Lyr(0), th.ink).ls(LS / ts).up().lh(1.02 * ts).wrap(w), 4);
+    // (a phone sideways, its controls under it or not: as many rows as there's room for)
+    let rows = |used: f32, lh: f32| if s.near < 1. || crate::phone::on() && !crate::phone::tv() && vw > vh { ((s.room.height() - used - 0.024 * vh) / lh).floor().clamp(0., 4.) as usize } else { 4 };
+    let title = clamp(p, txt(&t.title, ts, Fam::Lyr(0), th.ink).ls(LS / ts).up().lh(1.02 * ts).wrap(w), rows(30.8, 1.02 * ts).max(1));
     let fs = (0.015 * vw).clamp(15., 20.);
     let aw = (txt("0", fs, Fam::Lyr(2), th.ink).width(p) * 62.).min(w);
-    let about = (!about.is_empty()).then(|| clamp(p, txt(&about, fs, Fam::Lyr(2), th.ink(0.7)).ls(LS / fs).lh(1.45 * fs).wrap(aw), 4));
+    let n = rows(44.8 + title.size().y, 1.45 * fs);
+    let about = (!about.is_empty() && n > 0).then(|| clamp(p, txt(&about, fs, Fam::Lyr(2), th.ink(0.7)).ls(LS / fs).lh(1.45 * fs).wrap(aw), n));
     let y = s.room.center().y - (16.8 + 0.024 * vh + 14. + title.size().y + about.as_ref().map_or(0., |g| 14. + g.size().y)) * 0.5;
     p.hline(x..=x + 34., y + 8.4, Stroke::new(1., th.a));
     lbl(&head, th.a).max(w - 46.).paint(p, pos2(x + 46., y + 8.4), Align2::LEFT_CENTER);

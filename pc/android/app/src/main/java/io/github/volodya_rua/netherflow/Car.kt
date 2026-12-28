@@ -37,12 +37,12 @@ object Car {
     fun children(c: Context, parent: String): MutableList<MediaItem> {
         val l = library(c)
         val pls = all(l.optJSONArray("playlists")).map { it as JSONObject }
-        val n = { a: JSONArray? -> "${a?.length() ?: 0} songs" }
+        val n = { a: JSONArray? -> (a?.length() ?: 0).let { "$it song${if (it == 1) "" else "s"}" } }
         return when (parent) {
             ROOT -> mutableListOf(
                 folder("liked", "Liked songs", n(l.optJSONArray("liked"))),
                 folder("recent", "Recently played", n(l.optJSONArray("recent"))),
-                folder("playlists", "Playlists", "${pls.size} playlists"))
+                folder("playlists", "Playlists", "${pls.size} playlist${if (pls.size == 1) "" else "s"}"))
             "playlists" -> pls.map { folder("pl:" + it.optString("id"), it.optString("name"), n(it.optJSONArray("tracks"))) }.toMutableList()
             else -> {
                 val songs = if (parent == "liked" || parent == "recent") l.optJSONArray(parent) else pls.find { "pl:" + it.optString("id") == parent }?.optJSONArray("tracks")

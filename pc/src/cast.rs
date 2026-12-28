@@ -769,8 +769,10 @@ impl App {
         let Some(s) = self.cast.s.take() else { return };
         let at = self.clock().0;
         let want = self.cast.want && !gone;
-        // (the phone's controls: its own player's again — a song still looked for stays paused here, below; what's waited for goes on)
-        self.phone_waits(want && self.cast.src.is_some() || self.radio_waiting());
+        // (a song still looked for: its look goes on, and it plays here once it's found — main.rs's stream_found)
+        let finding = want && self.cast.src.is_none() && self.status.starts_with('●');
+        // (the phone's controls: its own player's again; what's waited for goes on)
+        self.phone_waits(want && self.cast.src.is_some() || finding || self.radio_waiting());
         let name = self.cast.dev.take().map_or(String::new(), |d| d.name);
         if !gone {
             let _ = s.send(Cmd::Close);
@@ -779,7 +781,7 @@ impl App {
         self.cast.n += 1;
         (self.cast.loading, self.cast.want, self.cast.held, self.cast.last) = (false, false, None, None);
         self.eng.other_failed = false;
-        self.playing = false;
+        self.playing = finding;
         if let (Some(_), Some(c)) = (src, self.pl.current.clone()) {
             self.playing = want;
             match fs {

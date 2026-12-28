@@ -1322,7 +1322,7 @@ impl App {
         let tr = lbl("Headphones", th.ink).trail(); // (each one's width as the page's: the spacing after its last letter too)
         let name_w = (cw - hp_k.size().x - tr - 24. - pick.size().x - tr - 32. - if has_hp { 14. + off.size().x + tr } else { 0. }).max(140.);
         let (hp_name, hp_what) = match has_hp {
-            true => (hp["name"].as_str().unwrap_or("").to_string(), format!("measured by {} | {} filters | preamp {} dB", hp["by"].as_str().unwrap_or(""), hp["filters"].as_array().map_or(0, Vec::len), hp["pre"].as_f64().unwrap_or(0.))),
+            true => (hp["name"].as_str().unwrap_or("").to_string(), format!("measured by {} | {} | preamp {} dB", hp["by"].as_str().unwrap_or(""), crate::ui::many(hp["filters"].as_array().map_or(0, Vec::len), "filter"), hp["pre"].as_f64().unwrap_or(0.))),
             false => ("None".to_string(), "Evens out your headphones' own sound (AutoEQ)".to_string()),
         };
         let hp_b = txt(&hp_name, 18., Fam::SerifI, th.ink).lh(19.8).wrap(name_w).galley(&p);

@@ -9,6 +9,7 @@ pub static METERED: AtomicBool = AtomicBool::new(false);
 
 const CARS: &str = "netherflow.cars"; // (a Bluetooth's name → yours, or not)
 pub const SIZE: &str = "Interface size";
+const SIDE: &str = "Horizontal layout"; // (a phone held sideways: Player.kt)
 pub const NEWS: &str = "Update notifications"; // (settings.rs's own row: On only where Android lets it)
 
 // each row: its name, its choices (the first: as it comes, kept as nothing — but the lock screen's, On as it comes since
@@ -16,6 +17,7 @@ pub const NEWS: &str = "Update notifications"; // (settings.rs's own row: On onl
 const ROWS: &[(&str, &[&str], &str, &str)] = &[
     ("Lyrics on the lock screen", &["Off", "On"], "The sung line under the song's name, on the widget too.", "netherflow.locklyrics"),
     (SIZE, &["100%", "110%", "125%", "150%"], "Bigger buttons, lists and words. Lyrics have their own size.", "netherflow.uisize"),
+    (SIDE, &["New", "Classic"], "Phone held sideways: the new look, or Classic, as in 1.6.5.", "netherflow.sideways"),
     ("In the car", &["Drive mode", "Off"], "Drive mode opens with Android Auto or your car's Bluetooth.", "netherflow.cardrive"),
     ("Play when connected", &["On", "Off"], "Plays on when Bluetooth, a cable or Android Auto connects.", "netherflow.connectplay"),
 ];
@@ -44,12 +46,18 @@ impl App {
         self.own(SIZE).trim_end_matches('%').parse().map_or(1., |v: f32| v / 100.)
     }
 
+    /// Held sideways, the player as 1.6.5 had it (Kotlin's, its lyrics here: lyrics.rs).
+    pub(crate) fn own_classic(&self) -> bool {
+        self.own(SIDE) == "Classic"
+    }
+
     /// Settings' own of its section `n`: after the computer's there.
     pub(super) fn own_rows(&self, n: &str) -> Vec<Value> {
         let row = |n: &str| ROWS.iter().find(|r| r.0 == n).map_or(Value::Null, |r| json!({ "k": "choice", "t": r.0, "s": if tv() { r.2.replace(", on the widget too", "").replace("Bluetooth, a cable or Android Auto", "Bluetooth or a cable") } else { r.2.into() }, "cur": self.own(n), "opts": r.1, "do": format!("own:{n}") }));
         let ask = |t: &str, s: &str, w: &str| json!({ "k": "btns", "t": t, "s": s, "items": [{ "t": w, "do": format!("own:{t}={w}") }] });
         match n {
             "Basics" => return vec![row(SIZE)],
+            "Player" if !tv() => return vec![row(SIDE)],
             "Lyric extras" if !tv() => return vec![row(ROWS[0].0)], // (a TV has no lock screen)
             // (home's two: the computer's one row, "Home", said as each by itself)
             "Home" => {

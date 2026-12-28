@@ -1,7 +1,7 @@
 // NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
 //! Your stats (stats.rs).
 use super::*;
-use crate::stats::{fmt_mins, Act as StAct};
+use crate::stats::{fmt_mins, minutes, unit, Act as StAct};
 
 const PERIODS: [(&str, &str); 3] = [("month", "This month"), ("year", "This year"), ("all", "All time")];
 
@@ -11,7 +11,7 @@ impl App {
         let s = self.stats_for(period);
         let name = PERIODS.iter().find(|x| x.0 == period).map_or("This month", |x| x.1);
         let streak = if s.streak > 1 { format!("a {}-day streak", s.streak) } else { String::new() };
-        let sub = bar(&[&format!("{} minutes", fmt_mins(s.secs)), &format!("{} days", s.days), &streak]);
+        let sub = bar(&[&minutes(s.secs), &crate::ui::many(s.days, "day"), &streak]);
         let card = self.tap(Act::Stats(StAct::Card));
         let mut pills: Vec<Value> = PERIODS.iter().map(|&(k, n)| json!({ "t": n, "main": k == period, "do": self.tap(Act::Stats(StAct::Period(k))) })).collect();
         pills.push(link("Save card", card));
@@ -21,7 +21,8 @@ impl App {
             return json!({ "t": "Your stats", "kind": "list", "blocks": b });
         }
         let plays = s.songs.iter().fold(0., |a, x| a + x.2);
-        b.push(json!({ "k": "stats", "items": [{ "v": fmt_mins(s.secs), "t": "minutes" }, { "v": plays.to_string(), "t": "plays" }, { "v": s.artists.len().to_string(), "t": "artists" }, { "v": s.streak.to_string(), "t": "day streak" }] }));
+        let nums = [(fmt_mins(s.secs), "minutes"), (plays.to_string(), "plays"), (s.artists.len().to_string(), "artists"), (s.streak.to_string(), "day streak")];
+        b.push(json!({ "k": "stats", "items": nums.iter().map(|(v, t)| json!({ "v": v, "t": unit(v, t) })).collect::<Vec<_>>() }));
         b.push(title("Top songs"));
         let rows: Vec<Value> = s.songs.iter().take(10).enumerate().map(|(i, (t, secs, _))| {
             let mut r = self.row(t);

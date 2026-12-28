@@ -120,7 +120,7 @@ impl App {
                     }
                     _ => self.xwait(&mut b, &got),
                 }
-                b.insert(0, json!({ "k": "hero", "t": name, "s": if n > 0 { format!("{n} playlists | by YouTube Music") } else { String::new() }, "over": "Moods & genres" }));
+                b.insert(0, json!({ "k": "hero", "t": name, "s": if n > 0 { format!("{} | by YouTube Music", crate::ui::many(n, "playlist")) } else { String::new() }, "over": "Moods & genres" }));
                 (format!("mood:{params}"), json!({ "t": name }))
             }
             Some(Sub::List(spec)) => {
@@ -135,7 +135,7 @@ impl App {
                         if let Data::List(s) = &**d {
                             let n = s.tracks.len();
                             let mins = (s.tracks.iter().map(|t| t.dur).sum::<f64>() / 60.).round();
-                            head[0]["s"] = if !s.sub.is_empty() { s.sub.clone() } else if mins > 0. { format!("{n} songs | {mins} min") } else { format!("{n} songs") }.into();
+                            head[0]["s"] = if !s.sub.is_empty() { s.sub.clone() } else if mins > 0. { format!("{} | {mins} min", crate::ui::many(n, "song")) } else { crate::ui::many(n, "song") }.into();
                             if !s.name.is_empty() {
                                 head[0]["t"] = s.name.clone().into();
                             }

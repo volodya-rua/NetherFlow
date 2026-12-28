@@ -329,7 +329,7 @@ fun DrawScope.coreUnder(pal: Pal) {
 
 /** Home's two lines in a theme: its poster face, as large as its longest word lets it be; the second in its own face. */
 @Composable
-fun Big(t: String, s: String, k2: Float, across: Dp) {
+fun Big(t: String, s: String, k2: Float, across: Dp, high: Dp = Dp.Infinity) {
     val f = faces ?: return
     val pal = LocalPal.current
     val m = rememberTextMeasurer()
@@ -338,15 +338,19 @@ fun Big(t: String, s: String, k2: Float, across: Dp) {
     val up = t.uppercase()
     val lh = when (skin) { "Stickman" -> 1f; "Spider" -> 0.95f; "Blocks" -> 1.25f; "Redline" -> 0.98f; else -> 0.9f }
     val shade = when (skin) { "Spider" -> 3f; "Blocks" -> 2.5f; else -> 0f }.let { if (it > 0f) Shadow(if (skin == "Blocks") STONE else K, Offset(it * d.density, it * d.density), 0f) else null }
-    val size = remember(f, up, across) {
-        val most = up.split(' ').maxOf { m.measure(it, TextStyle(fontFamily = f.poster, fontSize = 100.sp)).size.width }
-        minOf(across.value * 0.163f, across.value * 0.94f * 100f * d.density * d.fontScale / most / d.fontScale)
-    }
     val second = when (skin) { "Tactical" -> f.poster; "Ops" -> f.upright; else -> f.italic }
     val ls = when (skin) { "Tactical" -> 0.03f; "Ops" -> 0.06f; "Redline" -> 0.14f; else -> 0f }
+    val one = { z: Float -> TextStyle(fontFamily = f.poster, fontSize = z.sp, lineHeight = lh.em, lineHeightStyle = MID, textGeometricTransform = lean, shadow = shade) }
+    val two = { z: Float -> TextStyle(fontFamily = second, fontSize = (z * k2).sp, lineHeight = (if (skin == "Redline") 1.3f else if (skin == "Ops") 1.25f else 1f).em, lineHeightStyle = MID, letterSpacing = ls.em, textGeometricTransform = lean, shadow = shade) }
+    val size = remember(f, up, across, high) {
+        // (their height as they come: a face's own line can be taller than asked for)
+        val tall = if (high == Dp.Infinity) 1 else m.measure(up, one(100f), softWrap = false).size.height + m.measure(s, two(100f), softWrap = false).size.height
+        val most = up.split(' ').maxOf { m.measure(it, TextStyle(fontFamily = f.poster, fontSize = 100.sp)).size.width }
+        minOf(across.value * 0.163f, across.value * 0.94f * 100f * d.density * d.fontScale / most / d.fontScale, (with(d) { high.toPx() } * 100f / tall).coerceAtLeast(16f))
+    }
     Column {
-        Txt(up, TextStyle(fontFamily = f.poster, fontSize = size.sp, lineHeight = lh.em, lineHeightStyle = MID, textGeometricTransform = lean, shadow = shade), lines = 3)
-        Txt(s, TextStyle(fontFamily = second, fontSize = (size * k2).sp, lineHeight = (if (skin == "Redline") 1.3f else if (skin == "Ops") 1.25f else 1f).em, lineHeightStyle = MID, letterSpacing = ls.em, textGeometricTransform = lean, shadow = shade), lines = 2) { if (skin == "Spider") Color(0xffffe14d) else pal.a }
+        Txt(up, one(size), lines = 3)
+        Txt(s, two(size), lines = 2) { if (skin == "Spider") Color(0xffffe14d) else pal.a }
     }
 }
 

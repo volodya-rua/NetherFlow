@@ -54,6 +54,11 @@ pub fn phone_now(ctx: &egui::Context) -> bool {
     phone(r.width(), r.height())
 }
 
+/// "3 songs", "1 song".
+pub fn many(k: usize, w: &str) -> String {
+    format!("{k} {w}{}", if k == 1 { "" } else { "s" })
+}
+
 /// A phone held sideways, 400 or shorter: the page's shortest layout — a small play button, the bar and the timeline low,
 /// the sung line alone, no song map — so the words keep their room.
 pub fn low(h: f32) -> bool {

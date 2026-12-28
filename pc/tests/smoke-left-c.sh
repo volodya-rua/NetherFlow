@@ -19,7 +19,7 @@ for m in '1001 synced' '1002 plain' '1003 plain' '1004 none' '1005 synced'; do
     grep '^   lyrics marks ' "$T/log" | tail -n 1 | grep -qE "(marks|[|]) (yt:vid0000)?$m" || { echo "FAILED, run $n: a row's lyrics mark isn't \"$m\""; grep '^   lyrics marks ' "$T/log" | tail -n 1; exit 1; }
 done
 # …the open database saying no (lrc-no beside the port file): one that says when to come back is asked by three rows, by no
-# other before that, and every mark comes then by itself; one that gives an error page, by three in all
+# other before that, and every mark comes then by itself; one that gives an error page, by three in all, twice each
 refused=$(grep -c 'lrclib\.net' "$T/net.log")
 echo "429 5" > "$T/lrc-no"
 (for i in $(seq 1 100); do [ "$(grep -c 'lrclib\.net' "$T/net.log")" -gt "$refused" ] && break; sleep 0.1; done; sleep 1.5; grep -c 'lrclib\.net' "$T/net.log" > "$T/lrc-asked"; rm -f "$T/lrc-no") &
@@ -31,7 +31,30 @@ done
 refused=$(grep -c 'lrclib\.net' "$T/net.log")
 echo 503 > "$T/lrc-no"
 go "search,type:testers,look,look,look,look,look,look,look,look,look,look" 5
-[ $(($(grep -c 'lrclib\.net' "$T/net.log") - refused)) -le 3 ] || { echo "FAILED, run $n: lrclib.net, which gives an error page, was asked $(($(grep -c 'lrclib\.net' "$T/net.log") - refused)) times"; exit 1; }
+[ $(($(grep -c 'lrclib\.net' "$T/net.log") - refused)) -le 6 ] || { echo "FAILED, run $n: lrclib.net, which gives an error page, was asked $(($(grep -c 'lrclib\.net' "$T/net.log") - refused)) times"; exit 1; }
+# …and one whose error page says when to come back: once each
+refused=$(grep -c 'lrclib\.net' "$T/net.log")
+echo "503 600" > "$T/lrc-no"
+go "search,type:testers,look,look,look,look,look,look,look,look,look,look" 5
+[ $(($(grep -c 'lrclib\.net' "$T/net.log") - refused)) -le 3 ] || { echo "FAILED, run $n: lrclib.net, whose error page said when to come back, was asked $(($(grep -c 'lrclib\.net' "$T/net.log") - refused)) times"; exit 1; }
+# …and "too many requests", with no word of when to come back: a song pressed asks it once, and not again by itself
+refused=$(grep -c 'lrclib\.net' "$T/net.log")
+echo 429 > "$T/lrc-no"
+go "search,type:testers,look,look,look,result:0,look,look,rest:9,look" 14
+grep -q '^play ' "$T/log" && [ "$(grep -c 'lrclib\.net' "$T/net.log")" -gt "$refused" ] && [ $(($(grep -c 'lrclib\.net' "$T/net.log") - refused)) -le 4 ] || { echo "FAILED, run $n: lrclib.net, which said no, was asked $(($(grep -c 'lrclib\.net' "$T/net.log") - refused)) times for three rows and a song"; exit 1; }
+# …a stray one, or two: every mark comes at once all the same; and a word-timing site saying no holds no Unsynced lyrics up
+echo '503 first 2' > "$T/lrc-no"
+go "search,type:testers,look,look,look,look,look,look,look,look,look,look,look,look" 6 '   lyrics marks '
+for m in '1001 synced' '1003 plain' '1004 none'; do
+    grep '^   lyrics marks ' "$T/log" | tail -n 1 | grep -qE "(marks|[|]) (yt:vid0000)?$m" || { echo "FAILED, run $n: a row's mark isn't \"$m\" after two stray error pages"; grep '^   lyrics marks ' "$T/log" | tail -n 1; exit 1; }
+done
+rm -f "$T/lrc-no"
+echo 1 > "$T/163-no"
+go "search,type:testers,look,look,look,look,look,look,look,look,look,look" 5 '   lyrics marks '
+for m in '1001 synced' '1003 plain'; do
+    grep '^   lyrics marks ' "$T/log" | tail -n 1 | grep -qE "(marks|[|]) (yt:vid0000)?$m" || { echo "FAILED, run $n: a row's mark isn't \"$m\" while a word-timing site says no"; grep '^   lyrics marks ' "$T/log" | tail -n 1; exit 1; }
+done
+rm -f "$T/163-no"
 # …and one that doesn't take one song's question (400: a song over an hour long): every other mark comes at once all the same
 printf '400 crystal clear' > "$T/lrc-no"
 go "search,type:testers,look,look,look,look,look,look,look,look,look,look" 5 '   lyrics marks '

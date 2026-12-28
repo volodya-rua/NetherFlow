@@ -135,7 +135,7 @@ colrun tog-a "list:0,collab:edit,$(collooks 4),sync:on=$SCODE,$(collooks 6)" 6.4
     ' live | songs ["Crystal Clear", "Glass Harbour", "Night Drive"]' 'sync TGTH-ERTG-THER-TGTH | busy false | synced true'
 tcode=$(sed -n 's/^   collab "Road songs" \([A-Z0-9]*\) live.*/\1/p' "$T/log-tog-a" | tail -n 1)
 [ -n "$tcode" ] || { echo "FAILED, run $n: no code for Ana's playlist edited together"; exit 1; }
-colrun tog-b "sync:join=$SCODE,$(collooks 9)" 5 'said Synced everywhere: 0 liked songs and 1 playlists here' \
+colrun tog-b "sync:join=$SCODE,$(collooks 9)" 5 'said Synced everywhere: 0 liked songs and 1 playlist here' \
     "collab \"Road songs\" $tcode live | songs [\"Crystal Clear\", \"Glass Harbour\", \"Night Drive\"]"
 # both at once: renamed on one, a song taken out on the other — each has the other's, the copy's runs meanwhile changing
 # none of it

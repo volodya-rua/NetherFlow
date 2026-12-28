@@ -58,7 +58,7 @@ tr_go "explore,look,look,xchart:0,look,look,look,click:878:257,look,click:748:30
 rm -rf "$T/tr"
 tr_go "find:paper moons,look,look,look,result:0,like,find:crystal,look,look,look,result:0,like,liked,look,click:967:257,look,click:837:308,look,look,look,look,look,look,look,look" 11.5 \
     'trip said Road trip: 2 songs, 7 min, downloading. In the car, play "Road trip · Liked songs"' 'lists ["Road trip · Liked songs (2)"]' 'page Some(Playlist(' \
-    "said Saved 1 songs for offline | 1 couldn't be saved (Video unavailable)" '| button Download 1 more'
+    "said Saved 1 song for offline | 1 couldn't be saved (Video unavailable)" '| button Download 1 more'
 case "$(tr_last "   saved")" in "   saved 1 | "*"| downloading 0 | queued 0 | waiting 0 | button Download 1 more") ;; *) echo "FAILED, run $n: the song with nowhere to stream from wasn't left as it should be: $(tr_last "   saved")"; exit 1 ;; esac
 
 # ---------- Drive mode ----------

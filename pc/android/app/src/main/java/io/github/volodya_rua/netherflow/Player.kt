@@ -64,6 +64,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
@@ -87,10 +88,12 @@ fun Front(up: Lift, turn: Turn, modifier: Modifier) {
     val den = Ui.ppp
     val size = LocalWindowInfo.current.containerSize
     val wide = size.width > size.height
-    val flat = wide && (Ui.look.side || Core.tv) && !Lay.edit // (a TV: across the whole screen, as 1.6.5's)
+    val old = classic()
+    val flat = wide && (Ui.look.side || Core.tv) && !Lay.edit || old // (a TV: across the whole screen, as 1.6.5's)
     var stage by remember { mutableStateOf(Rect.Zero) }
     var whole by remember { mutableStateOf(Rect.Zero) } // (the screen, less its own bars)
     var line by remember { mutableStateOf(Rect.Zero) }
+    var under by remember { mutableIntStateOf(0) } // (how tall the controls at the foot are)
     // (Settings › Hide controls: they fade while a song plays; a touch brings them back, and does nothing else)
     val seen = remember { Animatable(1f) }
     var touched by remember { mutableIntStateOf(0) }
@@ -102,12 +105,14 @@ fun Front(up: Lift, turn: Turn, modifier: Modifier) {
         }.collectLatest { (hides, _) -> seen.animateTo(1f, tween(200)); if (hides) { delay(3500); seen.animateTo(0f, tween(700)) } }
     }
     // (home's words go first, then the song comes)
-    LaunchedEffect(den) {
+    LaunchedEffect(den, old) {
         snapshotFlow {
             // (the controls gone: the lyrics have their room too, but for a little at the top and the bottom)
-            val full = Rect(whole.left + 16 * den, whole.top + 22 * den, whole.right - 16 * den, whole.bottom - 22 * den)
+            val full = if (old) Rect(stage.left, whole.top + 22 * den, stage.right, whole.bottom - 22 * den) else Rect(whole.left + 16 * den, whole.top + 22 * den, whole.right - 16 * den, whole.bottom - 22 * den)
             val r = if (seen.value < 1f && full.height > stage.height) lerp(full, stage, seen.value) else stage
-            "${r.left / den} ${r.top / den} ${r.width / den} ${r.height / den} ${((up.k - 0.3f) / 0.7f).coerceAtLeast(0f)}"
+            // (Classic: the sung line alone over the controls, as 1.6.5's — the lines beside it as they go, or with the whole screen its)
+            val near = if (old && whole.height <= 400 * den) 1f - seen.value else 1f
+            "${r.left / den} ${r.top / den} ${r.width / den} ${r.height / den} ${((up.k - 0.3f) / 0.7f).coerceAtLeast(0f)} $near"
         }.distinctUntilChanged().collect { Core.nativeSend("stage", it) }
     }
     // How much of its part `i` is there: home's come in one after another; they go as a page does.
@@ -152,19 +157,19 @@ fun Front(up: Lift, turn: Turn, modifier: Modifier) {
     val mic = Ui.look.mic
     val has = { id: String -> if (id == "MIC") mic else if (id == "FULL") !Core.tv else id != "COVER" || n != null || Lay.edit }
     val bit: @Composable (String) -> Unit = { id -> Part(id, n, up, there) }
-    val head: @Composable () -> Unit = { CompositionLocalProvider(LocalDensity provides fits) { Box(Modifier.graphicsLayer { part(0, (-26).dp) }.then(drag)) { Top({ up.k }, flat, has, bit) { up.to(0f) } } } }
+    val head: @Composable () -> Unit = { CompositionLocalProvider(LocalDensity provides fits) { Box(Modifier.graphicsLayer { part(0, (-26).dp) }.then(drag)) { Top({ up.k }, flat, old, has, bit) { up.to(0f) } } } }
     val foot: @Composable () -> Unit = {
-        Box(Modifier.graphicsLayer { part(6, RISE_BY) }.drawBehind {
+        Box(Modifier.onSizeChanged { under = it.height }.graphicsLayer { part(6, RISE_BY) }.drawBehind {
             // (its words and buttons over a bright backdrop: toned down, the camera's side of a phone held across too)
             if (!wide || flat) drawRect(Brush.verticalGradient(0f to pal.bg(0f), 0.3f to pal.bg(0.42f), 1f to pal.bg(0.72f)), Offset(-120.dp.toPx(), 0f), Size(this.size.width + 240.dp.toPx(), this.size.height + 90.dp.toPx()))
-        }) { CompositionLocalProvider(LocalDensity provides fits) { Foot(n, up, drag, flat, has, bit) { line = it } } }
+        }) { CompositionLocalProvider(LocalDensity provides fits) { Foot(n, up, drag, flat, old, has, bit) { line = it } } }
     }
     val middle: @Composable (Modifier) -> Unit = { m ->
         val words by remember { derivedStateOf { up.k < 0.4f && (home(turn.key) || turn.moving && home(turn.was)) } }
         val song by remember { derivedStateOf { up.k > 0.001f } }
         Box(m) {
             // (at rest, home's words are kept as one picture: the turning ring's frames draw none of them again)
-            if (words && !Lay.edit) Box(Modifier.graphicsLayer { if (up.k == 0f && !turn.moving) compositingStrategy = CompositingStrategy.Offscreen }) { Words(up) { i -> part(i, null) } }
+            if (words && !Lay.edit) Box(Modifier.graphicsLayer { if (up.k == 0f && !turn.moving) compositingStrategy = CompositingStrategy.Offscreen }) { Words(up, if (flat) under else 0, if (flat && !Core.tv) stage.height else 0f) { i -> part(i, null) } }
             Box(Modifier.fillMaxSize().padding(horizontal = 16.dp).onGloballyPositioned { stage = it.boundsInRoot() }.then(if (song && n != null) drag.then(sides).stage() else Modifier), Alignment.BottomCenter) {
                 if (song && n != null) Said(n, Modifier.graphicsLayer { alpha = up.k })
             }
@@ -185,7 +190,7 @@ fun Front(up: Lift, turn: Turn, modifier: Modifier) {
                 if (shield) e.changes.forEach { it.consume() }
             }
         }
-    }.windowInsetsPadding(edges).onGloballyPositioned { whole = it.boundsInRoot() }) {
+    }.windowInsetsPadding(edges).onGloballyPositioned { whole = it.boundsInRoot() }.padding(horizontal = if (old) with(dens) { (size.width.toDp() * 0.04f - 16.dp).coerceAtLeast(0.dp) } else 0.dp)) { // (Classic: 4 % of the width in at the sides, as 1.6.5's)
         if (wide && !flat) Row(Modifier.fillMaxSize()) {
             middle(Modifier.weight(1.2f).fillMaxHeight())
             Column(Modifier.weight(1f).fillMaxHeight()) { head(); Spacer(Modifier.weight(1f)); foot() }
@@ -198,7 +203,7 @@ private fun looks(up: Lift) = if (Ui.look.bar) 1f else ((up.k - 0.6f) / 0.4f).co
 
 // Home's words, as 1.6.5's: two big lines, the way to Search, the song that's on, and at the foot what was last played.
 @Composable
-private fun Words(up: Lift, part: GraphicsLayerScope.(Int) -> Unit) {
+private fun Words(up: Lift, under: Int, over: Float, part: GraphicsLayerScope.(Int) -> Unit) {
     val pal = LocalPal.current
     val n = Ui.now
     val win = LocalWindowInfo.current.containerSize
@@ -206,21 +211,29 @@ private fun Words(up: Lift, part: GraphicsLayerScope.(Int) -> Unit) {
     val tall = with(den) { win.height.toDp() }
     val b = Ui.pages.values.firstOrNull { it.kind == "home" }?.blocks ?: emptyList()
     val scroll = rememberScrollState()
-    // (on its side the phone's keyboard takes the lower half: the words scroll in what's left)
-    Column(Modifier.fillMaxSize().then(if (win.width > win.height) Modifier.imePadding() else Modifier)) {
-        b.firstOrNull { it.style == "folders" }?.let { Strip(it, "", Modifier.graphicsLayer { part(1) }) }
+    // (a phone sideways, the controls across its foot — `over` them, this much room: the two lines smaller, so that the search
+    // is whole, and no more than that: the song's in those controls)
+    val room = with(den) { over.toDp() }
+    val low = over > 0f && room < 220.dp
+    val ime = WindowInsets.ime // (there, the keyboard up: no room but for the search — the two lines fade as it rises)
+    // (on its side the phone's keyboard takes the lower half: the words scroll in what's left — `under`: the controls it covers first)
+    Column(Modifier.fillMaxSize().then(if (win.width > win.height) Modifier.consumeWindowInsets(PaddingValues(bottom = with(den) { under.toDp() })).imePadding() else Modifier)) {
+        val folders = b.firstOrNull { it.style == "folders" }
+        if (!low) folders?.let { Strip(it, "", Modifier.graphicsLayer { part(1) }) }
         Column(Modifier.weight(1f).fillMaxWidth().scrolls(scroll).verticalScroll(scroll).padding(horizontal = 16.dp), Arrangement.Center) {
+            if (low) folders?.let { Strip(it, "", Modifier.graphicsLayer { part(1) }.padding(bottom = 10.dp), 0.dp) } // (nearly as tall as the room there is: they scroll with the words)
             val big = b.firstOrNull { it.style == "big" }
-            if (big != null) BoxWithConstraints(Modifier.fillMaxWidth().graphicsLayer { part(2) }) {
+            if (big != null) BoxWithConstraints(Modifier.fillMaxWidth().graphicsLayer { part(2); if (low) alpha *= (1f - ime.getBottom(this) / (win.height * 0.3f)).coerceIn(0f, 1f) }) {
                 val w = if (win.width > win.height) minOf(maxWidth, 400.dp) else maxWidth
-                if (faces != null) Big(big.t, big.s, big.num, w) else Column {
-                    val most = w.value * 0.163f // (1.6.5's: 15 % of the screen's width, smaller till it fits)
-                    Fit(big.t.uppercase(), ::poster, w, 34f, most, lh = 0.92f) { pal.ink }
-                    if (big.s.isNotEmpty()) Fit(big.s, ::line, w, 30f, most * 1.08f, lh = 0.84f) { pal.a }
+                val high = if (low) (room - 56.dp - tall * 0.04f).coerceAtLeast(0.dp) else Dp.Infinity
+                if (faces != null) Big(big.t, big.s, big.num, w, high) else Column {
+                    val most = minOf(w.value * 0.163f, (high.value / 1.85f / den.fontScale).coerceAtLeast(16f)) // (1.6.5's: 15 % of the screen's width, smaller till it fits)
+                    Fit(big.t.uppercase(), ::poster, w, minOf(34f, most), most, lh = 0.92f) { pal.ink }
+                    if (big.s.isNotEmpty()) Fit(big.s, ::line, w, minOf(30f, most), most * 1.08f, lh = 0.84f) { pal.a }
                 }
             }
             if (b.none { it.style == "nosearch" }) HomeSearch(Modifier.padding(top = tall * 0.04f).graphicsLayer { part(3) }) { up.k < 0.5f }
-            if (n != null) Row(Modifier.padding(top = tall * 0.026f).graphicsLayer { part(4) }.ring(10.dp).tap(deep = 0.03f) { up.to(1f) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (n != null && !low) Row(Modifier.padding(top = tall * 0.026f).graphicsLayer { part(4) }.ring(10.dp).tap(deep = 0.03f) { up.to(1f) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Cover(n.art, 46.dp, Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, pal.a(0.45f), RoundedCornerShape(10.dp)))
                 Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                     Caps(if (n.carry) "Play to carry on" else "Now playing", size = 9.5.sp) { pal.a }
@@ -228,7 +241,7 @@ private fun Words(up: Lift, part: GraphicsLayerScope.(Int) -> Unit) {
                 }
                 Icon("ARROW", 17.dp, Modifier.graphicsLayer { rotationZ = 180f }) { pal.a }
             }
-            Column(Modifier.padding(top = tall * 0.02f).graphicsLayer { part(5) }) {
+            if (!low) Column(Modifier.padding(top = tall * 0.02f).graphicsLayer { part(5) }) {
                 Caps("© 2026 Volodya.rua", Modifier.padding(top = tall * 0.01f), 9.sp) { pal.ink(0.5f) }
             }
         }
@@ -274,11 +287,11 @@ private fun HomeSearch(modifier: Modifier, seen: () -> Boolean) {
 private val EASED = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 
 @Composable
-private fun Strip(b: Block, t: String, modifier: Modifier) {
+private fun Strip(b: Block, t: String, modifier: Modifier, side: Dp = 16.dp) {
     val pal = LocalPal.current
     Column(modifier.fillMaxWidth()) {
         if (t.isNotEmpty()) Caps(t, Modifier.padding(start = 16.dp, top = 6.dp, bottom = 8.dp), 10.sp) { pal.ink(0.6f) }
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = side), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             itemsIndexed(b.items, { j, it -> "$j:${it.t}" }, { _, _ -> "card" }) { _, it -> Card(it, Modifier.width(84.dp), true) }
         }
     }
@@ -377,7 +390,7 @@ private fun Part(id: String, n: Now?, up: Lift, on: Boolean) {
     val go = { if (up.goal < 0.5f) up.to(1f) else Core.press("view") }
     when (id) {
         "COVER" -> if (n != null) Cover(n.art, 46.dp, Modifier.padding(end = 12.dp).size(46.dp).ring(4.dp).clip(RoundedCornerShape(4.dp)).tap(deep = 0.05f, f = go)) else if (Lay.edit) Box(Modifier.padding(end = 12.dp).size(46.dp).border(1.dp, pal.ink(0.2f), RoundedCornerShape(4.dp)), Alignment.Center) { Icon("NOTE", 16.dp) { pal.ink(0.4f) } }
-        "NAME" -> Column(Modifier.padding(end = 4.dp)) {
+        "NAME" -> Column(Modifier.wrapContentHeight(unbounded = true).padding(end = 4.dp)) { // (large letters, a theme's tall ones: the artist under them whole)
             Txt(named(n?.t ?: "Silence, for now"), name(24.sp), Modifier.ring(6.dp).tap(on = n != null, f = go))
             Row(Modifier.padding(top = 1.dp).ring(6.dp).tap(on = n?.artist?.isNotEmpty() == true) { Core.press(n?.artist ?: "") }, verticalAlignment = Alignment.CenterVertically) { if (n?.off == true) { Icon("DOWN", 10.dp) { pal.a }; Spacer(Modifier.width(6.dp)) }; Caps(n?.a ?: "Nobody yet", size = 10.sp) { pal.ink(0.55f) } }
         }
@@ -400,7 +413,7 @@ private fun Part(id: String, n: Now?, up: Lift, on: Boolean) {
             if (d > 0) {
                 val by = "%.2f".format(java.util.Locale.ROOT, n?.sync ?: 0f)
                 Layout({ for (t in listOf("Sync $by", by)) Caps(t, size = 11.sp) { pal.ink(0.75f) } }) { l, c ->
-                    val rest = (if ("SOUND" in Lay.off) 40 else 63).dp.roundToPx() // (the +, and the sound's icon)
+                    val rest = (if ("SOUND" in Lay.off) 40 else 64).dp.roundToPx() // (the +, and the sound's icon: 23, and one for the rounding)
                     val q = l[0].measure(Constraints()).takeIf { it.width + rest <= c.maxWidth } ?: l[1].measure(Constraints())
                     layout(q.width, q.height) { q.place(0, 0) }
                 }
@@ -429,9 +442,10 @@ private fun Modifier.higher(by: Dp) = layout { m, c ->
 }
 
 // The song's controls, as 1.6.5's: the timeline, and under it the parts in their three lines, or wherever the user has
-// each. `flat` (Side by side: its cover and lyrics need the height): in two, the time and the sync beside the timeline.
+// each. `flat` (Side by side: its cover and lyrics need the height): in two, the time and the sync beside the timeline;
+// `old` (classic()): in two as well, play under the song's, its time over the sync at the right.
 @Composable
-private fun Foot(n: Now?, up: Lift, drag: Modifier, flat: Boolean, has: (String) -> Boolean, part: @Composable (String) -> Unit, line: (Rect) -> Unit) {
+private fun Foot(n: Now?, up: Lift, drag: Modifier, flat: Boolean, old: Boolean, has: (String) -> Boolean, part: @Composable (String) -> Unit, line: (Rect) -> Unit) {
     // (Redline's rev counter goes round the play button: Rust draws it)
     val den = Ui.ppp
     LaunchedEffect(den, skin) { if (skin == "Redline") snapshotFlow { disc.value }.collect { Core.nativeSend("disc", "${it.x / den} ${it.y / den}") } }
@@ -449,6 +463,23 @@ private fun Foot(n: Now?, up: Lift, drag: Modifier, flat: Boolean, has: (String)
                 Arranged("song", Modifier.weight(1f).padding(start = 9.dp), "NAME", { it != "COVER" && it != "VOLUME" && has(it) }, part)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) { for (id in listOf("TIME", "SYNC")) if (id !in off) part(id) }
                 Row { for (id in listOf("SOUND", "VOLUME")) if (id !in off) part(id) }
+            }
+        } else if (old) {
+            timeline(Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 16.dp))
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp).plate(6.dp).then(drag).padding(start = 16.dp, end = 6.dp)) {
+                val off = Lay.off
+                Row(Modifier.fillMaxWidth().height(46.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Arranged("song", Modifier.weight(1f), "NAME", { it != "VOLUME" && has(it) }, part)
+                    Row(Modifier.width(150.dp), verticalAlignment = Alignment.CenterVertically) { for (id in listOf("VOLUME", "SOUND")) if (id !in off) part(id) }
+                }
+                Row(Modifier.fillMaxWidth().height(70.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Arranged("play", Modifier.offset((-10).dp), has = has, part = part)
+                    Spacer(Modifier.weight(1f))
+                    Column(horizontalAlignment = Alignment.End) {
+                        if ("TIME" !in off) Box(Modifier.padding(end = 10.dp)) { part("TIME") }
+                        if ("SYNC" !in off) part("SYNC")
+                    }
+                }
             }
         } else if (flat) {
             Row(Modifier.fillMaxWidth().height(38.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {

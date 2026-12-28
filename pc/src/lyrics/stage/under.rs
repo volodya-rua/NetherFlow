@@ -82,7 +82,7 @@ pub fn rows(s: &Stage, px: f32, sn: f32, w: f32) -> Rows {
         r.bs = (0.45 * px).min(100. * w / (w100 * 1.06).max(1.));
         r.bh = crate::fonts::cur_lh(&all) * r.bs;
     }
-    r.h = r.bh + if r.tr.is_empty() { 0. } else { 1.5 * sn };
+    r.h = s.near * (r.bh + if r.tr.is_empty() { 0. } else { 1.5 * sn });
     r
 }
 
@@ -118,7 +118,7 @@ pub fn draw(s: &Stage, r: &Rows, y: f32, sn: f32, w: f32) {
             let (t0, t1) = r.times[i];
             let prog = ((s.t - t0) / (t1 - t0).max(0.05)).clamp(0., 1.) as f32;
             let at = pos2(x, y + base - baseline(&gs[i]) + (1. - e) * 0.306 * r.bs * lk().rise);
-            word(&faded(p, e), &gs[i], None, at, r.bs, prog, 0., colors, th.a);
+            word(&faded(p, e * s.near), &gs[i], None, at, r.bs, prog, 0., colors, th.a);
             x += gs[i].size().x + gp;
         }
     }

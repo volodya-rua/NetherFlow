@@ -94,14 +94,21 @@ def low(s):
     return " ".join("".join(c.lower() if c.isalnum() else " " for c in s or "").split())
 
 
+STRAY = []  # (lrc-no's "first": the asks it said no to)
+
+
 def route(h, me, host, path, q, sent, body):
     if host == "lrclib.net":
         # (lrc-no beside the port file: it says no — "503", or "429 2": too many requests, to come back in 2 s)
-        # ("400 crystal clear": that song alone, as it answers one over an hour long)
+        # ("400 crystal clear": that song alone, as it answers one over an hour long; "503 first 2": the first two asks alone)
         code, _, after = me.knob("lrc-no", str).partition(" ")
         if code == "400":
             if path == "/api/get" and low(q.get("track_name")) == after:
                 return h.answer(400, json.dumps({"message": "duration: must be between 1 and 3600", "name": "ValidationError", "statusCode": 400})) or True
+        elif after.startswith("first "):
+            if len(STRAY) < int(after[6:]):
+                STRAY.append(path)
+                return h.answer(int(code), "", "text/plain") or True
         elif code:
             return h.answer(int(code), "", "text/plain", [("Retry-After", after)] if after else ()) or True
         if path == "/api/get":
@@ -115,6 +122,8 @@ def route(h, me, host, path, q, sent, body):
                      and (not q.get("artist_name") or low(q.get("artist_name")) == low(ARTIST))]
             return h.answer(200, json.dumps(found)) or True
     if host == "music.163.com":
+        if me.knob("163-no"):  # (beside the port file: too many requests, to come back in ten minutes)
+            return h.answer(429, "", "text/plain", [("Retry-After", "600")]) or True
         if path == "/api/cloudsearch/pc":
             want = low(q.get("s"))
             songs = [{"id": i, "name": TITLES[k][0], "ar": [{"id": 1, "name": ARTIST}], "al": {"name": "Crystal Clear"}, "dt": TITLES[k][1] * 1000}

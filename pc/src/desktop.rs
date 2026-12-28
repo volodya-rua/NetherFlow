@@ -65,7 +65,7 @@ impl App {
         let mut songs = Vec::new();
         for f in files {
             match f.to_str().filter(|l| crate::links::is_link(l)) {
-                Some(l) => self.open_nf_link(l),
+                Some(l) => self.link_given(&self.ctx.clone(), l),
                 None => songs.push(f),
             }
         }

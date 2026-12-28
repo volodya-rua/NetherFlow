@@ -31,25 +31,31 @@
 
 <a id="whats-new"></a>
 
-## What's new in 1.6.9
+## What's new in 1.6.10
 
 **Coming from 1.6.5?** The Windows installer and the Linux .deb take the place of 1.6.5, and NetherFlow can bring over
 your playlists, likes and settings. If you installed 1.6.5 for all users on Windows, or use a portable copy, remove the
 old one yourself. On Android it installs as a new app beside 1.6.5, not as an update of it.
 
-- **A TV on your lock screen (Android):** while a TV or speaker plays your music, the phone's lock screen and notification
-  show the song and control it
-- **Waits until you agree:** until you accept the terms, NetherFlow no longer looks up lyrics, the next song, lists,
-  downloads or music videos by itself. Covers and the check for a new version still load
-- **From Wi-Fi to mobile data, or back:** a song waiting for the internet starts by itself
-- **Radio and podcasts:** a station that drops out is still tried again by itself, waiting longer if it keeps failing,
-  and a dead station or episode is asked for far less often
-- **Lyrics tags:** a lyrics site that says it is busy is left alone for a while, and the tags fill in later
-- **Mixes:** one with nothing to play yet says so. Before, it said YouTube Music didn't answer
+- **Your phone sideways, the classic way (Android):** Settings › Player › Horizontal layout brings back the view of 1.6.5,
+  with the timeline and the controls along the bottom. It starts with New, the view of 1.6.9
+- **Radio:** a station that drops out is back sooner. For the first ten minutes the app waits a minute at most before it
+  tries again, unless the station asks for longer
+- **Downloads:** when a podcast's, audiobook's or concert's own site says it has had too many requests, the app says so
+  and carries on by itself later. Liked songs that are saved by themselves don't wait for it
+- **Lyrics with your downloads:** if the LRCLIB lyrics database is busy while a song is saved, its lyrics are looked for
+  again later
+- **Lyrics tags:** after an error from the lyrics site a song's tag is tried once more, so a single error doesn't hold up
+  the rest of the list
+- **Autoplay on a TV:** the next song is looked for before the last one ends
+- **Small fixes:** the opening animation could play twice on a phone just switched on, a song could miss its lyrics from
+  YouTube Music after a quick Next, and stopping a TV while its song was still being found left the app silent
+- **New in 1.6.9, released 28 December:** a TV's song on the phone's lock screen, no lyrics, next songs, lists or downloads
+  looked up by the app on its own before you accept the terms, and fewer requests
 - **New in 1.6.8, released 28 December:** no more 30-second previews, a button for the sounds on the player, lyrics tags
   on Android, and an opening animation you can turn off
 - **New in 1.6.7, released 27 December:** quicker everywhere, a new opening, NetherFlow for Android TV and Google TV (in
-  its own file, NetherFlow-1.6.9-android-tv.apk), import from more places, and Listen together from Discord (Windows and
+  its own file, NetherFlow-1.6.10-android-tv.apk), import from more places, and Listen together from Discord (Windows and
   Linux)
 
 The full notes for this release and every earlier one are in the [changelog](CHANGELOG.md).
@@ -146,7 +152,7 @@ The full notes for this release and every earlier one are in the [changelog](CHA
   plays from your phone, so open it there first. Android Auto shows apps from outside Google Play once its *Unknown
   sources* developer setting is on
 - **Android TV and Google TV**: NetherFlow for the TV, worked by the remote, from its own file
-  (NetherFlow-1.6.9-android-tv.apk). A few phone features, such as Make a story, aren't on it.
+  (NetherFlow-1.6.10-android-tv.apk). A few phone features, such as Make a story, aren't on it.
   Needs Android 8 or newer; older TVs stay on version 1.6.5. It can't be played to from a phone or computer (version
   1.6.5 can)
 - **Updates**: the Windows and Android apps look for a newer release on GitHub and, when you choose to get it, download it

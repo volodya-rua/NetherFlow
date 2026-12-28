@@ -388,11 +388,11 @@ impl App {
                     Some(why) => (pg.load, pg.stat) = (3, why),
                     None => {
                         if pg.album.is_some() {
-                            pg.stat = format!("{} songs", songs.len());
+                            pg.stat = crate::ui::many(songs.len(), "song");
                         } else {
                             let singles = albums.iter().filter(|a| single_kind(&a.name).is_some()).count();
                             let part = |n: usize, one: &str, many: &str| if n == 0 { None } else { Some(format!("{n} {}", if n == 1 { one } else { many })) };
-                            pg.stat = [Some(format!("{} songs", songs.len())), part(albums.len() - singles, "album", "albums"), part(singles, "single or EP", "singles & EPs")].into_iter().flatten().collect::<Vec<_>>().join(" | ");
+                            pg.stat = [Some(crate::ui::many(songs.len(), "song")), part(albums.len() - singles, "album", "albums"), part(singles, "single or EP", "singles & EPs")].into_iter().flatten().collect::<Vec<_>>().join(" | ");
                             // (an artist's picture: their newest album's cover, or their best known song's; their genre: that song's)
                             if let Some(art) = albums.first().map(|a| &a.art).into_iter().chain(songs.first().map(|s| &s.art)).find(|a| !a.is_empty()) {
                                 pg.art = art.clone();
@@ -753,7 +753,7 @@ impl App {
                 // (each as tall as its row's tallest)
                 let names: Vec<_> = row.iter().map(|a| crate::pages::card_name(single_kind(&a.name).map_or(a.name.as_str(), |k| k.1), th.ink).wrap(cw - 16.).galley(&pl)).collect();
                 let subs: Vec<_> = row.iter().map(|a| {
-                    let sub = [a.year.clone(), match single_kind(&a.name) { Some((k, _)) => k.to_string(), None if a.count > 0 => format!("{} songs", a.count), None => String::new() }].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" | ");
+                    let sub = [a.year.clone(), match single_kind(&a.name) { Some((k, _)) => k.to_string(), None if a.count > 0 => crate::ui::many(a.count as usize, "song"), None => String::new() }].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" | ");
                     txt(&sub, 9.5, Fam::Mono, th.ink(0.5)).ls(0.1).up().lh(15.2).wrap(cw - 16.).galley(&pl)
                 }).collect();
                 let row_h = (0..row.len()).map(|k| 8. + (cw - 16.) + 6. + ui::css_h(&names[k]) + 6. + ui::css_h(&subs[k]).max(15.2) + 8.).fold(0., f32::max);
@@ -850,7 +850,7 @@ impl App {
 
     /// The library's line under its name (pages.rs): how many albums are saved, when there are some.
     pub fn artist_albums_note(&self) -> String {
-        if self.lib.albums.is_empty() { String::new() } else { format!(" | {} albums", self.lib.albums.len()) }
+        if self.lib.albums.is_empty() { String::new() } else { format!(" | {}", crate::ui::many(self.lib.albums.len(), "album")) }
     }
 
     /// A song's options (the three dots): this part's entries, added to `items` (icon, words, what's at the right, press).

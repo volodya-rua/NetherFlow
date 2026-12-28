@@ -284,7 +284,7 @@ fn pop(fx: &Fx, ink: &mut Ink, ln: &mut Ln<X>, said: &mut String) {
     let (mut emo, emoji_on, em) = (0, fx.emoji && !ln.d.rest, f.px);
     let mut busy: Vec<Rect> = (0..n).map(|j| ln.face(s, j, em, true).galley(&s.p).mesh_bounds.translate(f.at[j].to_vec2()).expand(0.05 * em)).collect();
     for (t, y, k) in [(crate::lyrics::stage::caps(txt(&ln.d.prev, f.sp, Fam::Lyr(2), th.ink)), f.prev_y, f.sp), (crate::lyrics::stage::caps(txt(&ln.d.next, f.sn, Fam::Lyr(0), th.ink).ls(0.04).up().ws(crate::fonts::now().ws)), f.next_y, f.sn)] {
-        if !t.s.trim().is_empty() {
+        if !t.s.trim().is_empty() && s.kit > 0. {
             let g = t.max(w).galley(&s.p);
             busy.push(Rect::from_min_size(pos2(s.room.left() + (w - g.size().x) * s.al, y - 0.5 * g.size().y), g.size()).expand(0.1 * k));
         }
@@ -449,7 +449,8 @@ fn lens(fx: &Fx, ink: &mut Ink, ln: &mut Ln<X>, said: &mut String) {
     // the deck: the row in the middle, the lines before and after (clear of the fade at its sides) moved apart for it
     let (sp, sn) = ((0.024 * s.win.x).clamp(18., 32.) * s.ls, (0.024 * s.win.x).clamp(16., 34.) * s.ls);
     let (mb, mt, ch) = (0.018 * s.win.y, 0.034 * s.win.y, lh * px);
-    let top = s.room.center().y - (1.1 * sp + mb + ch + mt + 1.1 * sn + crate::lyrics::stage::under::kit_room(ln.idx, sn)) * 0.5 + 1.1 * sp + mb;
+    let above = s.kit * (1.1 * sp + mb);
+    let top = s.room.center().y - (above + ch + s.kit * (mt + 1.1 * sn + crate::lyrics::stage::under::kit_room(ln.idx, sn))) * 0.5 + above;
     let cy = top + ch * 0.5;
     let from = ink.mark();
     let dy = ln.x.dy.get(now);

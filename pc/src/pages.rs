@@ -637,7 +637,7 @@ impl App {
             View::Artist(_) | View::Album(_) => return None,
             View::Smart(_) => return None, // (follow.rs)
         };
-        Some(Card { pic, name, sub: format!("{n} songs{}{}", self.collab_card(&v), self.bridge_card(&v)), act: Act::Open(v) })
+        Some(Card { pic, name, sub: format!("{}{}{}", crate::ui::many(n, "song"), self.collab_card(&v), self.bridge_card(&v)), act: Act::Open(v) })
     }
 
     // the record slid half out of its sleeve: its grooves, a sheen (turning while a song plays), the label in the
@@ -704,7 +704,7 @@ impl App {
         let count = format!("{n} song{}", if n == 1 { "" } else { "s" });
         let length = if n > 0 { format!("{count} | {} min", (songs.iter().map(|t| t.dur).sum::<f64>() / 60.).round()) } else { count };
         let (kind, name, sub) = match &view {
-            View::Library => ("Library", "Your library".to_string(), format!("{} playlists{} | {} liked | {} saved", self.lib.playlists.len(), self.artist_albums_note(), self.lib.liked.len(), self.saved_n())),
+            View::Library => ("Library", "Your library".to_string(), format!("{}{} | {} liked | {} saved", crate::ui::many(self.lib.playlists.len(), "playlist"), self.artist_albums_note(), self.lib.liked.len(), self.saved_n())),
             View::Liked => ("Liked songs", "Liked songs".to_string(), length),
             View::Playlist(id) => match self.lib.playlist(id) {
                 Some(l) => ("Playlist", l.name.clone(), length),

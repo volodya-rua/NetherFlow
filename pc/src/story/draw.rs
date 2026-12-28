@@ -163,7 +163,8 @@ fn own_video(d: &super::Data, w: usize, h: usize, live: &dyn Fn() -> bool) -> Re
             Ok(Ok(x)) => break x,
             Ok(Err(e)) => {
                 let why = match crate::flow::kind(&e) {
-                    "network" | "limited" => "couldn't load: no connection",
+                    "network" => "couldn't load: no connection",
+                    "limited" => "couldn't load: YouTube is slowing this connection down",
                     "unplayable" => "couldn't load: it won't play here",
                     _ => "couldn't be played",
                 };

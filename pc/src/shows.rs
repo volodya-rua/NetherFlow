@@ -294,7 +294,7 @@ fn credit(stream_only: bool) -> String {
 
 pub(crate) fn fail_words(e: &str) -> String {
     if e == "offline" || !net::on() || net::offline() || net::unreached(e) {
-        "You're offline: Explore needs the internet.".into()
+        "You're offline: this page needs the internet.".into()
     } else {
         format!("Couldn't load it ({}).", e.chars().take(80).collect::<String>())
     }
@@ -1546,14 +1546,14 @@ impl App {
                 let following = self.kept(Kind::Pods).iter().any(|x| s(x, "feed") == s(v, "feed"));
                 btns.push((!following, if following { "Following" } else { "Follow" }.into(), Act::Follow));
                 btns.push((false, speed, Act::Speed));
-                (sh.name.clone(), join(&[sh.by.clone(), format!("{n} episodes")]), if sh.art.is_empty() { s(v, "art").to_string() } else { sh.art.clone() })
+                (sh.name.clone(), join(&[sh.by.clone(), crate::ui::many(n, "episode")]), if sh.art.is_empty() { s(v, "art").to_string() } else { sh.art.clone() })
             }
             Kind::Books => {
                 let had = self.kept(Kind::Books).iter().any(|x| s(x, "id") == s(v, "id"));
                 btns.push((false, if had { "Remove from Your books" } else { "Add to Your books" }.into(), Act::Keep));
                 btns.push((false, speed, Act::Speed));
                 let len = if mins > 0 { format!("{} h {} min", mins / 60, mins % 60) } else { String::new() };
-                (sh.name.clone(), join(&[sh.by.clone(), format!("{n} chapters"), len]), sh.art.clone())
+                (sh.name.clone(), join(&[sh.by.clone(), crate::ui::many(n, "chapter"), len]), sh.art.clone())
             }
             Kind::Radio => {
                 let had = self.kept(kind).iter().any(|x| s(x, "id") == s(v, "id"));
@@ -1568,7 +1568,7 @@ impl App {
                 }
                 b.push(Block::Credit(credit(sh.stream_only)));
                 let len = if mins >= 60 { format!("{} h {} min", mins / 60, mins % 60) } else if mins > 0 { format!("{mins} min") } else { String::new() };
-                (if sh.name.is_empty() { fallback.into() } else { sh.name.clone() }, join(&[sh.place.clone(), format!("{n} songs"), len]), sh.art.clone())
+                (if sh.name.is_empty() { fallback.into() } else { sh.name.clone() }, join(&[sh.place.clone(), crate::ui::many(n, "song"), len]), sh.art.clone())
             }
         };
         if !sh.about.is_empty() {

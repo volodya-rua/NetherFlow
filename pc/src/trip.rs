@@ -324,7 +324,7 @@ impl App {
         let secs: f64 = all.iter().map(|t| t.dur).sum();
         let n = all.len();
         self.act(&ctx, crate::Act::Saved(crate::saved::Act::Save(all)));
-        self.trip_say(format!("Road trip: {n} songs, {}, downloading. In the car, play \"{title}\"", length(secs)), 7.);
+        self.trip_say(format!("Road trip: {}, {}, downloading. In the car, play \"{title}\"", crate::ui::many(n, "song"), length(secs)), 7.);
         if matches!(self.page, Some(View::Library | View::Liked | View::Playlist(_) | View::Saved | View::Explore | View::Smart(_))) {
             self.act(&ctx, crate::Act::Open(View::Playlist(id)));
         }

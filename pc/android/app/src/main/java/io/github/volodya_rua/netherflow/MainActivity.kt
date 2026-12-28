@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         volumeControlStream = AudioManager.STREAM_MUSIC
-        Core.start(this)
+        Core.start(this, saved != null)
         setContent { Screen() }
         if (saved == null) link(intent) // (made again by Android: what first opened it isn't asked again)
     }

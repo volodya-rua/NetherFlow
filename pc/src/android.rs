@@ -809,16 +809,7 @@ fn heard(app: &mut crate::App, ctx: &egui::Context, k: &str, d: &str, _inset: &m
         app.eng.send(serde_json::json!({ "op": "away", "on": d == "0" })); // (out of sight: no spectrum made for nobody — sound/src/lib.rs, full)
     }
     match k {
-        "link" => {
-            let ok = app.people_open_shared(ctx, d); // (a shared song, playlist or session: people.rs)
-            if !ok && !d.is_empty() {
-                // (anything else shared to the app — YouTube's, Spotify's or Apple Music's link, words —: as put in Search)
-                app.phone_in(ctx, "do", "tab:search");
-                app.phone_in(ctx, "do", &format!("find:={d}"));
-                app.phone.low = app.page.is_some(); // (none: a song's link, it plays)
-            }
-            log(&format!("link {ok}"));
-        }
+        "link" if !d.is_empty() => app.link_given(ctx, d), // (links.rs)
         "shown" if d == "0" => {
             // (out of sight, Android may end the app at any moment with no close of its own: what's kept, written now)
             app.keep(true);

@@ -843,7 +843,8 @@ pub fn flow<X>(s: &Stage, ln: &Ln<X>, gap: f32, w100: &[f32], x0: f32, w: f32, m
     let lines = rows(px);
     let (mb, mt) = (0.018 * vh, 0.034 * vh);
     let ch = lines.len() as f32 * lh * px;
-    let (deck_h, above) = if beside { (1.1 * sp + mb + ch + mt + 1.1 * sn + tr, 1.1 * sp + mb) } else { (ch, 0.) };
+    let k = if beside { s.kit } else { 0. };
+    let (deck_h, above) = (ch + k * (1.1 * sp + mb + mt + 1.1 * sn + tr), k * (1.1 * sp + mb));
     let top = s.room.center().y - deck_h * 0.5 + above;
     let probe = txt("A", px, Fam::Lyr(0), s.th.ink).galley(p);
     let base = (lh * px - probe.size().y) * 0.5 + baseline(&probe);
@@ -884,7 +885,7 @@ pub fn beside<X>(s: &Stage, ln: &Ln<X>, ink: &mut Ink, f: &Flow, x0: f32, w: f32
 /// The same, the two lines' middles and sizes given ([before, after, its size, the after's]).
 #[allow(clippy::too_many_arguments)]
 pub fn beside_at<X>(s: &Stage, ln: &Ln<X>, ink: &mut Ink, ys: [f32; 4], x0: f32, w: f32, al: f32, dy: f32, since: f32, at: &dyn Fn(Pos2) -> Pos2) {
-    let [prev_y, next_y, sp, sn] = ys;
+    let ([prev_y, next_y, sp, sn], al) = (ys, al * s.kit);
     let (tr, tr_y, next_y) = super::stage::under::kit(ln.idx, next_y, sn); // (the sung line's translation where the line after was, that one under it)
     let (d, th) = (&ln.d, s.th);
     let put = |ink: &mut Ink, t: Txt, y: f32, k: f32| {

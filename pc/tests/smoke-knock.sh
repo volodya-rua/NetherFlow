@@ -45,10 +45,10 @@ kwant knock-b "   room Guest | code $code | members 2"
 kwant knock-a "   room Host | code $code | members 2"
 grep -q ' in clear!' "$T/net.log" && { echo "FAILED, run $n: a request went through the relay unsealed"; exit 1; }
 echo "ok $n: Ben asked, Ana accepted: both in session $code"
-# (the terms not agreed to yet: her song opens, nobody's asked — no name, nothing sent)
-kgo knock-n "look,look,look,look,look,look" 5 --agreement "$LINK"
-kwant knock-n 'link listen Ana'
-! grep -q 'knock offer\|knock asked' "$T/log-knock-n" || { echo "FAILED, run $n: a request offered before the terms were agreed to"; exit 1; }
+# (the terms not agreed to yet: her link waits — no song looked up, nobody asked, no name, nothing sent —, and opens as they are)
+kgo knock-n "look,look,look,countbox,agree,look,look,look,look" 6 --agreement "$LINK"
+kwant knock-n 'link kept' 'link listen Ana' 'knock offer Ana'
+! sed '/^do countbox/q' "$T/log-knock-n" | grep -q 'link listen\|knock offer\|knock asked' || { echo "FAILED, run $n: a request offered before the terms were agreed to"; exit 1; }
 # (nor a friend's session joined or a playlist edited together from their links: no relay hears of it)
 relays=$(grep -c '/mqtt' "$T/net.log")
 kgo knock-t "look,openlink:https://volodya-rua.github.io/NetherFlow/p/#t.ABCDEFGHJ,look,look,look,look" 7 --agreement

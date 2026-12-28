@@ -10,7 +10,7 @@
 use crate::net;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{atomic::AtomicU8, Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const API: &str = "https://www.youtube.com/youtubei/v1/";
@@ -213,9 +213,10 @@ fn ask(id: &str) -> Result<Answer, String> {
 /// One question at a time about each thing: a thread asking what another is asking this moment waits for that one's
 /// answer and takes it, as the page shares a question's promise — the same request never twice at once (the next song
 /// found ahead, and that song pressed while it's being found). One nobody was waiting for (net::behind: sent once, after
-/// all else) is waited for a second at most, and only its answer taken, not its failure: then it's asked in earnest.
+/// all else) has its turn at once then (net::want), is waited for a second at most, and only its answer taken, not its
+/// failure: then it's asked in earnest.
 #[allow(clippy::type_complexity)]
-pub struct Once<T>(Mutex<HashMap<String, Arc<(Mutex<Option<Result<T, String>>>, Condvar, bool)>>>);
+pub struct Once<T>(Mutex<HashMap<String, Arc<(Mutex<Option<Result<T, String>>>, Condvar, Option<Arc<AtomicU8>>)>>>);
 
 impl<T: Clone> Default for Once<T> {
     fn default() -> Self {
@@ -234,7 +235,7 @@ impl<T: Clone> Once<T> {
             match m.get(key) {
                 Some(s) => (s.clone(), false),
                 None => {
-                    let s = Arc::new((Mutex::new(None), Condvar::new(), net::unwaited()));
+                    let s = Arc::new((Mutex::new(None), Condvar::new(), net::unwaited().then(Arc::default)));
                     m.insert(key.to_string(), s.clone());
                     (s, true)
                 }
@@ -247,7 +248,7 @@ impl<T: Clone> Once<T> {
             }
         };
         if !mine {
-            let hurry = slot.2 && !net::unwaited();
+            let hurry = slot.2.as_ref().filter(|_| !net::unwaited()).map(|by| net::want(by)).is_some();
             let r = slot.1.wait_timeout_while(slot.0.lock().unwrap(), Duration::from_secs(if hurry { most } else { 3600 }), |r| r.is_none()).unwrap().0.clone();
             return match r {
                 Some(r) if r.is_ok() || !hurry => r,
@@ -258,7 +259,11 @@ impl<T: Clone> Once<T> {
             };
         }
         // (its work panicking is an answer too — an error — or those waiting for it would wait for ever)
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("shape: its answer couldn't be read".into()));
+        let ask = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("shape: its answer couldn't be read".into()));
+        let r = match &slot.2 {
+            Some(by) => net::wanted(by, ask),
+            None => ask(),
+        };
         *slot.0.lock().unwrap() = Some(r.clone());
         slot.1.notify_all();
         done();
@@ -571,6 +576,20 @@ mod tests {
         assert_eq!(run(200, Ok(1)).0, Ok(1), "its answer taken");
         assert_eq!(run(200, Err(net::LIMITED.into())).0, Ok(2), "its failure isn't the press's");
         assert_eq!(run(3000, Ok(1)), (Ok(2), Ok(2), Ok(1)), "hanging: a second, no more; the third joined the press, and the one ahead ended on its own");
+        let once = Arc::new(Once::<u32>::default());
+        let o = once.clone();
+        let ahead = std::thread::spawn(move || {
+            net::behind(|| {
+                o.ask("song", || {
+                    while net::unwaited() {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(1)
+                })
+            })
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!((once.ask("song", || Ok(2)), ahead.join().unwrap()), (Ok(1), Ok(1)), "still waiting its turn: brought on by the press, not asked twice");
     }
 
     // an answer whose work panics is an error for everyone waiting on it — not a wait for ever (a song "loading" for

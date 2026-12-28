@@ -35,11 +35,12 @@ object Core {
     // (finding TVs and speakers: Wi-Fi lets group packets in only while an app holds this — cast/dev.rs, udp)
     private val wifi by lazy { (app!!.getSystemService(Context.WIFI_SERVICE) as WifiManager).createMulticastLock("NetherFlow casting").apply { setReferenceCounted(true) } }
 
-    fun start(a: MainActivity) {
+    /** `again`: Android made the screen anew (its colours changed, a language): it goes on as it was, with no opening. */
+    fun start(a: MainActivity, again: Boolean) {
         act = a
         val ppp = a.resources.displayMetrics.density
         // (opened afresh with the music still on: everything said again, and the start's film played, as at every opening)
-        if (app != null) { Ui.intro = true; return nativeSend("all", "film") }
+        if (app != null) { if (!again) Ui.intro = true; return nativeSend("all", if (again) "" else "film") }
         app = a.applicationContext
         Ui.ppp = ppp
         Phone.start(a.applicationContext)
