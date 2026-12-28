@@ -142,7 +142,7 @@ impl App {
                 resolve(&id).map(|url| {
                     door_open(&url);
                     let mime = mime_of(&codec);
-                    Ready { url: format!("{}&live=1", stream::address(door, &url, mime)), vid: String::new(), itag: 0, mime: mime.into(), bitrate: 0, dur: 0., loud: 0., preview: None }
+                    Ready { url: format!("{}&live=1", stream::address(door, &url, mime)), vid: String::new(), itag: 0, mime: mime.into(), bitrate: 0, dur: 0., loud: 0. }
                 })
             };
             let _ = tx.send(crate::Msg::Stream(which, 0., r));

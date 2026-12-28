@@ -5,6 +5,7 @@
 //! printed with the same in it). Every edge softened over a pixel, as egui's own shapes. Only the page grids' tiles and
 //! lists: home's carousel, songs, artists and a list's own head keep their looks.
 
+use crate::crash::Of;
 use crate::gfx;
 use crate::model::Track;
 use crate::pages::{card_name, Card, Pic};
@@ -15,7 +16,7 @@ use eframe::egui::epaint::{Mesh, Vertex, WHITE_UV};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Pos2, Rect, Shape, Stroke, TextureId, Vec2};
 use eframe::egui_wgpu::{self, wgpu};
 use std::f32::consts::TAU;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 pub const ROW: &str = "Tiles";
 const LOOKS: &[&str] = &["Classic", "Folders", "CD cases"];
@@ -72,8 +73,8 @@ struct Gpu {
     gbuf: wgpu::Buffer,
     cbuf: wgpu::Buffer,
 }
-static GPU: OnceLock<Gpu> = OnceLock::new();
-static RS: OnceLock<egui_wgpu::RenderState> = OnceLock::new();
+static GPU: Of<Gpu> = Of::new();
+static RS: Of<egui_wgpu::RenderState> = Of::new();
 
 // the cells' picture, ATLAS square: made the first time a folder asks for its part, let go once none has for LET_GO —
 // held from the start it was about 32 MB of the app's memory, with no folder in sight (the main line beside 13 Dec's)
@@ -137,8 +138,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// fronts are a plain deep shade; their picture when a folder first asks for it (canvas).
 pub fn gpu(rs: &egui_wgpu::RenderState) {
     let rs = rs.clone();
-    let _ = RS.set(rs.clone());
-    std::thread::spawn(move || {
+    RS.set(rs.clone());
+    GPU.make(move || {
         let src = format!("{}{CELLS_WGSL}", gfx::HEAD);
         let d = &rs.device;
         let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("tiles"), source: wgpu::ShaderSource::Wgsl(src.into()) });
@@ -164,8 +165,16 @@ pub fn gpu(rs: &egui_wgpu::RenderState) {
         let buf = |size: usize| d.create_buffer(&wgpu::BufferDescriptor { label: Some("tiles"), size: size as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let (gbuf, cbuf) = (buf(std::mem::size_of::<gfx::Globals>()), buf(16 * (1 + CELLS)));
         let sampler = d.create_sampler(&wgpu::SamplerDescriptor { label: Some("tiles"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-        let _ = GPU.set(Gpu { pipe, layout, sampler, gbuf, cbuf });
+        Gpu { pipe, layout, sampler, gbuf, cbuf }
     });
+}
+
+/// The graphics card gone (main.rs, forget): what was made on it.
+#[cfg(target_os = "android")]
+pub fn gone() {
+    GPU.clear();
+    RS.clear();
+    crate::crash::aside(lock(&CANVAS).take());
 }
 
 // (drawn before the frame: the cells asked for this frame, once)

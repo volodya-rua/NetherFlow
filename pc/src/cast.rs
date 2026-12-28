@@ -47,8 +47,9 @@ pub enum Msg {
     Woke(Vec<Dev>, Dev),
 }
 
-// what the TV plays: a full song's upload (its stream looked up for the TV), the catalogue's preview (its own address),
-// a song saved here whose upload isn't known (looked for, as when it streams), or a song file (no TV can reach it)
+// what the TV plays: a full song's upload (its stream looked up for the TV), Audius's file, an episode or a station (its
+// own address), a song saved here whose upload isn't known (looked for, as when it streams), or a song file (no TV can
+// reach it)
 #[derive(Clone, PartialEq, Debug)]
 enum Src {
     Vid(String),
@@ -99,8 +100,13 @@ pub fn flag(v: Option<String>) {
     }
 }
 
+// a stream found here, for the TV: its upload, or the address the app's door fetches it from
+fn src_of(r: &uploads::Ready) -> Src {
+    if r.vid.is_empty() { Src::Url(crate::stream::source(&r.url).unwrap_or_default()) } else { Src::Vid(r.vid.clone()) }
+}
+
 // what the TV is given for a song (index.html's castLoad): its stream's address — FlowStream's, AAC first (every TV and
-// speaker plays it), Opus after; a preview's own — what it is, its name, artist, album and cover (https only). "here
+// speaker plays it), Opus after; another's own — what it is, its name, artist, album and cover (https only). "here
 // only": a song file, or an address only this computer can reach
 fn media(src: Src, t: &Track, at: f64, known: &[crate::search::Yt], door: u16) -> Result<Media, String> {
     let stream = |vid: &str| -> Result<(String, String), String> {
@@ -115,7 +121,7 @@ fn media(src: Src, t: &Track, at: f64, known: &[crate::search::Yt], door: u16) -
         Src::Url(u) => (u, String::new()),
         Src::Vid(v) => stream(&v)?,
         Src::Find => match uploads::resolve(t, known, "best", &crate::can_play(), door, &|| false)? {
-            r if r.vid.is_empty() => (t.preview.clone(), String::new()),
+            r if r.vid.is_empty() => (crate::stream::source(&r.url).unwrap_or_default(), r.mime),
             r => stream(&r.vid)?,
         },
     };
@@ -198,7 +204,13 @@ impl App {
                     self.cast.lt = m.at;
                     self.cast_cmd(Cmd::Load(n, m));
                 }
-                Err(e) => self.cast_failed(&e),
+                Err(e) if e == "here only" => self.cast_failed(&e),
+                // (it can't be had just now, for a TV as for this computer: waited for, or passed over — main.rs; what the TV
+                // still plays paused meanwhile: cast_tick)
+                Err(e) => {
+                    (self.cast.loading, self.cast.src) = (false, None);
+                    self.song_failed(if crate::flow::kind(&e) == "limited" { uploads::REFUSED } else { &e });
+                }
             },
             Msg::Media(..) => {}
             Msg::Note(s) => self.cast.note = s,
@@ -249,13 +261,9 @@ impl App {
     pub fn cast_found(&mut self, r: uploads::Ready, at: f64) {
         self.cast.found = self.load;
         self.eng.hold(0, at);
-        self.status = match &r.preview {
-            Some(why) => format!("◇ {why} | 30s preview"),
-            None => "◆ full song".into(),
-        };
-        let c = self.pl.current.clone().unwrap_or_default();
-        self.note(format!("cast stream {} | {} | preview {}", c.title, r.vid, r.preview.is_some()));
-        let src = if r.vid.is_empty() { Src::Url(c.preview) } else { Src::Vid(r.vid.clone()) };
+        self.status = "◆ full song".into();
+        self.note(format!("cast stream {} | {}", self.pl.current.as_ref().map_or("", |c| c.title.as_str()), r.vid));
+        let src = src_of(&r);
         self.cast.fs = Some(r);
         self.cast_load(src, at);
     }
@@ -267,7 +275,7 @@ impl App {
             return Some(a);
         }
         match a {
-            crate::Act::Toggle => self.cast_toggle(),
+            crate::Act::Toggle if !self.radio_held() => self.cast_toggle(),
             crate::Act::SeekTo(f) => {
                 let d = self.clock().1;
                 self.cast_seek((f * d).min((d - 0.05).max(0.)));
@@ -564,7 +572,7 @@ impl App {
             } else if self.saved_file(&t).is_some() {
                 Some(if t.yt.is_empty() { Src::Find } else { Src::Vid(t.yt.clone()) })
             } else {
-                self.cast.fs.as_ref().map(|r| if r.vid.is_empty() { Src::Url(t.preview.clone()) } else { Src::Vid(r.vid.clone()) })
+                self.cast.fs.as_ref().map(src_of)
             };
         }
         // (a found song whose stream's still being looked for: the TV's once it's found — main.rs's stream_found)
@@ -639,8 +647,10 @@ impl App {
             return;
         }
         if let Err(e) = r {
-            return self.cast_failed(&e);
+            // (one the device won't take among those it played: passed over as here. Nothing played on it yet: it may take none)
+            return if self.cast.last.is_none() { self.cast_failed(&e) } else { self.cast_refused() };
         }
+        self.radio.since = None; // (it's heard, there)
         // (its time from now: where it was put — moved meanwhile, there — till it says where it is)
         let t = self.cast.held.map_or(self.cast.lt, |h| h.0);
         (self.cast.loading, self.cast.held, self.cast.last) = (false, Some((t, self.t)), None);
@@ -651,6 +661,16 @@ impl App {
         if !self.cast.want {
             self.cast_cmd(Cmd::Pause);
         }
+    }
+
+    // a song the TV won't take, or gave up part-way: its address asked for afresh next time, and on as from any that can't
+    // be had (main.rs) — tried again, or the next
+    fn cast_refused(&mut self) {
+        if let Some(Src::Vid(v)) = self.cast.src.take() {
+            crate::flow::forget(&v);
+        }
+        self.cast.loading = false;
+        self.song_failed("wouldn't load");
     }
 
     // a song the TV can't play: said, here and on the status line (a song file: it's this computer's only)
@@ -687,11 +707,7 @@ impl App {
         match st.state {
             "playing" if !self.cast.want => (self.cast.want, self.playing) = (true, true),
             "paused" if self.cast.want => (self.cast.want, self.playing) = (false, false),
-            "error" if self.cast.want => {
-                (self.cast.want, self.playing) = (false, false);
-                let name = self.cast.dev.as_ref().map_or(String::new(), |d| d.name.clone());
-                self.say(format!("{name} couldn't play this one"));
-            }
+            "error" if self.cast.want => self.cast_refused(),
             _ => {}
         }
     }
@@ -699,6 +715,7 @@ impl App {
     // the song's end, on the TV (index.html's songEnded): Repeat one — from its start there; otherwise the next, which
     // the TV plays too
     fn cast_ended(&mut self) {
+        self.trouble = 0; // (it played: the songs in a row that couldn't be had, counted afresh)
         if self.pl.repeat == Repeat::One {
             self.cast_seek(0.);
             (self.cast.want, self.playing) = (true, true);
@@ -736,6 +753,10 @@ impl App {
     // back to this computer, from where it was (index.html's castStop): playing on if it played there; the TV let go
     // (turned off, gone, another phone took it): paused here
     fn cast_stop(&mut self, gone: bool) {
+        if gone && self.cast.s.is_some() {
+            let ctx = self.ctx.clone();
+            self.radio_act(&ctx, crate::radio::Act::Stay); // (a song or its next waited for: none starts here by itself)
+        }
         let Some(s) = self.cast.s.take() else { return };
         let at = self.clock().0;
         let want = self.cast.want && !gone;

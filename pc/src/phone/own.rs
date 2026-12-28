@@ -156,7 +156,7 @@ impl App {
                 self.drive_close(ctx);
             }
         }
-        let carried = self.own("Play when connected") != "Off" && (!added.is_empty() || on && !was) && !self.tg_guest() && !self.playing && self.pl.current.is_some();
+        let carried = self.own("Play when connected") != "Off" && (!added.is_empty() || on && !was) && !self.tg_guest() && !self.playing && !self.radio_waiting() && self.pl.current.is_some();
         if carried {
             self.act(ctx, Act::Toggle);
         }

@@ -33,7 +33,7 @@ impl App {
     pub fn dbl_frame(&mut self, ctx: &egui::Context) {
         let id = egui::Id::unique("dbl-mark");
         let at = ctx.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary).then(|| i.pointer.interact_pos()).flatten());
-        let open = self.menu.is_some() || self.ask.is_some() || self.panel.is_some();
+        let open = self.menu.is_some() || self.sounds.open || self.ask.is_some() || self.panel.is_some();
         let ok = counts(ctx, self.dbl_on(), open);
         // (each press's answer kept, the last two as bits: both presses of the pair must have been on open space, so a
         // first click that shuts a dialog, a menu or Settings never lets the second fall through onto the page)

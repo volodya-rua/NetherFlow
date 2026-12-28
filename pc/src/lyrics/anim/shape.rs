@@ -407,6 +407,13 @@ impl Put {
                         c0 + vec2(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
                     };
                     match glow {
+                        // (a lit pair's letter; the word being sung's: wide too)
+                        Some((gc, r)) if crate::fonts::now().glow => {
+                            ink.halo(&g, false, &at, &|_| gc);
+                            if r > 0. {
+                                ink.halo(&g, true, &at, &|_| gc);
+                            }
+                        }
                         Some((gc, r)) if soft => ink.bloom(&g, &at, gc, r),
                         Some((gc, r)) => ink.glow(&g, &at, gc, r),
                         None => {}
@@ -436,7 +443,7 @@ fn ink_of(fx: &Fx, ln: &Ln<X>, c: &Ch, unlit: Color32, fs: f32) -> (Color32, Opt
             let f = (1. - (ln.t - ln.tt(c.w).0) as f32 / 0.9).clamp(0., 1.).powi(2);
             Some((fade(mix(th.a, Color32::WHITE, 0.45 * f), 0.7 + 0.3 * f), 0.3 * em))
         }
-        _ if crate::fonts::now().glow => Some((fade(th.a, 0.55), 0.3 * em)),
+        _ if crate::fonts::now().glow => Some((fade(th.a, 0.7), 0.)), // (its light alone: Put::paint)
         _ => None,
     };
     if fx.look == "Ribbon" {
@@ -1006,6 +1013,7 @@ fn hole(th: Th, c: Pos2, r: f32, al: f32) -> Ink {
     e.ring(&round(c, r, 64, rim), &round(c, r + 1.5, 64, rim));
     let black = fade(Color32::BLACK, al);
     e.fan((c, black), &round(c, r, 64, black));
+    e.floor(); // (over the letters behind it, under the light of those in front)
     e
 }
 
@@ -1148,8 +1156,12 @@ fn atom(fx: &Fx, ln: &mut Ln<X>, lp: f32, put: &mut Put) -> String {
         }
         put.shown += letters(&ln.d.words[i]).len();
         let (c0, mid) = (put.c0, g.size() * 0.5);
-        let mut e = Ink::default();
-        e.plain(&g, &|q: Pos2| c0 + at + (q.to_vec2() - mid) * sc, col);
+        let mut e = Ink::on(&s.p);
+        let to = |q: Pos2| c0 + at + (q.to_vec2() - mid) * sc;
+        if crate::fonts::now().glow {
+            e.halo(&g, false, &to, &|_| fade(th.a, 0.7 * col.a() as f32 / 255.));
+        }
+        e.plain(&g, &to, col);
         put.ink(if c > 0.5 { 250 } else { 150 + (near * 40.) as i32 }, e);
     }
     match sung {
@@ -1164,7 +1176,7 @@ fn atom(fx: &Fx, ln: &mut Ln<X>, lp: f32, put: &mut Put) -> String {
 /// heap of grey ghosts (the user's picture, 16 Dec).
 fn orb(fx: &Fx, ln: &Ln<X>, i: Option<usize>, at: f64, tall: f32) -> Ink {
     let (s, th) = (fx.s, fx.s.th);
-    let mut e = Ink::default();
+    let mut e = Ink::on(&s.p);
     let j = i.unwrap_or(0);
     let Some(w) = ln.d.words.get(j) else { return e };
     let em = ln.em(j);
@@ -1188,7 +1200,11 @@ fn orb(fx: &Fx, ln: &Ln<X>, i: Option<usize>, at: f64, tall: f32) -> Ink {
         (k, al) = (1. + 1.4 * p, al * (1. - p));
     }
     let (c0, h) = (s.room.center(), g.size() * 0.5);
-    e.plain(&g, &|q: Pos2| c0 + (q.to_vec2() - h) * k, fade(if em { th.a } else { th.ink }, al));
+    let to = |q: Pos2| c0 + (q.to_vec2() - h) * k;
+    if crate::fonts::now().glow {
+        e.halo(&g, false, &to, &|_| fade(th.a, al)); // (Neon's own light, one soft picture: no copies)
+    }
+    e.plain(&g, &to, fade(if em { th.a } else { th.ink }, al));
     e
 }
 
@@ -1231,9 +1247,9 @@ fn cylinder(fx: &Fx, ln: &mut Ln<X>, lp: f32, put: &mut Put) -> String {
             let (a, b) = ln.turns(j, 0.3, [0.3, 1.6, 0.5, 1.]);
             a - b
         };
-        let mut e = Ink::default();
+        let mut e = Ink::on(&s.p);
         let at = |q: Pos2| c0 + vec2(cx + q.x * sx, cy + q.y * sy);
-        word(&mut e, &g, (g.size() * -0.5).to_pos2(), &at, size, Lit { prog: ln.p(j), lit, dim, rtl }, l, (l > 0.02).then(|| fade(th.a, 0.55 * l.min(1.))), op, fade(th.a, 0.55));
+        word(&mut e, &g, (g.size() * -0.5).to_pos2(), &at, size, Lit { prog: ln.p(j), lit, dim, rtl }, l, (l > 0.02).then(|| fade(th.a, 0.55 * l.min(1.))), op, th.a);
         put.ink((c * 8.).round() as i32 + 100, e);
         put.shown += 1;
     }

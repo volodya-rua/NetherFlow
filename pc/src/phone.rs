@@ -87,17 +87,20 @@ pub struct State {
     paths: [Vec<View>; 4], // (each tab's pages, the last the one open)
     pub songs: Vec<Track>, // (the open page's songs: row:<i>, more:<i>)
     pub list: Option<String>, // (the playlist they're in, if it's one of the library's)
+    rows: Vec<Track>, // (the songs whose rows are on the screen: whether they have lyrics is looked up — lyrics.rs)
     liked: std::collections::HashSet<String>, // (the liked songs, for a row's heart)
     /// The stage on the screen, in points (x, y, w, h) and how far the player is up (0 … 1); the timeline's place.
     pub stage: [f32; 5],
     pub hud: [f32; 2],  // (a theme's clock or dash in the head: its right end, its middle; 0: not there)
     pub disc: [f32; 2], // (the play button's middle: Redline's rev counter goes round it)
     pub line: [f32; 5], // (its place and size, and how much of it shows: faded as the controls are)
+    alone: Option<Instant>, // (since when home waits for what a new background costs: phone_bar)
     pub area: f32, // (the screen's own, in square points: what a background costs there — settings.rs)
     pub room: f32, // (how long a background's picture may take the graphics, ms)
     dim: [f32; 4], // (how far a page wants the backdrop toned towards its colour; where that began, is, and how far along)
     pub group: String, // (the section of Settings open)
     pub vol: bool, // (the volume's little panel open)
+    pub snd: bool, // (the sound button's: sounds.rs's rows)
     pub own: own::Own, // (the phone's own settings: what it's connected to)
     pub again: bool, // (the start's film asked for again: said anew whether it's on)
     tell: Vec<&'static str>, // (what the phone itself is asked: Phone.kt)
@@ -111,7 +114,7 @@ pub struct State {
 
 impl State {
     pub fn new() -> Self {
-        State { side: [0.; 4], acts: HashMap::new(), sent: HashMap::new(), due: true, looked: None, light: false, kept: None, pause: 0.5, at: (0., None, false), tab: 0, paths: Default::default(), songs: vec![], list: None, liked: Default::default(), stage: [0.; 5], hud: [0.; 2], disc: [0.; 2], line: [0., 0., 0., 0., 1.], area: 3.8e5, room: 8.3, dim: [0., 0., 0., 1.], group: String::new(), vol: false, own: Default::default(), again: false, tell: vec![], edit: false, ahead: 0, open: false, low: false, wheel: false }
+        State { side: [0.; 4], acts: HashMap::new(), sent: HashMap::new(), due: true, looked: None, light: false, kept: None, pause: 0.5, at: (0., None, false), tab: 0, paths: Default::default(), songs: vec![], list: None, rows: vec![], liked: Default::default(), stage: [0.; 5], hud: [0.; 2], disc: [0.; 2], line: [0., 0., 0., 0., 1.], alone: None, area: 3.8e5, room: 8.3, dim: [0., 0., 0., 1.], group: String::new(), vol: false, snd: false, own: Default::default(), again: false, tell: vec![], edit: false, ahead: 0, open: false, low: false, wheel: false }
     }
 }
 
@@ -218,7 +221,7 @@ pub fn empty(icon: &str, t: &str, s: &str) -> Value {
 /// An icon by its name in Kotlin (Icons.kt has the same drawings as icons.rs, by these names).
 pub fn icon(i: &'static crate::icons::Icon) -> &'static str {
     macro_rules! names { ($($n:ident)*) => { $( if std::ptr::eq(i, &crate::icons::$n) { return stringify!($n); } )* } }
-    names!(HOME SEARCH LIBRARY TOGETHER CAST SETTINGS EQ PREV NEXT PLAY PAUSE SHUFFLE REPEAT HEART HEART_ON SING SING_ON QUEUE MORE VOL_HIGH VOL_LOW VOL_MUTE X GRIP NOTE LINE_HEART SHELF DOWN PLUS MINUS CHECK BACK CHART IMPORT MIC SPEAKER RADIO MUTE BOOK COMPASS GO PLAY_NEXT CAR QR FIND);
+    names!(HOME SEARCH LIBRARY TOGETHER CAST SETTINGS EQ PREV NEXT PLAY PAUSE SHUFFLE REPEAT HEART HEART_ON SING SING_ON QUEUE HEADPHONES MORE VOL_HIGH VOL_LOW VOL_MUTE X GRIP NOTE LINE_HEART SHELF DOWN PLUS MINUS CHECK BACK CHART IMPORT MIC SPEAKER RADIO MUTE BOOK COMPASS GO PLAY_NEXT CAR QR FIND);
     // (the ones a page keeps for itself: told by their drawing)
     use crate::icons::P;
     let (full, first) = i.parts.iter().find_map(|p| match p { P::S(d) | P::W(d, _) => Some((false, *d)), P::F(d) => Some((true, *d)), _ => None }).unwrap_or((false, ""));
@@ -270,6 +273,17 @@ impl App {
         (r["do"], r["menu"]) = (go.into(), menu.into());
         r
     }
+    // The song a row's ⋯ is of, by its word: one that can have lyrics (an episode can't).
+    fn song_of(&self, menu: &str) -> Option<Track> {
+        let t = match menu.strip_prefix("more:") {
+            Some(i) => self.phone.songs.get(i.parse::<usize>().ok()?)?,
+            None => match self.phone.acts.get(menu)? {
+                Act::SongMenu(m) => &m.t,
+                _ => return None,
+            },
+        };
+        t.ep.is_empty().then(|| t.clone())
+    }
     /// A song's options, opened.
     pub fn options(&mut self, t: &Track, list: Option<String>) -> String {
         self.tap(Act::SongMenu(Menu { t: t.clone(), by: [0.; 4], list, lists: false }))
@@ -311,7 +325,8 @@ impl App {
         }
     }
 
-    /// What was sent from Kotlin's screens: `do`, a press; `near`, one likely next; `stage`, `line`, where they are.
+    /// What was sent from Kotlin's screens: `do`, a press; `near`, one likely next; `rows`, the songs on the screen;
+    /// `stage`, `line`, where they are.
     pub fn phone_in(&mut self, ctx: &egui::Context, kind: &str, data: &str) {
         let n = || data.split(' ').filter_map(|x| x.parse::<f32>().ok());
         // (where things are on the screen, and a finger on the timeline: what's drawn follows, nothing Kotlin shows does —
@@ -356,7 +371,9 @@ impl App {
             "all" => {
                 self.phone.sent.clear();
                 if data == "film" {
-                    crate::intro::play_now(); // (opened afresh: its start's film, as at every opening)
+                    if self.store.get(crate::intro::KEY) != "Off" {
+                        crate::intro::play_now(); // (opened afresh: its start's film, as at every opening)
+                    }
                     self.phone.again = true;
                 }
             }
@@ -373,6 +390,11 @@ impl App {
                 if let Some(a) = act {
                     self.near_act(a);
                 }
+                return;
+            }
+            // (the song rows on the screen, once their list stands still, by their ⋯'s words)
+            "rows" => {
+                self.phone.rows = data.split(' ').filter_map(|w| self.song_of(w)).collect();
                 return;
             }
             _ => return,
@@ -418,6 +440,11 @@ impl App {
                 }
             }
             "volume" => self.phone.vol = true, // (its panel, over its button)
+            // (the sound button's, likewise; "sound:all", its last row: the Equalizer's own panel, at its Sound page)
+            "sound" if arg == "all" => {
+                (self.phone.snd, self.phone.group, self.panel) = (false, "Sound".into(), Some(Panel::Eq));
+            }
+            "sound" => self.phone.snd = true,
             "syncby" => self.act(ctx, Act::Sync(if arg == "-1" { -0.1 } else { 0.1 })), // (the lyrics a little later, or sooner)
             // (home or the song's page, whichever is up, with nothing over it)
             "arrange" => {
@@ -439,7 +466,6 @@ impl App {
                 v["off"] = json!(off);
                 self.store.set(LAY, v);
             }
-            "look" => self.store.set("netherflow.view", if arg == "Lyrics" { "" } else { arg }),
             "row" => {
                 if let Some(v) = self.page.clone() {
                     self.act(ctx, Act::PlayList(v, i));
@@ -500,7 +526,7 @@ impl App {
         if self.ask.is_some() {
             return self.act(ctx, Act::AskDone(false));
         }
-        if std::mem::take(&mut self.phone.vol) {
+        if std::mem::take(&mut self.phone.vol) || std::mem::take(&mut self.phone.snd) {
             return;
         }
         if let Some(m) = self.menu.take() {
@@ -563,6 +589,11 @@ impl App {
         if let Some(w) = crate::warm::phone_list() {
             send("warm", &w); // (the library's first screens' pictures, kept here now: Kotlin's own made ready — warm.rs)
         }
+        // (their lyrics looked for at each pass, as a computer's rows are when they're drawn)
+        let rows = std::mem::take(&mut self.phone.rows);
+        let marks = self.lyrics_marks(&rows);
+        self.phone.rows = rows;
+        self.say_it(send, "marks", marks);
         let due = std::mem::take(&mut self.phone.due) || self.phone.looked.is_none_or(|i| i.elapsed().as_secs_f32() >= self.phone.pause);
         if !(std::mem::take(&mut self.phone.light) || due || moved) {
             return;
@@ -646,7 +677,7 @@ impl App {
 
     fn phone_theme(&self) -> Value {
         let m = self.mood_now();
-        let mut v = json!({ "bg": m.bg, "a": m.a, "b": m.b, "ink": m.ink, "name": m.name, "mood": if self.theme().is_some() { "Theme" } else { "Mood" }, "app": self.app_name(), "motion": crate::cursor::motion(), "mic": self.voice_mic(), "size": self.own_size(), "side": self.side_by(), "plate": self.plates(), "frosted": self.frosted(), "ruler": self.ruler(), "c": self.knob_look() }); // ("c": Customize's choices Kotlin draws, Ui.kt's Look.c — knobs.rs)
+        let mut v = json!({ "bg": m.bg, "a": m.a, "b": m.b, "ink": m.ink, "name": m.name, "mood": if self.theme().is_some() { "Theme" } else { "Mood" }, "app": self.app_name(), "motion": crate::cursor::motion(), "mic": self.voice_mic(), "size": self.own_size(), "side": self.side_by(), "plate": self.plates(), "frosted": self.frosted(), "bar": self.phone_bar(), "ruler": self.ruler(), "c": self.knob_look() }); // ("c": Customize's choices Kotlin draws, Ui.kt's Look.c — knobs.rs)
         // (a theme's own letters — files Kotlin opens —, how much larger its small ones are, the words round the button)
         if let Some(s) = self.theme() {
             let f = s.faces;
@@ -660,7 +691,8 @@ impl App {
         let next = self.pl.has_next();
         let vol = (self.vol as f64 * 1e5).round() / 1e5; // (the strength, fine enough for the quietest numbers — volume.rs)
         let (shuffle, repeat, cast) = (self.pl.shuffle, self.pl.repeat.name(), self.casting());
-        let Some(c) = self.pl.current.clone() else { return json!({ "vol": vol, "shuffle": shuffle, "repeat": repeat, "cast": cast }) };
+        let snd = self.sounds_on();
+        let Some(c) = self.pl.current.clone() else { return json!({ "vol": vol, "shuffle": shuffle, "repeat": repeat, "cast": cast, "snd": snd }) };
         let from = match &self.from {
             Some(View::Playlist(id)) => self.lib.playlist(id).map_or(String::new(), |p| p.name.clone()),
             Some(View::Liked) => "Liked songs".into(),
@@ -674,8 +706,8 @@ impl App {
         let hold = self.radio_waiting(); // (nothing plays, a song starts by itself: the button pauses that)
         let artist = if c.artist.is_empty() || !c.ep.is_empty() { String::new() } else { self.tap(Act::Artist(crate::artist::Act::Artist(crate::search::Artist::of(&c), c.art.clone()))) };
         json!({
-            "vol": vol, "cast": cast, "id": c.id, "t": c.title, "a": c.artist, "al": c.album, "art": art(&c), "playing": self.playing, "dur": d,
-            "wait": self.status.starts_with('●') || (!hold && self.eng.p[0].waiting && self.resume.is_none()), "hold": hold,
+            "vol": vol, "cast": cast, "snd": snd, "id": c.id, "t": c.title, "a": c.artist, "al": c.album, "art": art(&c), "playing": self.playing, "dur": d,
+            "wait": self.status.starts_with('●') || (self.playing && self.eng.p[0].waiting && self.resume.is_none()), "hold": hold,
             "say": if self.stuck() { self.status.as_str() } else { "" },
             "liked": self.lib.is_liked(&c.id), "off": self.saved.has(&c.id),
             "shuffle": shuffle, "repeat": repeat, "next": next, "from": from, "view": self.view(),
@@ -692,6 +724,9 @@ impl App {
         }
         if self.phone.vol {
             return json!({ "key": "vol", "by": true, "blocks": [{ "k": "vol" }] });
+        }
+        if self.phone.snd {
+            return self.sounds_sheet();
         }
         if let Some(m) = self.menu.clone() {
             return self.song_sheet(&m);
@@ -720,9 +755,22 @@ impl App {
         json!({ "key": format!("song{}", m.lists), "by": true, "t": if m.lists { "Add to playlist" } else { &m.t.title }, "s": if m.lists { &m.t.title } else { &m.t.artist }, "art": art(&m.t), "blocks": [{ "k": "rows", "items": rows }] })
     }
 
-    /// Nothing of this side's on the picture behind the screens but the backdrop: the player down, no theme's clock over it.
+    /// Nothing of this side's on the picture behind the screens but the backdrop: the player down, no timeline of its own
+    /// on home, no theme's clock over it.
     pub fn phone_bare(&self) -> bool {
-        on() && self.phone.stage[4] <= 0.01 && self.phone.hud[0] <= 0. && self.background() != "Redline" // (its circuit's name)
+        on() && self.phone.stage[4] <= 0.01 && self.phone.hud[0] <= 0. && !self.phone_lined() && self.background() != "Redline" // (its circuit's name)
+    }
+
+    // the timeline's place said, and some of it there
+    fn phone_lined(&self) -> bool {
+        self.phone.line[2] > 40. && self.phone.line[4] > 0.01
+    }
+
+    /// Whether home has the timeline in its look too, as on the computer (Player.kt): one picked, or a theme's own — the
+    /// app's first keeps home's quiet dashes. A new background first: what it costs is learnt from a picture with nothing
+    /// else on it (android.rs; a second at the most, once: phone_stage).
+    fn phone_bar(&self) -> bool {
+        self.bar() != "Spectrum" && self.phone_tried()
     }
 
     /// A page open, its plain ground all the way there.
@@ -803,9 +851,17 @@ impl App {
         }
         self.home = k < 0.5; // (the player down: the Visualiser and what's the player's alone stay off)
         self.place_frame(&c.ctx, self.home);
+        // (nor while it's still being made, or melting in)
+        if k > 0.01 || self.phone_plain() || crate::intro::covers() || self.phone_tried() || crate::gfx::COMING.load(Relaxed) {
+            self.phone.alone = None;
+        } else if self.phone.alone.get_or_insert_with(Instant::now).elapsed().as_secs() > 0 {
+            self.phone_untold(); // (some never are: a theme's, with its clock over it)
+        }
         if k <= 0.01 || w < 40. || h < 40. || self.pl.current.is_none() {
+            self.phone_line(c, room);
             return self.extreme_over(c);
         }
+        let all = c; // (the timeline's as far there as Kotlin says, not as the stage is)
         let mut mid = Rect::from_min_size(pos2(x, y), vec2(w, h));
         // (Side by side: the lyrics in the half beside its cover; held upright, under it)
         if self.side_by() {
@@ -839,25 +895,33 @@ impl App {
             self.themes_core(&p, self.phone.disc.into());
         }
         self.themes_over(&c.p, c);
-        let [x, y, w, h, seen] = self.phone.line;
-        if w > 40. && seen > 0.01 {
-            p.multiply_opacity(seen);
-            let (t, d) = self.clock();
-            let r = Rect::from_min_size(pos2(x, y), vec2(w, h));
-            let live = self.flow_live();
-            let (amp, speed) = if self.playing { (0.1, 260.) } else { (0.04, 900.) };
-            let now = self.flow as f32 * 1000.;
-            let level = |x: f32| {
-                let heard = live.map_or(0., |f| (f[((x / w).clamp(0., 1.).powf(1.5) * 380.) as usize] as f32 / 255.).powf(1.4));
-                heard.max(amp * (1.2 + (x / 4. * 0.35 + now / speed).sin()))
-            };
-            let look = self.bar();
-            let art = if look == "Vinyl" || look == "Film" { self.pl.current.as_ref().and_then(|s| crate::screen::cover(&mut self.covers, &c.ctx, s, room)) } else { None };
-            let id = self.pl.current.as_ref().map_or("", |c| c.id.as_str());
-            let parts = if look == "Chapters" { self.lyrics_parts(d) } else { Vec::new() };
-            let frac = self.scrub.unwrap_or(if d > 0. { (t / d).clamp(0., 1.) as f32 } else { 0. });
-            self.tl.draw(&p, &c.th, look, crate::timeline::Now { r, frac, playing: self.playing, kick: c.kick, ms: now, dt: c.dt, level: &level, dur: d, id, art, parts: &parts });
+        self.phone_line(all, room);
+    }
+
+    // the timeline in its look, where Kotlin has it and as much of it as that says: under the song's page, and on home
+    fn phone_line(&mut self, c: &Cx, room: &mut u32) {
+        if !self.phone_lined() {
+            return;
         }
+        let [x, y, w, h, seen] = self.phone.line;
+        let mut p = c.p.clone();
+        p.multiply_opacity(seen);
+        let (t, d) = self.clock();
+        let r = Rect::from_min_size(pos2(x, y), vec2(w, h));
+        let live = self.flow_live();
+        let (amp, speed) = if self.playing { (0.1, 260.) } else { (0.04, 900.) };
+        let now = self.flow as f32 * 1000.;
+        let level = |x: f32| {
+            let heard = live.map_or(0., |f| (f[((x / w).clamp(0., 1.).powf(1.5) * 380.) as usize] as f32 / 255.).powf(1.4));
+            heard.max(amp * (1.2 + (x / 4. * 0.35 + now / speed).sin()))
+        };
+        let look = self.bar();
+        let art = if look == "Vinyl" || look == "Film" { self.pl.current.as_ref().and_then(|s| crate::screen::cover(&mut self.covers, &c.ctx, s, room)) } else { None };
+        let id = self.pl.current.as_ref().map_or("", |c| c.id.as_str());
+        let parts = if look == "Chapters" { self.lyrics_parts(d) } else { Vec::new() };
+        let frac = self.scrub.unwrap_or(if d > 0. { (t / d).clamp(0., 1.) as f32 } else { 0. });
+        let still = self.line_still();
+        self.tl.show(&p, &c.th, look, still, crate::timeline::Now { r, frac, playing: self.playing, kick: c.kick, ms: now, dt: c.dt, level: &level, dur: d, id, art, parts: &parts });
     }
 }
 

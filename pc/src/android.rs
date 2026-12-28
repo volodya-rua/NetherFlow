@@ -2,8 +2,10 @@
 //! The Android app's Rust side: this same program, built as the app's own library (Cargo.toml's netherflow_android),
 //! under the Kotlin app (android/). The screens are Kotlin's (phone.rs says what they show); this program's thread,
 //! "core", runs the app and draws the backdrop and the player's stage on the picture behind them (a SurfaceView's) —
-//! out of sight it draws nothing and the music goes on. Its store is in the app's own files folder; a test's words come
-//! from args.txt there, one a line.
+//! out of sight it draws nothing and the music goes on. The graphics card can fall over, or never answer — some phones'
+//! do as another app is opened —: the app is kept apart from it (at_card), goes on without, and another's opened in its
+//! place once it's looked at. Its store is in the app's own files folder; a test's words come from args.txt there, one
+//! a line.
 //! The bridge, both ways: `to_kotlin(kind, data)` calls Core.fromRust; Core.nativeSend(kind, data) lands in `take()`, the
 //! core woken for it.
 //! What the program writes (stdout, stderr: its eprintln!s, Rust's panics) goes to the system's log, tag NetherFlow.
@@ -136,7 +138,7 @@ pub extern "system" fn Java_io_github_volodya_1rua_netherflow_Core_nativeSurface
         (m.lost, m.woken, m.size) = (true, true, [0; 2]);
         SURFACE.store(false, Relaxed); // (a new one may come before the core has let this one go)
         RING.notify_all();
-        let _ = RING.wait_timeout_while(m, Duration::from_secs(4), |m| m.lost);
+        drop(RING.wait_timeout_while(m, Duration::from_secs(4), |m| m.lost));
         return;
     }
     if m.size != [w as u32, h as u32] || !SURFACE.load(Relaxed) {
@@ -163,30 +165,32 @@ struct Learn {
     step: u8,
 }
 impl Learn {
-    // (this picture's work was handed over at `at`: is it one of the two? and the next to be one?)
-    fn after(&mut self, app: &mut crate::App, rs: &egui_wgpu::RenderState, at: Instant, size: [u32; 2]) {
-        use crate::gfx::{scene, DREW, TIMES};
+    // (this picture's work was handed over at `at`: is it one of the two? and the next to be one? `scene`: the background's
+    // that isn't known yet. What it costs, once timed: ms, drawn so many times over)
+    fn after(&mut self, scene: Option<u32>, rs: &egui_wgpu::RenderState, at: Instant) -> Option<(f32, u32)> {
+        use crate::gfx::{DREW, TIMES};
         let n = TIMES.swap(1, Relaxed);
-        let ours = app.phone_bare() && DREW.load(Relaxed) as usize == scene(app.background()).map_or(0, |k| k + 1);
-        if !ours || app.phone_known() {
+        if scene.is_none_or(|k| DREW.load(Relaxed) != k) {
             self.step = 0;
-            return;
+            return None;
         }
         if self.step == 0 {
             self.step = 1;
             TIMES.store(2, Relaxed);
-            return;
+            return None;
         }
-        let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
+        if rs.device.poll(soon()).is_err() {
+            self.step = 0;
+            return None;
+        }
         let ms = at.elapsed().as_secs_f32() * 1e3 / n as f32;
         if self.step < 3 {
             self.step += 1;
             TIMES.store((90. / ms).ceil().clamp(2., 40.) as u32, Relaxed);
-            return;
+            return None;
         }
         self.step = 0;
-        app.phone_learnt(app.background(), ms / (size[0] * size[1]) as f32 * 1e6);
-        log(&format!("{} costs {ms:.2} ms at {} x {} ({n} times over)", app.background(), size[0], size[1]));
+        Some((ms, n))
     }
 }
 
@@ -216,14 +220,20 @@ fn behind(instance: &wgpu::Instance, to: Option<&wgpu::Surface<'static>>, cfg: &
     Some(egui_wgpu::WgpuSetupExisting { instance: instance.clone(), adapter, device, queue })
 }
 
-fn core() {
-    unsafe {
-        extern "C" {
-            fn gettid() -> c_int;
-            fn setpriority(which: c_int, who: u32, nice: c_int) -> c_int;
-        }
-        setpriority(0, gettid() as u32, -4); // (Android's THREAD_PRIORITY_DISPLAY: under the screens' own thread)
+fn nice(n: c_int) {
+    extern "C" {
+        fn gettid() -> c_int;
+        fn setpriority(which: c_int, who: u32, nice: c_int) -> c_int;
     }
+    unsafe { setpriority(0, gettid() as u32, n) };
+}
+// (what it gives; None: it fell over)
+fn caught<T>(f: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+}
+
+fn core() {
+    nice(-4); // (Android's THREAD_PRIORITY_DISPLAY: under the screens' own thread)
     let o = crate::opts();
     crate::crash::init(crate::profile_dir(&o), false, o.software);
     crate::net::init(match o.net.as_deref() {
@@ -243,11 +253,34 @@ fn core() {
         }
     });
     crate::Kept::ahead(crate::profile_dir(&o)); // (what's kept, read beside all this: main.rs)
-    let mut cfg = crate::graphics(&o);
+    let card = caught(|| new_card(crate::graphics(&o))).unwrap_or_else(|| Err("they fell over".into())).map_err(|e| {
+        log(&format!("no graphics: {e}"));
+        give_back();
+    });
+    let mut cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    cc.wgpu_render_state = card.as_ref().ok().map(|c| c.rs.clone());
+    let mut app = crate::App::new(&cc, o);
+    app.phone.room = card.as_ref().map_or(8.3, |c| c.room);
+    drop(cc);
+    watch();
+    let t0 = Instant::now();
+    run(Box::new(Life { app, ctx, t0, falls: 0, since: t0 }), card.ok(), 0);
+}
+
+// The graphics card, and what's drawn on: the picture behind the screens.
+struct Card {
+    on: Option<On>, // (first: it goes before its card does)
+    rs: egui_wgpu::RenderState,
+    stretch: bool,
+    room: f32,
+    none: u32, // (how many pictures running found no place to be drawn)
+    fine: bool, // (one's been drawn, since the app was last out of sight)
+}
+fn new_card(mut cfg: egui_wgpu::WgpuConfiguration) -> Result<Card, String> {
     let instance = pollster::block_on(cfg.wgpu_setup.new_instance());
     // (the first picture waited for a moment: the card chosen is one that can draw there)
     drop(RING.wait_timeout_while(mail(), Duration::from_secs(3), |m| m.window.is_none()));
-    let mut on = take_window(&instance);
+    let on = take_window(&instance);
     if let egui_wgpu::WgpuSetup::CreateNew(s) = &mut cfg.wgpu_setup {
         // (Vulkan where the phone has it, else OpenGL)
         s.native_adapter_selector = Some(std::sync::Arc::new(|all: &[wgpu::Adapter], to: Option<&wgpu::Surface<'_>>| {
@@ -259,51 +292,224 @@ fn core() {
     if let Some(low) = low {
         cfg.wgpu_setup = egui_wgpu::WgpuSetup::Existing(low);
     }
-    let rs = match pollster::block_on(egui_wgpu::RenderState::create(&cfg, &instance, on.as_ref().map(|s| &s.0), egui_wgpu::RendererOptions::default())) {
-        Ok(rs) => rs,
-        Err(e) => return log(&format!("no graphics: {e}")),
-    };
-    let mut cc = eframe::CreationContext::_new_kittest(ctx.clone());
-    cc.wgpu_render_state = Some(rs.clone());
-    let mut app = crate::App::new(&cc, o);
-    app.phone.room = room;
-    drop(cc);
-    let mut frame = eframe::Frame::_new_kittest();
-    let t0 = Instant::now();
-    let mut deltas = egui::TexturesDelta::default();
-    let mut last = t0 - Duration::from_secs(1);
+    let rs = pollster::block_on(egui_wgpu::RenderState::create(&cfg, &instance, on.as_ref().map(|s| &s.0), egui_wgpu::RendererOptions::default())).map_err(|e| e.to_string())?;
     // (Vulkan stretches a picture smaller than the screen over it by itself: OpenGL's would sit in its corner)
     let stretch = rs.adapter.get_info().backend == wgpu::Backend::Vulkan;
+    Ok(Card { on, rs, stretch, room, none: 0, fine: false })
+}
+// (the card's work waited for: two seconds at the most)
+pub fn soon() -> wgpu::PollType {
+    wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(2)) }
+}
+/// The tests' (gpu:panic, gpu:hang): the next picture's drawing falls over, or doesn't answer for 40 s.
+pub static TRY: AtomicU32 = AtomicU32::new(0);
+
+// What lives as long as the program does, whatever becomes of the card.
+struct Life {
+    app: crate::App,
+    ctx: egui::Context,
+    t0: Instant,
+    falls: u32,     // (how many cards running were gone within a minute …
+    since: Instant, // … of being opened, or tried: when)
+}
+struct Put(Box<Life>);
+// SAFETY: one thread's at a time — the one that takes it out of the bay; the one it was taken from never ends (parked), so
+// nothing it kept of the app's own is let go beside it
+unsafe impl Send for Put {}
+// … and where it waits while its core is at the card
+struct Bay {
+    turn: u32, // (which core has the app)
+    n: u64,
+    looks: u32, // (how long it may be there: watch)
+    app: Option<Put>,
+    idle: bool, // (the watcher sleeps, till it's there)
+}
+static BAY: Mutex<Bay> = Mutex::new(Bay { turn: 0, n: 0, looks: 0, app: None, idle: false });
+static CAME: Condvar = Condvar::new();
+
+// `f` done at the graphics card, where a phone's driver may fall over or never come back: the app waits in the bay for it.
+// What it gave (None: it fell over); None: another core has the app since, this one is no more
+fn at_card<T>(l: Box<Life>, me: u32, f: impl FnOnce() -> T) -> Option<(Box<Life>, Option<T>)> {
+    at_card_for(DRAWING, l, me, f)
+}
+const DRAWING: u32 = 9; // (looks, 0.9 s apart: a picture is drawn in hundredths of a second)
+const OPENING: u32 = 22; // (… a card's programs are all made as it's opened: seconds, on a slow phone)
+fn at_card_for<T>(looks: u32, l: Box<Life>, me: u32, f: impl FnOnce() -> T) -> Option<(Box<Life>, Option<T>)> {
+    {
+        let mut b = lock(&BAY);
+        (b.n, b.looks, b.app) = (b.n + 1, looks, Some(Put(l)));
+        if std::mem::take(&mut b.idle) {
+            CAME.notify_one();
+        }
+    }
+    let t = caught(f);
+    let mut b = lock(&BAY);
+    if b.turn != me {
+        return None;
+    }
+    b.app.take().map(|a| (a.0, t))
+}
+// The app's watcher, a thread of its own: asleep while the core isn't at the card — out of sight nothing wakes it —, else a
+// look every 0.9 s. The core still at the same thing there after so many (DRAWING, OPENING) — its own looks counted, not the
+// time: an app Android has frozen whole isn't one —, it won't come back: the app is taken from it, and goes on on this
+// thread, with no card till one's opened
+fn watch() {
+    let it = std::thread::Builder::new().name("core".into()).stack_size(16 << 20).spawn(|| {
+        let (l, me) = 'look: loop {
+            let mut b = lock(&BAY);
+            while b.app.is_none() {
+                b.idle = true;
+                b = CAME.wait(b).unwrap_or_else(|e| e.into_inner());
+            }
+            let (n, most) = (b.n, b.looks);
+            drop(b);
+            for k in 1.. {
+                std::thread::sleep(Duration::from_millis(900));
+                let mut b = lock(&BAY);
+                if b.n != n || b.app.is_none() {
+                    continue 'look;
+                }
+                if k >= most {
+                    b.turn += 1;
+                    break 'look (b.app.take().unwrap(), b.turn);
+                }
+            }
+        };
+        watch(); // (the next one's)
+        crate::crash::write("the graphics don't answer: the app goes on without them");
+        nice(-4);
+        run(l.0, None, me)
+    });
+    if let Err(e) = it {
+        log(&format!("no watcher: {e}"));
+    }
+}
+// (a core that's no more: what it held of the card let go, if that comes back; the thread itself never ends — Put)
+fn parked(card: Option<Card>) -> ! {
+    egui::epaint::read_card_with(|| None); // (this thread's own hold on the letters' picture there)
+    caught(|| drop(card));
+    loop {
+        std::thread::park();
+    }
+}
+
+// The app's passes, for as long as the program lives. `me`: which core this is; past the first, the app was taken from one
+// that hung at its card
+fn run(mut l: Box<Life>, mut card: Option<Card>, me: u32) -> ! {
+    let (ctx, t0) = (l.ctx.clone(), l.t0);
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut deltas = egui::TexturesDelta::default();
+    let mut last = Instant::now() - Duration::from_secs(1);
     let mut learn = Learn::default();
-    let (mut same, mut moved) = (Vec::<egui::epaint::ClippedShape>::new(), t0);
+    let (mut same, mut moved) = (Vec::<egui::epaint::ClippedShape>::new(), last);
     let (mut inset, mut film) = (0., None);
     let mut press = Vec::<egui::Event>::new(); // (a touch on the stage: down in one pass, up in the next)
-    let mut cost = (0u32, 0f32, 0f32, 0f32, Instant::now()); // (a test's: pictures, their work here, the wait for a place to draw, the graphics' own)
+    let mut cost: Cost = (0, 0., 0., 0., Instant::now());
     let mut line = None::<Instant>; // (out of sight: when the next line of the lyrics is sung, for the lock screen's)
-    loop {
+    let mut todo = std::collections::VecDeque::<(String, String)>::new(); // (what Kotlin sent, not done yet)
+    let mut stumbled = None::<Instant>; // (a pass that fell over)
+    let mut side = 4096; // (the letters' picture grows to 4096 at most: 64 MB, here and on the card)
+    let (mut fell, mut again) = (me > 0, Instant::now()); // (the card gone; when the next may be opened)
+    'pass: loop {
+        // The card gone — its device lost, or something at it fell over —: let go whole, with all that was made on it, its
+        // memory back before the next is opened. The passes go on without, and the music with them
+        if std::mem::take(&mut fell) | (card.is_some() && crate::crash::LOST.load(Relaxed)) {
+            caught(|| l.app.forget());
+            let old = card.take();
+            match at_card(l, me, || drop(old)) {
+                Some((b, _)) => l = b,
+                None => parked(None),
+            }
+            give_back();
+            crate::crash::LOST.store(false, Relaxed);
+            deltas.set.retain(|_, d| d.first().is_some_and(|d| d.is_whole())); // (a part of a picture the next card hasn't)
+            learn = Learn::default();
+            l.falls = if l.since.elapsed() > Duration::from_secs(60) { 1 } else { l.falls + 1 };
+            same.clear();
+            again = Instant::now() + Duration::from_secs(if l.falls < 2 { 0 } else { 1 << (l.falls - 2).min(6) }); // (at once; then a second later, two, four… a minute)
+            log(&format!("the graphics are gone ({}): the next in {:.0} s", l.falls, again.saturating_duration_since(Instant::now()).as_secs_f32()));
+            mail().woken = true;
+        }
         // (the picture taken back, or a new one; then a pass once one's wanted, no sooner than the pace)
         let (size, ppp, shown, early) = {
             let mut m = mail();
             loop {
                 if m.lost {
                     drop(m);
-                    if on.take().is_some() {
-                        let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
+                    if card.as_ref().is_some_and(|c| c.on.is_some()) {
+                        let c = card.as_mut().unwrap();
+                        // (in sight it was fine: should it fall over as the app's left, or come back to, that's no fault of the
+                        // background's, and the next is opened at once)
+                        if std::mem::take(&mut c.fine) {
+                            l.falls = 0;
+                        }
+                        let done = at_card(l, me, || {
+                            drop(c.on.take());
+                            let _ = c.rs.device.poll(soon());
+                        });
+                        let Some((b, t)) = done else { parked(card) };
+                        (l, fell) = (b, t.is_none());
                     }
                     drop_window();
                     m = mail();
                     m.lost = false;
                     RING.notify_all();
+                    if fell {
+                        drop(m);
+                        continue 'pass;
+                    }
                     continue;
                 }
-                if on.is_none() && m.window.is_some() {
+                if m.window.is_some() && card.as_ref().is_some_and(|c| c.on.is_none()) {
                     drop(m);
-                    on = take_window(&rs.instance);
+                    let c = card.as_mut().unwrap();
+                    let Some((b, t)) = at_card(l, me, || {
+                        c.on = take_window(&c.rs.instance);
+                        c.on.is_some() || lock(&HELD).is_none()
+                    }) else {
+                        parked(card)
+                    };
+                    (l, fell) = (b, t != Some(true)); // (nothing to draw on made of it: a card opened anew)
+                    if fell {
+                        continue 'pass;
+                    }
                     m = mail();
                     m.woken = true;
                     continue;
                 }
-                let shown = on.is_some() && SHOWN.load(Relaxed);
+                if card.is_none() && m.window.is_some() && SHOWN.load(Relaxed) && again <= Instant::now() {
+                    drop(m);
+                    let (cfg, first) = (crate::graphics(&l.app.o), crate::gfx::scene(l.app.background()).unwrap_or(0));
+                    l.since = Instant::now();
+                    let opened = at_card_for(OPENING, l, me, || {
+                        let c = new_card(cfg)?;
+                        let job = crate::App::card_begin(&c.rs, &ctx, first);
+                        crate::App::card_ready(&c.rs, job);
+                        crate::intro::RS.set(c.rs.clone());
+                        Ok::<_, String>(c)
+                    });
+                    let Some((b, t)) = opened else { parked(None) };
+                    l = b;
+                    l.since = Instant::now();
+                    match t.unwrap_or_else(|| Err("they fell over".into())) {
+                        Ok(c) => {
+                            (l.app.phone.room, side) = (c.room, c.rs.device.limits().max_texture_dimension_2d.min(4096) as usize);
+                            // (a third time running: the background drawn still from then on, it may be what they fall over)
+                            l.app.fault = l.falls > 2;
+                            crate::crash::FAULT.store(false, Relaxed);
+                            crate::gfx::COMING.store(true, Relaxed);
+                            crate::crash::write("the graphics are opened again");
+                            card = Some(c);
+                        }
+                        Err(e) => {
+                            log(&format!("no graphics: {e}"));
+                            fell = true;
+                        }
+                    }
+                    continue 'pass;
+                }
+                let app = &l.app;
+                let shown = card.as_ref().is_some_and(|c| c.on.is_some()) && SHOWN.load(Relaxed);
                 // (each picture so many whole refreshes of the screen after the last, never an uneven step: 60 a second at
                 // the most — a background alone, too dear for this phone's graphics at that, 30 —; nothing moving on a
                 // page: looked at 20 times a second, or as something comes)
@@ -331,50 +537,72 @@ fn core() {
             }
         };
         let began = Instant::now();
-        frost_out(&rs, &ctx); // (a frost read back since: to Kotlin, drawn or not this time)
-        // (the letters' picture grows to 4096 at most: 64 MB, here and on the card)
-        let mut raw = egui::RawInput { time: Some(t0.elapsed().as_secs_f64()), predicted_dt: 1. / 60., focused: shown, max_texture_side: Some(rs.device.limits().max_texture_dimension_2d.min(4096) as usize), ..Default::default() };
-        let mut mail_in = take();
-        // (where the stage is, first: with nothing but the backdrop to show, this picture is itself only as big as that
-        // needs — settings.rs's phone_px —, all of it laid out in the same points, and the screen's own hardware stretches
-        // it: not one of the screen's millions of pixels filled here)
-        mail_in.retain(|(k, d)| {
-            let place = matches!(k.as_str(), "stage" | "line" | "hud" | "disc" | "dim");
-            if place {
-                app.phone_in(&ctx, k, d);
+        // (a frost read back since: to Kotlin, drawn or not this time)
+        if shown {
+            let rs = &card.as_ref().unwrap().rs;
+            let Some((b, t)) = at_card(l, me, || frost_out(rs, &ctx)) else { parked(card) };
+            (l, fell) = (b, t.is_none());
+            if fell {
+                continue;
             }
-            !place
-        });
-        let px = if size[0] > 0 { size } else { [1080, 2400] };
-        app.phone.area = (px[0] * px[1]) as f32 / (ppp * ppp);
-        let own = app.phone_small(ppp).or_else(|| app.phone_film(ppp)).filter(|_| stretch).map_or(1., |k| (px[0] as f32 * k / ppp).round() / px[0] as f32);
-        let want = if own < 1. { [(px[0] as f32 * own).round() as u32, (px[1] as f32 * own).round() as u32] } else { size };
-        let points = ctx.zoom_factor() * ppp;
-        raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(px[0] as f32, px[1] as f32) / points));
-        raw.viewports.insert(egui::ViewportId::ROOT, egui::ViewportInfo { native_pixels_per_point: Some(ppp * own), minimized: Some(!shown), focused: Some(shown), ..Default::default() });
-        raw.events.append(&mut press);
-        mail_in.retain(|(k, d)| {
-            if k == "touch" {
-                let mut n = d.split(' ').filter_map(|x| x.parse::<f32>().ok());
-                let pos = egui::pos2(n.next().unwrap_or(0.), n.next().unwrap_or(0.));
-                let b = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-                raw.events.extend([egui::Event::PointerMoved(pos), b(true)]);
-                press.extend([b(false), egui::Event::PointerGone]);
-                mail().woken = true;
+        }
+        // (a pass that falls over isn't the app's end: said in its log, and the next goes on from there)
+        let mut inside = false;
+        let pass = caught(|| {
+            let app = &mut l.app;
+            let mut raw = egui::RawInput { time: Some(t0.elapsed().as_secs_f64()), predicted_dt: 1. / 60., focused: shown, max_texture_side: Some(side), ..Default::default() };
+            // (where the stage is, first: with nothing but the backdrop to show, this picture is itself only as big as that
+            // needs — settings.rs's phone_px —, all of it laid out in the same points, and the screen's own hardware stretches
+            // it: not one of the screen's millions of pixels filled here)
+            raw.events.append(&mut press);
+            for (k, d) in take() {
+                match k.as_str() {
+                    "stage" | "line" | "hud" | "disc" | "dim" => app.phone_in(&ctx, &k, &d),
+                    "touch" => {
+                        let mut n = d.split(' ').filter_map(|x| x.parse::<f32>().ok());
+                        let pos = egui::pos2(n.next().unwrap_or(0.), n.next().unwrap_or(0.));
+                        let b = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                        raw.events.extend([egui::Event::PointerMoved(pos), b(true)]);
+                        press.extend([b(false), egui::Event::PointerGone]);
+                        mail().woken = true;
+                    }
+                    _ => todo.push_back((k, d)),
+                }
             }
-            k != "touch"
+            let px = if size[0] > 0 { size } else { [1080, 2400] };
+            app.phone.area = (px[0] * px[1]) as f32 / (ppp * ppp);
+            let stretch = card.as_ref().is_some_and(|c| c.stretch);
+            let own = app.phone_small(ppp).or_else(|| app.phone_film(ppp)).filter(|_| stretch).map_or(1., |k| (px[0] as f32 * k / ppp).round() / px[0] as f32);
+            let want = if own < 1. { [(px[0] as f32 * own).round() as u32, (px[1] as f32 * own).round() as u32] } else { size };
+            let points = ctx.zoom_factor() * ppp;
+            raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(px[0] as f32, px[1] as f32) / points));
+            raw.viewports.insert(egui::ViewportId::ROOT, egui::ViewportInfo { native_pixels_per_point: Some(ppp * own), minimized: Some(!shown), focused: Some(shown), ..Default::default() });
+            eframe::App::raw_input_hook(app, &ctx, &mut raw);
+            inside = true;
+            let out = ctx.run_ui(raw, |ui| {
+                while let Some((k, d)) = todo.pop_front() {
+                    heard(app, ui.ctx(), &k, &d, &mut inset);
+                }
+                car_library(app);
+                eframe::App::logic(app, ui.ctx(), &mut frame);
+                eframe::App::ui(app, ui, &mut frame);
+            });
+            (out, want)
         });
-        eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
-        let mut mail_in = Some(mail_in);
-        let mut out = ctx.run_ui(raw, |ui| {
-            for (k, d) in mail_in.take().unwrap_or_default() {
-                heard(&mut app, ui.ctx(), &k, &d, &mut inset);
+        let Some((mut out, want)) = pass else {
+            if let Some(mut o) = inside.then(|| caught(|| ctx.end_pass())).flatten() {
+                deltas.append(std::mem::take(&mut o.textures_delta));
             }
-            car_library(&app);
-            eframe::App::logic(&mut app, ui.ctx(), &mut frame);
-            eframe::App::ui(&mut app, ui, &mut frame);
-        });
-        line = app.phone_next_line().filter(|_| !shown).map(|d| Instant::now() + d);
+            // (one after another: a second apart)
+            let now = Instant::now();
+            if stumbled.replace(now).is_some_and(|t| now - t < Duration::from_secs(10)) {
+                last = now + Duration::from_secs(1);
+            }
+            line = None; // (a line's moment, past by now, would have it go on without a pause)
+            mail().woken = true;
+            continue;
+        };
+        line = l.app.phone_next_line().filter(|_| !shown).map(|d| Instant::now() + d);
         for c in std::mem::take(&mut out.platform_output.commands) {
             match c {
                 egui::OutputCommand::CopyText(t) => drop(to_kotlin("copy", &t)),
@@ -389,14 +617,14 @@ fn core() {
             }
         }
         if out.viewport_output.values().flat_map(|v| &v.commands).any(|c| matches!(c, egui::ViewportCommand::Close)) {
-            eframe::App::on_exit(&mut app);
+            eframe::App::on_exit(&mut l.app);
             log("end");
             std::process::exit(0); // (a test's --quit)
         }
         deltas.append(std::mem::take(&mut out.textures_delta));
         // (the start's film: the screens over it wait till it goes)
         let on_film = crate::intro::covers();
-        if std::mem::take(&mut app.phone.again) {
+        if std::mem::take(&mut l.app.phone.again) {
             film = None;
         }
         if film != Some(on_film) && (READY.load(Relaxed) || !on_film) {
@@ -408,94 +636,130 @@ fn core() {
             continue;
         }
         // (nothing asked for and the same as the last: not drawn, and the next pass a second away)
-        let still = !crate::gfx::COMING.swap(false, Relaxed) && deltas.is_empty() && crate::smooth::same(&out.shapes, &same) && want == on.as_ref().map_or(want, |s| [s.1.width, s.1.height]);
+        let there = card.as_ref().and_then(|c| c.on.as_ref()).map_or(want, |s| [s.1.width, s.1.height]);
+        let still = !crate::gfx::COMING.swap(false, Relaxed) && deltas.is_empty() && crate::smooth::same(&out.shapes, &same) && want == there;
         if !still {
             (same, moved) = (out.shapes.clone(), began);
         }
         ctx.request_repaint_after(Duration::from_millis(if moved.elapsed() < Duration::from_secs(1) { 1 } else { 500 }));
-        let Some((surface, conf, _)) = on.as_mut().filter(|_| shown && size[0] > 0) else {
-            continue;
-        };
-        if still && moved.elapsed() > Duration::from_millis(200) {
+        if !shown || size[0] == 0 || still && moved.elapsed() > Duration::from_millis(200) {
             continue;
         }
-        if conf.format != rs.target_format || [conf.width, conf.height] != want {
-            (conf.format, conf.width, conf.height) = (rs.target_format, want[0], want[1]);
-            // (Kotlin's frost made from the picture on the screen, where it can be read: gfx.rs, frost_screen)
-            let read = !conf.format.is_srgb() && surface.get_capabilities(&rs.adapter).usages.contains(wgpu::TextureUsages::TEXTURE_BINDING);
-            conf.usage = if read { wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING } else { wgpu::TextureUsages::RENDER_ATTACHMENT };
-            crate::gfx::SCREEN_READ.store(read, Relaxed);
-            surface.configure(&rs.device, conf);
-        }
-        let read = conf.usage.contains(wgpu::TextureUsages::TEXTURE_BINDING);
-        let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
-        let mut enc = rs.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("egui") });
-        let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: want, pixels_per_point: out.pixels_per_point };
-        let mut r = rs.renderer.write();
-        for (id, l) in deltas.set.drain() {
-            for d in l {
-                r.update_texture(&rs.device, &rs.queue, id, &d);
-            }
-        }
-        let mut cmds = r.update_buffers(&rs.device, &rs.queue, &mut enc, &prims, &screen);
-        if !read {
-            crate::gfx::Gfx::frost(&rs.device, &mut enc, &mut r.callback_resources); // (Kotlin's frosted panels: Frost.kt)
-        }
-        drop(r);
-        crate::android::worked(began.elapsed().as_secs_f32());
-        cost.1 += began.elapsed().as_secs_f32();
-        let asked = Instant::now();
-        let pic = match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                conf.format = wgpu::TextureFormat::Rgba16Float; // (made again at the next pass)
-                cmds.push(enc.finish()); // (what it holds still done: the frost's copy, read back next — frost_out)
-                rs.queue.submit(cmds);
-                continue;
-            }
-            _ => {
-                cmds.push(enc.finish());
-                rs.queue.submit(cmds);
-                continue;
-            }
+        let of = l.app.background();
+        let scene = (l.app.phone_bare() && !l.app.phone_known()).then(|| crate::gfx::scene(of).map_or(0, |k| k as u32 + 1));
+        let c = card.as_mut().unwrap();
+        let Some((b, drawn)) = at_card(l, me, || draw(c, &ctx, &mut deltas, out.shapes, out.pixels_per_point, want, scene, &mut learn, &mut cost, began)) else { parked(card) };
+        l = b;
+        let Some(drawn) = drawn else {
+            fell = true;
+            continue;
         };
-        {
-            let view = pic.texture.create_view(&wgpu::TextureViewDescriptor::default());
-            let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("egui"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store }, depth_slice: None })],
-                ..Default::default()
-            });
-            rs.renderer.read().render(&mut pass.forget_lifetime(), &prims, &screen);
-            if read {
-                crate::gfx::Gfx::frost_screen(&rs.device, &mut enc, &mut rs.renderer.write().callback_resources, &view, want); // (Kotlin's frosted panels: Frost.kt)
-            }
-        }
-        cost.2 += asked.elapsed().as_secs_f32();
-        cmds.push(enc.finish());
-        rs.queue.submit(cmds);
-        frost_out(&rs, &ctx);
-        let at = Instant::now();
-        learn.after(&mut app, &rs, at, want);
-        if crate::perf::on() {
-            let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
-            cost.3 += at.elapsed().as_secs_f32();
-        }
-        rs.queue.present(pic);
-        cost.0 += 1;
-        if cost.4.elapsed().as_secs_f32() >= 1. {
-            let n = cost.0 as f32;
-            log(&format!("core {:.1} fps | work {:.1} ms | wait {:.1} ms | graphics {:.1} ms | {} x {}", n / cost.4.elapsed().as_secs_f32(), cost.1 / n * 1e3, cost.2 / n * 1e3, cost.3 / n * 1e3, conf.width, conf.height));
-            cost = (0, 0., 0., 0., Instant::now());
+        let Some(learnt) = drawn else { continue };
+        card.as_mut().unwrap().fine = true;
+        if let Some((ms, n)) = learnt {
+            l.app.phone_learnt(of, ms / (want[0] * want[1]) as f32 * 1e6);
+            log(&format!("{of} costs {ms:.2} ms at {} x {} ({n} times over)", want[0], want[1]));
         }
         crate::smooth::DRAWN.fetch_add(1, Relaxed);
-        for id in deltas.free.drain() {
-            rs.renderer.write().free_texture(&id);
-        }
         if !READY.swap(true, Relaxed) {
             to_kotlin("drawn", ""); // (the first picture behind the screens is there)
         }
     }
+}
+
+// (a test's: pictures, their work here, the wait for a place to draw, the graphics' own)
+type Cost = (u32, f32, f32, f32, Instant);
+
+// This pass's picture, drawn and shown. None: there was no place for it this time; else what its background costs, if
+// that's been learnt with it (Learn)
+#[allow(clippy::too_many_arguments)]
+fn draw(c: &mut Card, ctx: &egui::Context, deltas: &mut egui::TexturesDelta, shapes: Vec<egui::epaint::ClippedShape>, ppp: f32, want: [u32; 2], scene: Option<u32>, learn: &mut Learn, cost: &mut Cost, began: Instant) -> Option<Option<(f32, u32)>> {
+    match TRY.swap(0, Relaxed) {
+        1 => panic!("forced by the tests, drawing"),
+        2 => std::thread::sleep(Duration::from_secs(40)),
+        _ => {}
+    }
+    let rs = &c.rs;
+    let (surface, conf, _) = c.on.as_mut()?;
+    if conf.format != rs.target_format || [conf.width, conf.height] != want {
+        (conf.format, conf.width, conf.height) = (rs.target_format, want[0], want[1]);
+        // (Kotlin's frost made from the picture on the screen, where it can be read: gfx.rs, frost_screen)
+        let read = !conf.format.is_srgb() && surface.get_capabilities(&rs.adapter).usages.contains(wgpu::TextureUsages::TEXTURE_BINDING);
+        conf.usage = if read { wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING } else { wgpu::TextureUsages::RENDER_ATTACHMENT };
+        crate::gfx::SCREEN_READ.store(read, Relaxed);
+        surface.configure(&rs.device, conf);
+    }
+    let read = conf.usage.contains(wgpu::TextureUsages::TEXTURE_BINDING);
+    let prims = ctx.tessellate(shapes, ppp);
+    let mut enc = rs.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("egui") });
+    let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: want, pixels_per_point: ppp };
+    let mut r = rs.renderer.write();
+    for (id, l) in deltas.set.drain() {
+        for d in l {
+            r.update_texture(&rs.device, &rs.queue, id, &d);
+        }
+    }
+    let mut cmds = r.update_buffers(&rs.device, &rs.queue, &mut enc, &prims, &screen);
+    if !read {
+        crate::gfx::Gfx::frost(&rs.device, &mut enc, &mut r.callback_resources); // (Kotlin's frosted panels: Frost.kt)
+    }
+    drop(r);
+    worked(began.elapsed().as_secs_f32());
+    cost.1 += began.elapsed().as_secs_f32();
+    let asked = Instant::now();
+    let pic = match surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+        no => {
+            cmds.push(enc.finish()); // (what it holds still done: the frost's copy, read back next — frost_out)
+            rs.queue.submit(cmds);
+            // (Validation: the last configure didn't take, and nothing's to be had of it till one does)
+            if matches!(no, wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Validation) {
+                conf.format = wgpu::TextureFormat::Rgba16Float; // (made again at the next pass)
+                c.none += 1;
+                if c.none > 3 {
+                    // (that didn't help: another made of the same window)
+                    c.none = 0;
+                    drop(c.on.take());
+                    give_back();
+                }
+            }
+            return None;
+        }
+    };
+    c.none = 0;
+    {
+        let view = pic.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("egui"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store }, depth_slice: None })],
+            ..Default::default()
+        });
+        rs.renderer.read().render(&mut pass.forget_lifetime(), &prims, &screen);
+        if read {
+            crate::gfx::Gfx::frost_screen(&rs.device, &mut enc, &mut rs.renderer.write().callback_resources, &view, want); // (Kotlin's frosted panels: Frost.kt)
+        }
+    }
+    cost.2 += asked.elapsed().as_secs_f32();
+    cmds.push(enc.finish());
+    rs.queue.submit(cmds);
+    frost_out(rs, ctx);
+    let at = Instant::now();
+    let learnt = learn.after(scene, rs, at);
+    if crate::perf::on() {
+        let _ = rs.device.poll(soon());
+        cost.3 += at.elapsed().as_secs_f32();
+    }
+    rs.queue.present(pic);
+    cost.0 += 1;
+    if cost.4.elapsed().as_secs_f32() >= 1. {
+        let n = cost.0 as f32;
+        log(&format!("core {:.1} fps | work {:.1} ms | wait {:.1} ms | graphics {:.1} ms | {} x {}", n / cost.4.elapsed().as_secs_f32(), cost.1 / n * 1e3, cost.2 / n * 1e3, cost.3 / n * 1e3, conf.width, conf.height));
+        *cost = (0, 0., 0., 0., Instant::now());
+    }
+    for id in deltas.free.drain() {
+        rs.renderer.write().free_texture(&id);
+    }
+    Some(learnt)
 }
 static READY: AtomicBool = AtomicBool::new(false);
 
@@ -525,6 +789,16 @@ fn take_window(instance: &wgpu::Instance) -> Option<On> {
 }
 fn drop_window() {
     if let Some(w) = lock(&HELD).take() {
+        unsafe { ANativeWindow_release(w.0.as_ptr()) };
+    }
+}
+// (for the card opened next, while it's still Kotlin's and no other has come)
+fn give_back() {
+    let Some(w) = lock(&HELD).take() else { return };
+    let mut m = mail();
+    if m.window.is_none() && !m.lost && SURFACE.load(Relaxed) {
+        m.window = Some(w);
+    } else {
         unsafe { ANativeWindow_release(w.0.as_ptr()) };
     }
 }
@@ -699,11 +973,7 @@ pub extern "system" fn Java_io_github_volodya_1rua_netherflow_Core_nativeSend(mu
 
 /// The calling thread the least of the app's (nice 19): its work done on a slow core, in spare moments only.
 pub fn least() {
-    extern "C" {
-        fn gettid() -> c_int;
-        fn setpriority(which: c_int, who: u32, nice: c_int) -> c_int;
-    }
-    unsafe { setpriority(0, gettid() as u32, 19) };
+    nice(19);
 }
 
 // The thread the app draws on, told to Android for what it is: its frames are the display's (a plain thread is often put
@@ -762,9 +1032,18 @@ fn media(m: netherflow_sound::media::Msg) {
 }
 
 // A song that's waited for, told from here: the engine, empty or played out, has no word of it. on: it plays by itself as
-// soon as it can (the phone's own controls say Pause); else paused in that wait, or not tried again (they say Play).
+// soon as it can (the phone's own controls say Pause) — with no internet, the phone may sleep till that's back; else paused
+// in that wait, or not tried again (they say Play).
 pub fn waits(on: bool, t: f64, d: f64) {
-    to_kotlin("state", &format!("1 {t:.3} {d:.3} {}", if on { "waits" } else { "stays" }));
+    let word = if !on { "stays" } else if crate::net::offline() { "offline" } else { "waits" };
+    to_kotlin("state", &format!("1 {t:.3} {d:.3} {word}"));
+}
+
+/// The first song after the app opened, told as it's pressed — the app still in sight: looked for a while, and the app behind
+/// another by then, Android lets no service start, and the song played with no controls, till the phone froze the app. (Its
+/// cover comes with the engine's word; not the first: Kotlin passes over it.)
+pub fn first(s: &crate::model::Track, t: f64) {
+    to_kotlin("meta", &serde_json::json!({ "title": s.title, "artist": s.artist, "album": s.album, "first": format!("1 {t:.3} {:.3} waits", s.dur) }).to_string());
 }
 
 static SHOWN: AtomicBool = AtomicBool::new(true); // (in sight)

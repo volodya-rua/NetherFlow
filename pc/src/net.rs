@@ -593,7 +593,18 @@ pub fn text_unless(url: &str, headers: &[(&str, &str)], body: Option<&str>, stal
         }
         Ok(text)
     };
-    reached(guarded(url, stale, || if twice { raced(host_of(&at(url)?), kind, once) } else { once(&|| {}) }))
+    let r = reached(guarded(url, stale, || if twice { raced(host_of(&at(url)?), kind, once) } else { once(&|| {}) }));
+    if yt && r.is_ok() {
+        ANSWERS.fetch_add(1, Relaxed);
+    }
+    r
+}
+
+static ANSWERS: AtomicU32 = AtomicU32::new(0);
+/// How often YouTube has answered since the app started (its searches, its player): a song that can't be had though it
+/// did meanwhile isn't the line's fault (radio.rs: then_of).
+pub fn answers() -> u32 {
+    ANSWERS.load(Relaxed)
 }
 
 // (when Apple's catalogue was asked in the last minute)

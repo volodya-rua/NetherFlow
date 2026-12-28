@@ -46,7 +46,7 @@ impl App {
         }
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique(ui::RING), if self.kb.tabbing { accent } else { Color32::TRANSPARENT }));
         let boxed = ctx.memory(|m| m.top_modal_layer()).map(|l| l.id);
-        let now: Sig = (self.page.clone(), self.panel, self.menu.is_some(), self.ask.is_some(), boxed, self.driving());
+        let now: Sig = (self.page.clone(), self.panel, self.menu.is_some() || self.sounds.open, self.ask.is_some(), boxed, self.driving());
         if now == self.kb.was {
             return;
         }

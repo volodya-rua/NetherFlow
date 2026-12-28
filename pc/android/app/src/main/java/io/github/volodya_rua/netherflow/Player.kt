@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -70,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -107,8 +110,18 @@ fun Front(up: Lift, turn: Turn, modifier: Modifier) {
             "${r.left / den} ${r.top / den} ${r.width / den} ${r.height / den} ${((up.k - 0.3f) / 0.7f).coerceAtLeast(0f)}"
         }.distinctUntilChanged().collect { Core.nativeSend("stage", it) }
     }
+    // How much of its part `i` is there: home's come in one after another; they go as a page does.
+    fun come(i: Int): Float {
+        val here = home(turn.key)
+        return if (!turn.moving || home(turn.was) == here) (if (here) 1f else 0f) else if (here) settle(turn.t - 0.045f * i, SETTLE) else settle(turn.t, ROW).let { 1f - it * it }
+    }
     LaunchedEffect(den) {
-        snapshotFlow { "${line.left / den} ${line.top / den} ${line.width / den} ${line.height / den} ${seen.value * looks(up)}" }.distinctUntilChanged().collect { Core.nativeSend("line", it) }
+        snapshotFlow {
+            // (a look picked is home's too: as much of it as of the controls it's in — none under Wheel mode's own ground)
+            val k = up.k; val a = come(6)
+            val s = if (!Ui.look.bar) looks(up) * ((k - 0.3f) / 0.7f).coerceAtLeast(0f) else if (Ui.sheet?.key == "wheel") 0f else a + (1f - a) * ((k - 0.1f) / 0.6f).coerceIn(0f, 1f)
+            "${line.left / den} ${line.top / den} ${line.width / den} ${line.height / den} ${seen.value * s}"
+        }.distinctUntilChanged().collect { Core.nativeSend("line", it) }
     }
     val there by remember { derivedStateOf { home(turn.key) || turn.moving && home(turn.was) || up.k > 0.001f } }
     // (the frosted background over what Rust draws, while the head or the controls are seen: not once Hide controls has
@@ -118,12 +131,8 @@ fun Front(up: Lift, turn: Turn, modifier: Modifier) {
     // Its part `i`: home's come in one after another, each rising to its place; it goes as a page does. Over another page:
     // up with the song, from `from` under its place.
     fun GraphicsLayerScope.part(i: Int, from: Dp?) {
-        var a = if (home(turn.key)) 1f else 0f
-        var y = 0f
-        if (turn.moving && home(turn.was) != home(turn.key)) {
-            if (home(turn.key)) { a = settle(turn.t - 0.045f * i, SETTLE); y = (1f - a) * 28.dp.toPx() }
-            else { val g = settle(turn.t, ROW); a = 1f - g * g; y = -18.dp.toPx() * g }
-        }
+        val a = come(i)
+        val y = if (home(turn.key)) (1f - a) * 28.dp.toPx() else -18.dp.toPx() * sqrt(1f - a)
         val k = up.k
         alpha = if (from == null) a * (1f - k * 2.6f).coerceIn(0f, 1f) else (a + (1f - a) * ((k - 0.1f) / 0.6f).coerceIn(0f, 1f)) * seen.value
         translationY = if (from == null) y - k * 34.dp.toPx() else (1f - a) * (1f - k) * from.toPx() + a * y
@@ -184,8 +193,8 @@ fun Front(up: Lift, turn: Turn, modifier: Modifier) {
     } }
 }
 private val RISE_BY = 120.dp // (the foot over another page: from where the small player's row is — Shell.kt)
-// (how much of the timeline is Rust's, in the look picked: the rest are home's dashes)
-private fun looks(up: Lift) = ((up.k - 0.6f) / 0.4f).coerceIn(0f, 1f)
+// (how much of the timeline is Rust's, in its look: one picked, all of it, home too; the app's first over home's dashes)
+private fun looks(up: Lift) = if (Ui.look.bar) 1f else ((up.k - 0.6f) / 0.4f).coerceIn(0f, 1f)
 
 // Home's words, as 1.6.5's: two big lines, the way to Search, the song that's on, and at the foot what was last played.
 @Composable
@@ -364,8 +373,8 @@ private fun Part(id: String, n: Now?, up: Lift, on: Boolean) {
     val soft = { pal.ink(0.85f) }
     val off = { pal.ink(if (n != null) 0.85f else 0.3f) }
     val by = n?.jump ?: 10
-    // (the song pressed: its page; there already: its cover, large, and back)
-    val go = { if (up.goal < 0.5f) up.to(1f) else Core.press("look:" + if (n?.view == "Cover") "Lyrics" else "Cover") }
+    // (the song pressed: its page; there already: its lyrics, its cover and the Visualiser in turn, as the computer's)
+    val go = { if (up.goal < 0.5f) up.to(1f) else Core.press("view") }
     when (id) {
         "COVER" -> if (n != null) Cover(n.art, 46.dp, Modifier.padding(end = 12.dp).size(46.dp).ring(4.dp).clip(RoundedCornerShape(4.dp)).tap(deep = 0.05f, f = go)) else if (Lay.edit) Box(Modifier.padding(end = 12.dp).size(46.dp).border(1.dp, pal.ink(0.2f), RoundedCornerShape(4.dp)), Alignment.Center) { Icon("NOTE", 16.dp) { pal.ink(0.4f) } }
         "NAME" -> Column(Modifier.padding(end = 4.dp)) {
@@ -385,9 +394,17 @@ private fun Part(id: String, n: Now?, up: Lift, on: Boolean) {
         "SHUFFLE" -> Kept("SHUFFLE", Ui.shuffle)
         "REPEAT" -> Kept("REPEAT", Ui.repeat != "off", Ui.repeat == "one")
         "TIME" -> Time(n) { held.floatValue }
-        // (the lyrics a little sooner or later)
+        "SOUND" -> Sound()
+        // (the lyrics a little sooner or later; its word goes where the line is narrow: the sound's button beside it stays)
         "SYNC" -> Row(verticalAlignment = Alignment.CenterVertically) { for (d in listOf(-1, 1)) {
-            if (d > 0) Caps("Sync ${"%.2f".format(java.util.Locale.ROOT, n?.sync ?: 0f)}", size = 11.sp) { pal.ink(0.75f) }
+            if (d > 0) {
+                val by = "%.2f".format(java.util.Locale.ROOT, n?.sync ?: 0f)
+                Layout({ for (t in listOf("Sync $by", by)) Caps(t, size = 11.sp) { pal.ink(0.75f) } }) { l, c ->
+                    val rest = (if ("SOUND" in Lay.off) 40 else 63).dp.roundToPx() // (the +, and the sound's icon)
+                    val q = l[0].measure(Constraints()).takeIf { it.width + rest <= c.maxWidth } ?: l[1].measure(Constraints())
+                    layout(q.width, q.height) { q.place(0, 0) }
+                }
+            }
             Box(Modifier.size(40.dp).ring(y = 8.dp, x = 8.dp).clip(CircleShape).tap(deep = 0.12f) { Core.press("syncby:$d") }.drawBehind { drawCircle(pal.ink(0.17f), 10.dp.toPx(), style = Stroke(1.dp.toPx())) }, Alignment.Center) { Icon(if (d < 0) "MINUS" else "PLUS", 11.dp) { pal.ink(0.75f) } }
         } }
         // the head's: a page, or what opens over everything
@@ -423,22 +440,22 @@ private fun Foot(n: Now?, up: Lift, drag: Modifier, flat: Boolean, has: (String)
         Timeline(n != null, line) { held.floatValue = it }
     } }
     Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        // (a TV: the timeline all across, and one row under it, as 1.6.5's: play, the song, its time over the sync, the volume)
+        // (a TV: the timeline all across, and one row under it, as 1.6.5's: play, the song, its time over the sync, the sound and the volume)
         if (Core.tv) {
             timeline(Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 16.dp))
-            Row(Modifier.fillMaxWidth().height(100.dp).plate(6.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(100.dp).plate(6.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
                 val off = Lay.off
                 Arranged("play", Modifier.width(322.dp), has = has, part = part)
-                Arranged("song", Modifier.weight(1f), "NAME", { it != "COVER" && it != "VOLUME" && has(it) }, part)
+                Arranged("song", Modifier.weight(1f).padding(start = 9.dp), "NAME", { it != "COVER" && it != "VOLUME" && has(it) }, part)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) { for (id in listOf("TIME", "SYNC")) if (id !in off) part(id) }
-                if ("VOLUME" !in off) part("VOLUME")
+                Row { for (id in listOf("SOUND", "VOLUME")) if (id !in off) part(id) }
             }
         } else if (flat) {
             Row(Modifier.fillMaxWidth().height(38.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 val off = Lay.off
                 if ("TIME" !in off) part("TIME")
                 timeline(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 14.dp))
-                if ("SYNC" !in off) part("SYNC")
+                for (id in listOf("SOUND", "SYNC")) if (id !in off) part(id)
             }
             Row(Modifier.fillMaxWidth().height(74.dp).plate(6.dp).then(drag).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Arranged("song", Modifier.weight(1.1f), "NAME", has, part)
@@ -451,10 +468,30 @@ private fun Foot(n: Now?, up: Lift, drag: Modifier, flat: Boolean, has: (String)
             Parts(false, Modifier.fillMaxWidth().height(168.dp).higher(3.dp).plate(6.dp).padding(top = 3.dp).then(drag), has, part) { Column {
                 Arranged("song", Modifier.fillMaxWidth().height(50.dp).padding(start = 16.dp, end = 8.dp), "NAME", has, part)
                 Arranged("play", Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(80.dp), has = has, part = part)
-                Arranged("time", Modifier.fillMaxWidth().height(38.dp).padding(start = 16.dp, end = 4.dp), has = has, part = part)
+                Arranged("time", Modifier.fillMaxWidth().height(38.dp).padding(start = 16.dp, end = 4.dp), if ("SOUND" in Lay.off) "" else "SOUND", has, part)
             } }
         }
     }
+}
+
+// 360 sound, the Audio profile and Dream mode, a press from the song (pc/src/sounds.rs): what's on by its name, in the
+// mood's colour. A TV's bar has no room for the word, nor has the middle between two others in a layout of one's own.
+@Composable
+private fun Sound() {
+    val pal = LocalPal.current
+    val on = Ui.snd.substringBefore(" | ")
+    val col = { if (on.isNotEmpty()) pal.a else pal.ink(if (Core.tv) 0.85f else 0.75f) }
+    if (Core.tv || Lay.at.isNotEmpty()) return Tool("HEADPHONES", 18.dp, 38.dp, col) { Core.press("sound") }
+    Row(Modifier.height(38.dp).ring(y = 8.dp).tap { Core.press("sound") }.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon("HEADPHONES", 15.dp, Modifier.whole(), col)
+        Caps(on.ifEmpty { "Sound" }, Modifier.whole().padding(start = 7.dp), 11.sp, color = col)
+    }
+}
+// (all of it or none: a narrow phone or large letters leave the icon, never a word cut short)
+private fun Modifier.whole() = layout { m, c ->
+    val q = m.measure(c.copy(maxWidth = Constraints.Infinity))
+    val fits = q.width <= c.maxWidth
+    layout(if (fits) q.width else 0, q.height) { if (fits) q.place(0, 0) }
 }
 
 // (the song's time, by itself: a second gone by says two words anew, not all of the controls)

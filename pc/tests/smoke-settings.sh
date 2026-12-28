@@ -8,8 +8,8 @@ NET0=$NET
 rm -rf "$T/ps0"
 NET="$NET0 --profile $T/ps0"
 go "settings,look,set:Settings=Advanced,look" 2.8 \
-    'plain: Settings, Presets, Customize, Tiles, Update, Privacy, Interface size, Top buttons, Daily lines, Search on Home, Show, Layout, Hide controls, Frosted background, Frosted panels, Animations when paused, Paused screen, Lyrics animation, Volume slider, Lyrics size, Song parts, Double-click to pause, Autoplay, Smooth mix, Sync, Liked songs offline, Island' \
-    'plain: Settings, Presets, Customize, Tiles, Update, Update notifications, Privacy, Interface size, Top buttons, Home, Daily lines, Search on Home, Show, Layout, Hide controls, Frosted background, Frosted panels, Animations when paused, Paused screen, Lyrics animation, Lyrics font, Emoji font, Beat style, Beat on the screen edges, Timeline, Volume slider, Lyrics size, Lyrics alignment, Song parts, Romanize lyrics, Lyrics overlay, Skip back / forward, Double-click to pause, Autoplay, Open the player when a song starts, Instant start, Kept song starts, AI karaoke, Voice pack, Mic button, Hey NetherFlow, Lyrics timing, Smooth mix, Sync, Download music videos, Liked songs offline, Imported playlists, Folders on the home screen, Discord status, Listen together requests, Island, Island look, Island glow, Island size, Island beat, Island cover, Island background, Island position, Hold to move, Cursor, Drive mode, Keyboard focus'
+    'plain: Settings, Presets, Customize, Tiles, Update, Privacy, Interface size, Top buttons, Opening animation, Daily lines, Search on Home, Show, Layout, Hide controls, Frosted background, Frosted panels, Animations when paused, Paused screen, Lyrics animation, Volume slider, Lyrics size, Song parts, Double-click to pause, Autoplay, Smooth mix, Sync, Liked songs offline, Island' \
+    'plain: Settings, Presets, Customize, Tiles, Update, Update notifications, Privacy, Interface size, Top buttons, Opening animation, Home, Daily lines, Search on Home, Show, Layout, Hide controls, Frosted background, Frosted panels, Animations when paused, Paused screen, Lyrics animation, Lyrics font, Emoji font, Beat style, Beat on the screen edges, Timeline, Volume slider, Lyrics size, Lyrics alignment, Song parts, Romanize lyrics, Lyrics overlay, Skip back / forward, Double-click to pause, Autoplay, Open the player when a song starts, Instant start, Kept song starts, AI karaoke, Voice pack, Mic button, Hey NetherFlow, Lyrics timing, Smooth mix, Sync, Download music videos, Liked songs offline, Imported playlists, Folders on the home screen, Discord status, Listen together requests, Island, Island look, Island glow, Island size, Island beat, Island cover, Island background, Island position, Hold to move, Cursor, Drive mode, Keyboard focus'
 
 # what home shows by the welcome (Home, under Interface size): Songs picked, kept after a restart; None, then Albums and
 # songs again
@@ -59,12 +59,12 @@ for f in panic gpu:lost; do
     echo "ok: $f in crash.log"
 done
 NET=$NET0
-# the search line at Back's right (pfind.rs): nothing typed shows every row; Ctrl+F puts the typing in it; "skip" finds one
-# row, shown with its section on a page of its own ("Found"); Enter jumps to it (typed words gone, the pages glide to its
+# the search line at Back's right (pfind.rs): nothing typed shows every row; Ctrl+F puts the typing in it; "skip" finds two
+# rows (Opening animation by its everyday words), shown with their sections on a page of its own ("Found"); Enter jumps to the best (typed words gone, the pages glide to its
 # page: Skip back / forward, its own since panels end over the bar's time); a word nothing has says so; Esc clears the
 # words first, the next Esc shuts the panel
 go "settings,set:Settings=Advanced,look,key:ctrl+f,type:skip,look,look,key:Enter,look,look,look,look,look,key:ctrl+f,type:zzzz,look,look,key:Escape,look,look" 9.5 \
-    'find settings "" | found 63' 'find settings "skip" | found 1' 'page 1/1 Found' 'swipe settings | page 18/23 Skip back / forward' 'find settings "zzzz" | found 0'
+    'find settings "" | found 64' 'find settings "skip" | found 2' 'page 1/1 Found' 'swipe settings | page 18/23 Skip back / forward' 'find settings "zzzz" | found 0'
 [ "$(sed -n '/^do key:Escape/,$p' "$T/log" | grep -c 'panel None')" = 0 ] || { echo "FAILED, run $n: the first Esc closed Settings with words in its search line"; exit 1; }
 go "settings,look,key:ctrl+f,type:zzzz,look,key:Escape,look,key:Escape,look" 5 'find settings "zzzz" | found 0' 'find settings "" | found' 'panel None'
 # (a found row's section on a small line of its own over its name, never on the name's line, where a long name runs)

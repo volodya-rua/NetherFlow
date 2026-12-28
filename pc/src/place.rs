@@ -28,10 +28,10 @@ const KEY: &str = "netherflow.layout";
 /// The page's parts, as the designer names them: the seven from before — four of them groups of pieces —, then each
 /// piece on its own (the user's word, 22 Dec: "A full customizable UI like everything from the layout to … music cover
 /// positions"), and the Cover view's record.
-const PARTS: [&str; 25] = [
+const PARTS: [&str; 26] = [
     "Lyrics", "Timeline", "Buttons", "Song", "Actions", "Time", "Volume", // (the seven from before)
     "Skip back", "Previous", "Play", "Next", "Skip forward", "Shuffle", "Repeat", // (the buttons' pieces)
-    "Like", "Sing", "Queue", "More", // (the actions')
+    "Like", "Sing", "Queue", "More", "Sound", // (the actions')
     "Cover", "Title", "Artist", "From", // (the song's)
     "Song time", "Sync", // (the time's)
     "Record",
@@ -44,15 +44,15 @@ pub const SONG: usize = 3;
 pub const ACTIONS: usize = 4;
 pub const TIME: usize = 5;
 pub const VOLUME: usize = 6;
-pub const COVER: usize = 18;
-pub const TITLE: usize = 19;
-pub const ARTIST: usize = 20;
-pub const FROM: usize = 21;
-pub const CLOCK: usize = 22;
-pub const SYNC: usize = 23;
-pub const RECORD: usize = 24;
+pub const COVER: usize = 19;
+pub const TITLE: usize = 20;
+pub const ARTIST: usize = 21;
+pub const FROM: usize = 22;
+pub const CLOCK: usize = 23;
+pub const SYNC: usize = 24;
+pub const RECORD: usize = 25;
 /// The buttons' and the actions' pieces by the page's names for them, in PARTS' order (screen.rs: `of`).
-const IDS: [&str; 11] = ["back10", "prev", "play", "next", "fwd10", "shuffle", "repeat", "like", "sing", "queue", "more"];
+const IDS: [&str; 12] = ["back10", "prev", "play", "next", "fwd10", "shuffle", "repeat", "like", "sing", "queue", "more", "sound"];
 
 /// A button's or an action's part, by the page's name for it.
 pub fn of(id: &str) -> usize {
@@ -65,9 +65,9 @@ pub fn of(id: &str) -> usize {
 const fn group(part: usize) -> Option<usize> {
     match part {
         7..=13 => Some(BUTTONS),
-        14..=17 => Some(ACTIONS),
-        18..=21 => Some(SONG),
-        22 | 23 => Some(TIME),
+        14..=18 => Some(ACTIONS),
+        19..=22 => Some(SONG),
+        23 | 24 => Some(TIME),
         _ => None,
     }
 }
@@ -832,14 +832,14 @@ mod tests {
     #[test]
     fn every_piece_has_its_group() {
         assert!(PARTS.iter().all(|p| PARTS.iter().filter(|x| *x == p).count() == 1));
-        for (id, name) in IDS.iter().zip(["Skip back", "Previous", "Play", "Next", "Skip forward", "Shuffle", "Repeat", "Like", "Sing", "Queue", "More"]) {
+        for (id, name) in IDS.iter().zip(["Skip back", "Previous", "Play", "Next", "Skip forward", "Shuffle", "Repeat", "Like", "Sing", "Queue", "More", "Sound"]) {
             assert_eq!(PARTS[of(id)], name);
         }
         let named = |i: usize| PARTS[i];
         assert_eq!([COVER, TITLE, ARTIST, FROM, CLOCK, SYNC, RECORD].map(named), ["Cover", "Title", "Artist", "From", "Song time", "Sync", "Record"]);
         assert!((0..7).chain([RECORD]).all(|i| group(i).is_none()), "the seven and the record: parts of their own");
         assert!((7..RECORD).all(|i| group(i).is_some()));
-        assert_eq!([of("back10"), of("repeat"), of("like"), of("more"), COVER, FROM, CLOCK, SYNC].map(group), [BUTTONS, BUTTONS, ACTIONS, ACTIONS, SONG, SONG, TIME, TIME].map(Some));
+        assert_eq!([of("back10"), of("repeat"), of("like"), of("sound"), COVER, FROM, CLOCK, SYNC].map(group), [BUTTONS, BUTTONS, ACTIONS, ACTIONS, SONG, SONG, TIME, TIME].map(Some));
         assert!(room(LYRICS) && room(RECORD) && !room(TIMELINE) && !room(of("play")));
     }
 

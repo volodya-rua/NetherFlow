@@ -1059,9 +1059,6 @@ impl App {
         if f.url.contains("audius.co") {
             return "MP3 at 320 kbps: the artist's own upload, on Audius".into(); // (ahead.rs: its address, through the app's door)
         }
-        if f.preview.is_some() {
-            return "a 30-second preview".into();
-        }
         // (its own average bitrate, as YouTube reports it — Opus 251 runs ~125–150 kbps, not the 160 it peaks at)
         let m = f.mime.to_lowercase();
         let has = |ws: &[&str]| ws.iter().any(|w| m.contains(w));

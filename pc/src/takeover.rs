@@ -583,7 +583,7 @@ impl App {
         // saved songs: moved here out of the copy, kept as if saved here
         let (mut saved, lost, mut failed) = (0, g.lost, Vec::new());
         for s in g.songs {
-            if self.saved_file(&s.t).is_some() {
+            if self.saved_here(&s.t) {
                 continue; // (saved here already)
             }
             let title = s.t.title.clone();

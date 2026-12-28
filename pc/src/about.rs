@@ -27,7 +27,7 @@ const CONSENT: &str = include_str!("../assets/about/consent.html");
 
 // (the page's own keys and words: terms.js and count.js, as index.html has them — a test holds these to them)
 const TERMS: &str = "netherflow.terms";
-const TERMS_VERSION: &str = "2026-12-28"; // (bumped when the terms change: everyone is asked again)
+const TERMS_VERSION: &str = "2026-12-28b"; // (bumped when the terms change: everyone is asked again)
 const COUNTED: &str = "netherflow.counted"; // ('1' counted · 'no' unticked when the terms were agreed to · 'retry' once more)
 const COUNT_URL: &str = "https://netherflow-relay.netherflow.workers.dev/c";
 pub(crate) const COUNTED_SAY: &str = "This install was counted once, with nothing about you.";

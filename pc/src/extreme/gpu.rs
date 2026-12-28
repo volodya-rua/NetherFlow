@@ -110,8 +110,10 @@ impl Gpu {
 
     /// Its passes and textures given back, made again when they next show (the atlas and the emoji sheet alone are 70 MB).
     pub fn let_go() {
+        MADE_MS.store(0, std::sync::atomic::Ordering::Relaxed); // (an emoji's picture is sent once: not before they're made again)
         let Some(rs) = crate::intro::RS.get() else { return };
-        if let Some(g) = rs.renderer.write().callback_resources.get_mut::<Gpu>() {
+        let mut r = rs.renderer.write();
+        if let Some(g) = r.callback_resources.get_mut::<Gpu>() {
             (g.m, g.job) = (None, None);
         }
     }

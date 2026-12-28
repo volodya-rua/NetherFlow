@@ -222,7 +222,7 @@ impl CoverTex {
             rs.queue.write_texture(at, p.as_raw(), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
         }
         let ids = rs.renderer.write().register_levels(&rs.device, &tex);
-        Self(std::sync::Arc::new(CoverIn { ids, size, card: Some((rs.clone(), tex)), _egui: Vec::new() }))
+        Self(std::sync::Arc::new(CoverIn { ids, size, card: Some(((*rs).clone(), tex)), _egui: Vec::new() }))
     }
     pub fn id(&self) -> egui::TextureId {
         self.0.ids[0]
@@ -861,6 +861,11 @@ fn missed(id: &str, urls: &str) {
 pub(crate) static READY: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 /// … each as it's made there, till it's taken in (covers_in).
 pub(crate) static WARMED: std::sync::Mutex<Vec<(String, (CoverTex, Option<moods::Mood>, Thumb))>> = std::sync::Mutex::new(Vec::new());
+/// The graphics card gone (main.rs, forget): the covers made for it and not yet shown.
+#[cfg(target_os = "android")]
+pub fn gone() {
+    crate::crash::aside((std::mem::take(&mut *GOT.lock().unwrap_or_else(|e| e.into_inner())), std::mem::take(&mut *WARMED.lock().unwrap_or_else(|e| e.into_inner()))));
+}
 /// Many covers (past 300, those made ready apart): all dropped but the song playing's and those (the rest read again as
 /// they're shown).
 fn thin(covers: &mut Covers) {
@@ -1521,6 +1526,9 @@ impl App {
         let at = smooth::mark(ui);
         self.volume_over(ui, &cx, &mut acts); // (the small volume slider, by its button: volume.rs)
         smooth::pop(ui, "volume", at, ());
+        let at = smooth::mark(ui);
+        self.sounds_over(ui, &cx, &mut acts); // (the sound button's menu: sounds.rs)
+        smooth::pop(ui, "sounds", at, ());
         self.extreme_over(&cx);
         let at = smooth::mark(ui);
         self.trip_over(ui, &cx, &mut acts); // (Road trip's menu, and Drive mode over everything: trip.rs)
@@ -1944,13 +1952,15 @@ impl App {
             } else if self.status.starts_with("◇ offline") {
                 ("You're offline", later.as_deref().unwrap_or("this song isn't saved: saved songs play offline"))
             } else if self.status.contains("nothing playable") {
-                ("No source", "nothing playable for this one")
+                ("No source", self.status.split_once(" | ").map_or("nothing playable for this one", |x| x.1)) // (or why: main.rs's song_failed)
             } else {
-                ("No source", self.status.as_str())
+                ("Waiting", self.status.trim_start_matches(['◌', ' '])) // (the song's kept, and tried again by itself)
             };
+            // (Side by side: in the words' half, no wider than it)
+            let (pad, sz) = if side_by { (mid.left(), sz.min(100. * mid.width() / txt(big, 100., Fam::Lyr(0), th.a).ls(0.005).up().width(&p))) } else { (pad, sz) };
             let y = mid.center().y - (14. + 0.024 * h + 0.88 * sz) * 0.5;
             p.hline(pad..=pad + 34., y + 7., Stroke::new(1., th.a));
-            lbl(small, th.a).paint(&p, pos2(pad + 46., y + 7.), Align2::LEFT_CENTER);
+            lbl(small, th.a).max(mid.right() - pad - 46.).paint(&p, pos2(pad + 46., y + 7.), Align2::LEFT_CENTER);
             // (the page's ghost: its letters' outline alone, pulsing)
             let pulse = 0.15 + 0.85 * (0.5 - 0.5 * (self.t as f32 / 1.4 * std::f32::consts::PI).cos());
             txt(big, sz, Fam::Lyr(0), th.ink(pulse)).ls(0.005).up().ghost(&p, pos2(pad, y + 14. + 0.024 * h + 0.44 * sz), Align2::LEFT_CENTER);
@@ -2012,30 +2022,8 @@ impl App {
         let art = if look == "Vinyl" || look == "Film" { self.pl.current.as_ref().and_then(|c| cover(&mut self.covers, &ctx, c, &mut room)) } else { None };
         let id = self.pl.current.as_ref().map_or("", |c| c.id.as_str());
         let parts = if look == "Chapters" { self.lyrics_parts(d) } else { Vec::new() }; // (its sections: the song map's rows)
-        // (paused, with the background's motion Off or less motion asked for: a still picture — its shapes kept, drawn
-        // afresh only when it would look different: drawn each frame, its idle wave kept the window drawing with nothing
-        // else moving)
-        let still = !self.playing && (self.bgq().still || !crate::cursor::motion() || self.flow_k == 0.);
-        let key = still.then(|| smooth::key(&(frac, scrub, p.clip_rect(), p.opacity(), th.a, th.b, th.ink, look, d, id, art.map(|a| (a, smooth::seen(a.0))), &parts)));
-        let (kept, layer) = (egui::Id::unique("timeline-still"), p.layer_id());
-        type Kept = (u64, Vec<egui::epaint::ClippedShape>);
-        match key.zip(ctx.data(|m| m.get_temp::<Kept>(kept))).filter(|(k, c)| c.0 == *k) {
-            Some((_, (_, shapes))) => ctx.graphics_mut(|g| {
-                let l = g.entry(layer);
-                for s in shapes {
-                    l.add(s.clip_rect, s.shape);
-                }
-            }),
-            None => {
-                let from = ctx.graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0));
-                self.tl.draw(&p, &th, look, timeline::Now { r: scrub, frac, playing: self.playing, kick, ms: now, dt: c.dt, level: &level, dur: d, id, art, parts: &parts });
-                let shapes = key.map(|k| (k, ctx.graphics(|g| g.get(layer).map_or(Vec::new(), |l| l.all_entries().skip(from).cloned().collect()))));
-                ctx.data_mut(|m| match shapes {
-                    Some(s) => drop(m.insert_temp::<Kept>(kept, s)),
-                    None => m.remove::<Kept>(kept),
-                });
-            }
-        }
+        let still = self.line_still();
+        self.tl.show(&p, &th, look, still, timeline::Now { r: scrub, frac, playing: self.playing, kick, ms: now, dt: c.dt, level: &level, dur: d, id, art, parts: &parts });
         let at = smooth::mark(ui);
         self.radio_bar(ui, &p, &th, scrub, acts); // (Repeat a part: its stretch on the timeline, its bar over it — radio.rs)
         smooth::pop(ui, "ab", at, ());
@@ -2260,22 +2248,25 @@ impl App {
         let now_r = if up { vc.x - 22. } else { time_l - fit(12., 24.) };
         let liked = self.pl.current.as_ref().is_some_and(|c| self.lib.is_liked(&c.id));
         let tune = self.pl.current.as_ref().is_some_and(|c| c.ep.is_empty()); // (an episode: no liking it, no song's options — the page's)
-        let held = self.place_in(ui, crate::place::ACTIONS, Rect::from_min_max(pos2(now_r - 156., by - 18.), pos2(now_r, by + 18.)), win);
+        let step = if slider { fit(30., 40.) } else { 27. }; // (five of them: closer in a small window, so the song's name keeps its room)
+        let held = self.place_in(ui, crate::place::ACTIONS, Rect::from_min_max(pos2(now_r - 36. - 4. * step, by - 18.), pos2(now_r, by + 18.)), win);
         let mut queue_btn = Rect::NOTHING;
-        // (from the right, 40 apart; made from the left, as the page's: Like, Sing, the queue, more — the order Tab goes)
+        // (from the right, 40 apart; made from the left, as the page's: Sound, Like, Sing, the queue, more — the order Tab goes)
+        let sound = !self.sounds_on().is_empty();
         for (i, (id, ic, label, on, lit, a)) in [
             ("more", &icons::MORE, "Song options", tune, false, Act::MenuOff), // (its menu by the button, below: pages.rs's over())
             ("queue", &icons::QUEUE, "Queue (Q)", true, self.panel == Some(Panel::Queue), Act::Panel(Panel::Queue)),
             ("sing", if self.sing.on { &icons::SING_ON } else { &icons::SING }, "Sing: the voice turned down, the lyrics big", true, self.sing.on, Act::Sing(crate::sing::Act::Toggle)),
             ("like", if liked { &icons::HEART_ON } else { &icons::HEART }, if liked { "Remove from Liked songs" } else { "Add to Liked songs" }, tune, liked, Act::Like),
+            ("sound", &icons::HEADPHONES, "Sound: 360 sound, Audio profile, Dream mode", true, sound, Act::Sounds), // (its menu by the button: sounds.rs)
         ]
         .into_iter()
         .enumerate()
         .rev()
         {
-            let c = pos2(now_r - 18. - fit(36., 40.) * i as f32, by);
-            let hp = self.place_in(ui, crate::place::of(id), Rect::from_center_size(c, vec2(36., 36.)), win); // (each a part of its own in Design: place.rs)
-            let (r, col) = ui::round(ui, &th, id, c, 36., label, on);
+            let (c, d) = (pos2(now_r - 18. - step * i as f32, by), step.min(36.));
+            let hp = self.place_in(ui, crate::place::of(id), Rect::from_center_size(c, vec2(d, d)), win); // (each a part of its own in Design: place.rs)
+            let (r, col) = ui::round(ui, &th, id, c, d, label, on);
             if id == "sing" && lit {
                 crate::pages::glow(&p, c, 12., 12., fade(th.a, 0.35)); // (Sing on: the mic glows, the page's drop-shadow)
             }
@@ -2287,6 +2278,8 @@ impl App {
             }
             if id == "queue" {
                 queue_btn = r.rect;
+            } else if id == "sound" {
+                self.sounds_button(r.rect);
             }
             if r.clicked() {
                 // (the song's options open by their button)
@@ -2299,7 +2292,7 @@ impl App {
         }
         self.place_out(ui, held);
         // (moved, the song's name has a width of its own: not what the buttons beside it leave)
-        let bx = if self.place_own(crate::place::SONG) { now_l + (0.26 * w).clamp(200., 420.) + if has_art.is_some() { 74. } else { 0. } } else { now_r - 4. * fit(36., 40.) };
+        let bx = if self.place_own(crate::place::SONG) { now_l + (0.26 * w).clamp(200., 420.) + if has_art.is_some() { 74. } else { 0. } } else { now_r - 36. - 4. * step };
         let held = self.place_in(ui, crate::place::SONG, Rect::from_min_max(pos2(now_l, by - 36.), pos2(bx, by + 36.)), win);
         let mut tx = now_l;
         if let Some((tex, uv)) = has_art {

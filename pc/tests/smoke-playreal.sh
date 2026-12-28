@@ -78,7 +78,7 @@ pr_asked vid00001001
 pr_moved "Crystal Clear"
 # A song put back at the start with a visitor id YouTube wants to see confirmed isn't a robot's: looked for ahead, nobody
 # waiting — asked once, no new id asked for, and what nobody pressed rests from then on (said in the profile, with the id);
-# started again, then Play: a new id, once, and the whole song (the rest kept the new id away: its preview, for ten
+# started again, then Play: a new id, once, and the whole song (the rest kept the new id away: nothing to play, for ten
 # minutes and more)
 rm -rf "$T/pr6" "$T/pr7"
 pr_go pr6 nodemo "eqset:Quality=Normal,search,type:crystal,look,look,look,result:0,look,look,look,look,look,look" 5 'stream Crystal Clear | vid00001001 | itag 250'

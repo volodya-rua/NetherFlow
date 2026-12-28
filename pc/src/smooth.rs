@@ -770,7 +770,7 @@ struct Gpu {
     locals: wgpu::BindGroup,
     pool: Mutex<Vec<Arc<Target>>>,
 }
-static GPU: OnceLock<Gpu> = OnceLock::new();
+static GPU: crate::crash::Of<Gpu> = crate::crash::Of::new();
 
 struct Target {
     _tex: wgpu::Texture,
@@ -785,9 +785,15 @@ struct Target {
 pub fn gpu(rs: &egui_wgpu::RenderState) {
     SOFT.store(rs.adapter.get_info().device_type == wgpu::DeviceType::Cpu, std::sync::atomic::Ordering::Relaxed);
     let rs = rs.clone();
-    std::thread::spawn(move || {
-        let _ = GPU.set(Gpu::new(rs));
-    });
+    GPU.make(move || Gpu::new(rs));
+}
+
+/// The graphics card gone (main.rs, forget): what was made on it, the pictures of this frame's changes with it.
+#[cfg(target_os = "android")]
+pub fn gone() {
+    GPU.clear();
+    let mut st = lock(&ST);
+    crate::crash::aside((std::mem::take(&mut st.regs), std::mem::take(&mut st.made)));
 }
 
 impl Gpu {

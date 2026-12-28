@@ -31,39 +31,31 @@
 
 <a id="whats-new"></a>
 
-## What's new in 1.6.7
+## What's new in 1.6.8
 
 **Coming from 1.6.5?** The Windows installer and the Linux .deb take the place of 1.6.5, and NetherFlow can bring over
 your playlists, likes and settings. If you installed 1.6.5 for all users on Windows, or use a portable copy, remove the
 old one yourself. On Android it installs as a new app beside 1.6.5, not as an update of it.
 
-- **Quicker everywhere:** searches, songs, lyrics, music videos, podcasts and radio come up sooner, big imports take less
-  time, downloads no longer wait for slow lyrics or a stuck stream, and Play after opening the app carries on almost at
-  once. For some of this, NetherFlow gets a few things ready a moment before you press; the privacy policy says which
-- **A new opening:** threads of light wind into the record, then molten marble flows out round it
-- **Big libraries:** a list of thousands of songs opens and plays more smoothly, and adding a whole folder of songs or
-  syncing no longer holds the window up
-- **Listen together** passes Play, Pause and Next on sooner, and TVs show up in the cast list as soon as they answer
-- **Android TV and Google TV:** the new NetherFlow is on your TV too, worked by the remote. It takes its own file,
-  NetherFlow-1.6.7-android-tv.apk, and installs as a new app beside 1.6.5: liked songs, playlists, offline songs and
-  settings don't move over. It can't be played to from a phone or computer, has no camera QR scanner and doesn't check
-  for updates in the background. Needs Android 8 or newer; older TVs stay on 1.6.5
-- **Import:** the app says how many songs of a playlist are in, and how many the service no longer has. A big import
-  is quicker, with fewer requests to YouTube Music
-- **Import from more places:** ListenBrainz and Audius playlists, playlist files (CSV, M3U, PLS, XSPF, JSPF and
-  library XML), a list of songs you paste, and several links at once
-- **When YouTube turns your connection away**, the app waits, says why, and plays the song when it can. A long
-  Download all waits too, and goes on by itself instead of giving up on the rest
-- **Listen together from Discord (Windows and Linux):** if your Discord status already shows NetherFlow, its Listen on
-  NetherFlow button now also lets people ask to listen along. You choose: Accept or Reject. To get no requests, turn
-  off Settings › Listen together requests
-- **Lighter while idle**, and smaller updates on Windows from the next version on
-- **Fixed:** the lyrics on an Android lock screen and widget keep going while the screen is off, Wake up rings by your
-  own clock on Android and Linux, a song paused while it's being looked for stays paused, a download YouTube refuses at
-  first is tried again instead of failing, a song with a language in its title plays in full, not its 30-second preview,
-  on Windows the few songs YouTube has only as MP4 play instead of being skipped, podcasts with thousands of episodes
-  open, and after a podcast's episode the app no longer starts a random song
-- The terms and privacy policy changed, so you're asked to accept them again
+- **No more 30-second previews:** NetherFlow no longer plays one when it can't get a song. It looks in more places, and
+  takes another upload when the first won't open. When YouTube doesn't answer, or turns your connection away, it says so,
+  keeps trying for up to an hour and carries on by itself. A song it can't get is passed over, and after ten in a row
+  it stops
+- **The music goes on:** pressing Next before Autoplay has found its next song no longer stops the music, and Autoplay
+  keeps looking when it gets no answer. On Android, we've fixed ways the music could stop, while still shown as playing,
+  after you opened another app. A phone call or another player still pauses it
+- **Lyrics tags on Android:** songs in your lists and in Search say whether they have lyrics (Lyrics, Unsynced lyrics or No
+  lyrics), as on a computer
+- **Listen together:** a guest's app no longer skips a song for everyone when the one before it ends
+- **The sounds, on the player:** a headphones button opens 360 sound (Orbit, Wander, Comet, Ping-pong, Around, Wide and
+  Hall), Dream mode and the audio profiles. Before, they were only in the equalizer
+- **Opening animation:** turn it off in Settings to go straight to your music
+- **Tap the cover on Android** to go from the lyrics to the cover to the visualiser, and round again
+- **Neon, Disco, Marquee and Laser** lyrics glow softly again
+- **Timeline:** the look you pick shows on Home too, on Android phones and TVs
+- **New in 1.6.7, released 27 December:** quicker everywhere, a new opening, NetherFlow for Android TV and Google TV (in
+  its own file, NetherFlow-1.6.8-android-tv.apk), import from more places, and Listen together from Discord (Windows and
+  Linux)
 
 The full notes for this release and every earlier one are in the [changelog](CHANGELOG.md).
 
@@ -159,7 +151,7 @@ The full notes for this release and every earlier one are in the [changelog](CHA
   plays from your phone, so open it there first. Android Auto shows apps from outside Google Play once its *Unknown
   sources* developer setting is on
 - **Android TV and Google TV**: NetherFlow for the TV, worked by the remote, from its own file
-  (NetherFlow-1.6.7-android-tv.apk). A few phone features, such as Make a story, aren't on it.
+  (NetherFlow-1.6.8-android-tv.apk). A few phone features, such as Make a story, aren't on it.
   Needs Android 8 or newer; older TVs stay on version 1.6.5. It can't be played to from a phone or computer (version
   1.6.5 can)
 - **Updates**: the Windows and Android apps look for a newer release on GitHub and, when you choose to get it, download it

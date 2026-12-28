@@ -960,8 +960,8 @@ pub fn alts(title: &str, artist: &str, upload: &str) -> Vec<String> {
 /// wins whenever it fits as well (the database's lyrics then the guide to its words); line-timed lyrics from there only
 /// when the database has none. The database busy and something found elsewhere: shown, and asked again (retry). Lyrics
 /// in another language than the song's (`want`, as its names or its upload's say: a translation, another language's
-/// version of a film song): not its own. `playing`: the length of what plays (that upload is the clock; 0: not known —
-/// a 30-second preview); `dur`: the catalogue's.
+/// version of a film song): not its own. `playing`: the length of what plays (that upload is the clock; 0: not known);
+/// `dur`: the catalogue's.
 pub fn pick(lyr: &Found, w: Option<Timed>, artist: &str, dur: f64, playing: f64, alts: &[String], want: &str) -> Pick {
     let from = |f: &Found| Pick { raw: f.raw.clone(), dur: f.dur, kind: f.kind, src: f.src.clone(), instrumental: f.instrumental, unsure: f.unsure(), ..Default::default() };
     if lyr.instrumental {

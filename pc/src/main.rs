@@ -72,6 +72,7 @@ mod extreme;
 mod collab;
 mod sync;
 mod sing;
+mod sounds; // (the player's sound button: its small menu)
 mod race;
 #[cfg(windows)]
 mod frame;
@@ -448,8 +449,22 @@ fn graphics(o: &Opts) -> eframe::egui_wgpu::WgpuConfiguration {
 }
 
 const NO_OUT: &str = "◌ no sound output found";
+const OFFLINE: &str = "◌ waiting for the internet: it carries on when it's back";
 const OPENING: &str = "Opening your songs…";
 const BLOCKED: &str = if cfg!(target_os = "android") { "◌ something on this phone is blocking NetherFlow's own connection" } else { "◌ something on this PC is blocking NetherFlow's own connection" };
+
+// Why a song can't be had just now, and what's done about it in so many seconds: the status line's words
+fn waiting(why: &str, then: &str, secs: u32) -> String {
+    let what = match why {
+        uploads::REFUSED if phone::on() => "YouTube says wait", // (a phone's page is narrow)
+        uploads::REFUSED => "YouTube is slowing this connection down",
+        uploads::NONE => "not found",
+        "wouldn't play" => "it wouldn't play",
+        w if uploads::no_answer(w) => "no answer yet",
+        _ => "it wouldn't load",
+    };
+    format!("◌ {what}: {then} in {secs}{}", if phone::on() { "\u{a0}s" } else { " s" }) // (never its "s" on a line alone)
+}
 
 #[cfg_attr(target_os = "android", allow(dead_code))]
 fn main() -> eframe::Result {
@@ -627,6 +642,7 @@ pub enum Act {
     Repeat,
     Like,
     Mute,
+    Sounds, // (the sound button: sounds.rs)
     Vol(f32),
     Panel(Panel),
     Home(bool),
@@ -789,7 +805,6 @@ pub struct App {
     fs: Option<uploads::Ready>, // (the stream playing)
     tries: u32,   // (the song playing: its stream asked for afresh this many times)
     tried: f64,   // (the song playing: where it was when its stream was last asked for afresh; none yet: -inf)
-    full_of: String, // (the song whose full stream was the last given to the engine — not its preview)
     unsaid: String, // (the status line's words from before "no sound output found")
     trouble: u32, // (songs in a row that wouldn't play: back to 0 at a song's end or a press that starts one — not at its first sound, which a host that refuses the rest gives every song)
     // (each part's own memory, in its own file)
@@ -829,6 +844,7 @@ pub struct App {
     takeover: takeover::State,
     update: update::State, // (Settings › Update: update.rs)
     volm: volume::Volm, // (the small volume slider's menu: volume.rs)
+    sounds: sounds::Sounds, // (the sound button's menu: sounds.rs)
     kb: kbd::Kb, // (the keys: kbd.rs)
     sorts: serde_json::Map<String, Value>, // (the order chosen for each list: kept, as the page keeps it)
     opening: u64, // (song files opened: how many times — a pick counts too: open)
@@ -1124,6 +1140,59 @@ impl Kept {
 }
 
 impl App {
+    // The graphics card's part of the start, in two — and of a card opened anew, a phone's whose graphics fell over
+    // (android.rs). First: its errors written down, never a crash, before anything is made on it (crash.rs), and the
+    // backdrop's programs made on threads of their own while the rest starts — on DirectX each takes its time —, the
+    // background `first`'s among them
+    fn card_begin(rs: &eframe::egui_wgpu::RenderState, ctx: &egui::Context, first: usize) -> std::thread::JoinHandle<gfx::Gfx> {
+        crash::watch(&rs.device, &rs.adapter.get_info(), ctx.clone());
+        gfx::gone();
+        let (device, format, ctx) = (rs.device.clone(), rs.target_format, ctx.clone());
+        let soft = rs.adapter.get_info().device_type == eframe::egui_wgpu::wgpu::DeviceType::Cpu;
+        let job = std::thread::spawn(move || gfx::Gfx::new(&device, format, ctx, first, soft));
+        race::gpu(rs); // (Redline's race: its programs made on the same graphics card, as it loads — race.rs)
+        job
+    }
+    // … then those waited for, and the rest that's made on it (on the thread that draws: read_card_with is its own)
+    fn card_ready(rs: &eframe::egui_wgpu::RenderState, job: std::thread::JoinHandle<gfx::Gfx>) {
+        rs.renderer.write().callback_resources.insert(job.join().expect("the backdrop's programs"));
+        story::gpu(rs); // (a story's backdrop, drawn off the screen: story.rs)
+        perf::gpu(rs); // (the card's clock: the tests' frame costs, the built-in graphics' Background quality — perf.rs)
+        smooth::gpu(rs); // (what opens and closes, drawn as one layer: smooth.rs)
+        // (the letters' atlas is whole only on the card: what reads it reads it back — vendor/epaint texture_atlas.rs)
+        eframe::egui::epaint::read_card_with(rs.renderer.read().atlas_reader(&rs.device, &rs.queue));
+        tiles::gpu(rs); // (the folders' fronts: the scene, drawn for them — tiles.rs)
+        rs.renderer.write().callback_resources.insert(extreme::Gpu::new(rs.target_format)); // (Extreme lyrics' passes: made when they first show)
+    }
+    // The graphics card gone — a phone's: its device lost, or a fault in it (android.rs) —: all that was made on it let go,
+    // to be made on the next as it's shown (a picture missed here isn't drawn, no more). The song knows nothing of it
+    #[cfg(target_os = "android")]
+    fn forget(&mut self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        crash::CARDS.fetch_add(1, Relaxed);
+        std::thread::spawn(gfx::gone); // (not waited for: the card's driver may have hung with that in its hands)
+        intro::gone();
+        race::gone();
+        wall::gone();
+        smooth::gone();
+        story::gone();
+        tiles::gone();
+        letters::gone();
+        screen::gone();
+        crash::aside((std::mem::take(&mut self.covers), self.cover_bg.take(), std::mem::take(&mut self.icons), std::mem::take(&mut self.race)));
+        self.themes.gone();
+        if !self.qn.is_empty() {
+            self.q_start();
+        }
+        self.extreme_let_go();
+        self.ctx.data_mut(|d| {
+            d.remove_by_type::<((f32, f32, f32), egui::TextureHandle)>(); // (cover.rs: the record's grooves)
+            d.remove_by_type::<(f32, egui::TextureHandle)>(); // (ui.rs: the grooves)
+        });
+        egui::epaint::START_OVER.store(true, Relaxed); // (the letters' own picture, whole)
+        egui::epaint::read_card_with(|| None); // (till the next: card_ready)
+    }
+
     fn new(cc: &eframe::CreationContext, o: Opts) -> Self {
         let mut marks = std::mem::take(&mut *STEPS.lock().unwrap_or_else(|e| e.into_inner()));
         marks.push(("the device", epoch_ms())); // (the device, egui's own program, the window's surface)
@@ -1139,20 +1208,7 @@ impl App {
         cc.egui_ctx.add_font_provider(std::sync::Arc::new(crate::sysfonts::Faces));
         crate::extreme::mv::link_moved(&mut store); // (an old Your video's link: behind Extreme lyrics now)
         pages::opened(&mut store); // (one more open of the app, counted: home's hint shows on the first ten — pages.rs)
-        // (the backdrop's programs made on threads of their own while the rest starts — on DirectX each takes its time —
-        // the first background's among them; waited for at the end)
-        // (the card's errors written down, never a crash — before anything is made on it: crash.rs)
-        if let Some(rs) = &cc.wgpu_render_state {
-            crash::watch(&rs.device, &rs.adapter.get_info(), cc.egui_ctx.clone());
-        }
-        let gfx = cc.wgpu_render_state.as_ref().map(|rs| {
-            let (device, format, ctx, first) = (rs.device.clone(), rs.target_format, cc.egui_ctx.clone(), gfx::scene(themes::first_scene(&store)).unwrap_or(0));
-            let soft = rs.adapter.get_info().device_type == eframe::egui_wgpu::wgpu::DeviceType::Cpu;
-            std::thread::spawn(move || gfx::Gfx::new(&device, format, ctx, first, soft))
-        });
-        if let Some(rs) = cc.wgpu_render_state.as_ref() {
-            race::gpu(rs); // (Redline's race: its programs made on the same graphics card, as it loads — race.rs)
-        }
+        let gfx = cc.wgpu_render_state.as_ref().map(|rs| Self::card_begin(rs, &cc.egui_ctx, gfx::scene(themes::first_scene(&store)).unwrap_or(0)));
         dwrite::install(); // (each glyph drawn as Chromium draws the page's: dwrite.rs)
         fonts::emoji_start(&store.get("netherflow.emoji")); // (Settings › Emoji font: the one kept, put in use by install)
         fonts::install(&cc.egui_ctx, store.dir()); // (and the user's own fonts in the profile's fonts folder, if any)
@@ -1227,7 +1283,6 @@ impl App {
             fs: None,
             tries: 0,
             tried: f64::NEG_INFINITY,
-            full_of: String::new(),
             unsaid: String::new(),
             trouble: 0,
             sorts,
@@ -1338,6 +1393,7 @@ impl App {
             takeover: Default::default(),
             update: Default::default(),
             volm: Default::default(),
+            sounds: Default::default(),
             kb: Default::default(),
             did: 0,
             did_in: 0,
@@ -1352,23 +1408,16 @@ impl App {
         app.still = app.soft && app.bgq().still;
         marks.push(("the app", epoch_ms()));
         if let (Some(rs), Some(job)) = (cc.wgpu_render_state.as_ref(), gfx) {
-            rs.renderer.write().callback_resources.insert(job.join().expect("the backdrop's programs"));
-            story::gpu(rs); // (a story's backdrop, drawn off the screen: story.rs)
-            perf::gpu(rs); // (the card's clock: the tests' frame costs, the built-in graphics' Background quality — perf.rs)
-            smooth::gpu(rs); // (what opens and closes, drawn as one layer: smooth.rs)
-            // (the letters' atlas is whole only on the card: what reads it reads it back — vendor/epaint texture_atlas.rs)
-            eframe::egui::epaint::read_card_with(rs.renderer.read().atlas_reader(&rs.device, &rs.queue));
+            Self::card_ready(rs, job);
             if !settings::phone_card() {
                 cc.egui_ctx.add_plugin(gfx::Frosted); // (the panels' frost: what's under them, the app's own words too — gfx.rs)
             }
-            tiles::gpu(rs); // (the folders' fronts: the scene, drawn for them — tiles.rs)
-            rs.renderer.write().callback_resources.insert(extreme::Gpu::new(rs.target_format)); // (Extreme lyrics' passes: made when they first show)
         }
         if !app.o.threaded && !app.soft {
             desktop::Rest::start(&cc.egui_ctx); // (eframe's own frame rests when nothing moves, as Windows' does: desktop.rs)
         }
         if let Some(rs) = cc.wgpu_render_state.as_ref() {
-            intro::begin(rs, app.o.offscreen || app.o.demo, app.still); // (the intro, at every start — intro.rs)
+            intro::begin(rs, app.o.offscreen || app.o.demo, app.store.get(intro::KEY) == "Off"); // (the intro, at every start — intro.rs)
         }
         marks.push(("shaders waited for", epoch_ms()));
         app.apply_volume();
@@ -1420,13 +1469,15 @@ impl App {
     }
 
     // the tests' gpu:error (a buffer the card is asked for wrongly), gpu:scenes (every background but Smoke one this card
-    // can't make: gfx.rs), gpu:lost (the device gone, as a driver's reset leaves it) and panic
+    // can't make: gfx.rs), gpu:lost (the device gone, as a driver's reset leaves it) and panic; on a phone, gpu:panic and
+    // gpu:hang (a fault in the next picture's drawing, or no answer for 40 s: android.rs)
     fn force(&mut self, name: &str) -> Option<&'static str> {
         use eframe::egui_wgpu::wgpu;
         let rs = intro::RS.get();
         match name {
             "gpu:error" => {
-                let d = &rs?.device;
+                let rs = rs?;
+                let d = &rs.device;
                 let _ = d.create_buffer(&wgpu::BufferDescriptor { label: Some("forced"), size: 3, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::VERTEX, mapped_at_creation: false });
                 Some("forced")
             }
@@ -1436,6 +1487,11 @@ impl App {
             }
             "gpu:lost" => {
                 rs?.device.destroy();
+                Some("forced")
+            }
+            #[cfg(target_os = "android")]
+            "gpu:panic" | "gpu:hang" => {
+                android::TRY.store(1 + (name == "gpu:hang") as u32, std::sync::atomic::Ordering::Relaxed);
                 Some("forced")
             }
             "panic" => panic!("forced by the tests"),
@@ -1458,7 +1514,8 @@ impl App {
             let n = self.background();
             self.toast = Some((format!("{n} closed the app last time: Smoke for now"), self.t, self.t + 7.));
         }
-        if crash::LOST.swap(false, Relaxed) {
+        // (a phone's opens another by itself: android.rs)
+        if !cfg!(target_os = "android") && crash::LOST.swap(false, Relaxed) {
             self.note("graphics device lost -> start again".into());
             if crash::again() {
                 self.act(ctx, Act::Close); // (closed as ever: what's kept, kept)
@@ -1582,6 +1639,10 @@ impl App {
         self.resume = None;
         self.home = false;
         self.note(format!("play {} | {}", t.title, t.artist));
+        #[cfg(target_os = "android")]
+        if self.status == "● loading" && self.about_agreed() {
+            android::first(&t, at);
+        }
         if !t.id.starts_with("demo:") {
             self.lib.remember(&t);
             self.keep_lib();
@@ -1643,8 +1704,7 @@ impl App {
         });
     }
 
-    /// The song on the stage has no sound to play (the status line says why): not one loading, not one playing as a
-    /// full song or a preview.
+    /// The song on the stage has no sound to play (the status line says why): not one loading, nor one playing.
     pub fn stuck(&self) -> bool {
         self.status.contains("nothing playable") || self.status.starts_with("◇ offline") || self.status.starts_with('◌')
     }
@@ -1655,39 +1715,18 @@ impl App {
             return; // (another song since)
         }
         self.keep_pace(); // (with the visitor id the player's asked with)
-        // (a preview because the search failed: FlowStream's own words — "network: …", "shape: …" — the log's only; on
-        // screen, and in the lyrics' note, the page's for it)
-        let r = r.map(|mut r| {
-            if let Some(why) = r.preview.as_mut().filter(|w| w.contains(':') && w.as_str() != uploads::LATER) {
-                self.note(format!("preview why {why}"));
-                *why = "YouTube Music search failed".into();
-            }
-            r
-        });
         if let Ok(r) = &r {
             self.sync_for(&lyrics::off_upload(r));
         }
         match r {
-            // (part-way through a song whose full stream played, and only its 30 s preview found: never that in the full
-            // song's place — waited, tried again. A preview resumed, or reloaded part-way, plays as it did)
-            Ok(r) if at > 0. && r.preview.is_some() && self.pl.current.as_ref().is_some_and(|c| c.id == self.full_of) => {
-                self.trouble = self.trouble.max(1); // (radio.rs keeps the waits growing only while there's trouble)
-                self.wait_again(if r.preview.as_deref() == Some(uploads::LATER) { uploads::REFUSED } else { "wouldn't load" }, at);
-            }
-            // (its preview played already, and YouTube refuses it still: the full song waited for, not the preview again)
-            Ok(r) if r.preview.as_deref() == Some(uploads::LATER) && self.radio_waited() => self.song_failed(uploads::REFUSED),
             Ok(r) if self.casting() => self.cast_found(r, at), // (a TV plays the song: the stream is given to it — cast.rs)
             Ok(r) => {
-                self.full_of = self.pl.current.as_ref().filter(|_| r.preview.is_none()).map_or_else(String::new, |c| c.id.clone());
                 self.eng.play_src(0, &r.url, at);
                 if !self.playing {
                     self.eng.play(0, false); // (paused while it was looked for)
                 }
-                self.status = match &r.preview {
-                    Some(why) => format!("◇ {why} | 30s preview"),
-                    None => self.catalog_status(),
-                };
-                self.note(format!("stream {} | {} | itag {} | {} | {:.0} s | preview {}", self.pl.current.as_ref().map_or("-", |c| c.title.as_str()), r.vid, r.itag, r.mime, r.dur, r.preview.is_some()));
+                self.status = self.catalog_status();
+                self.note(format!("stream {} | {} | itag {} | {} | {:.0} s", self.pl.current.as_ref().map_or("-", |c| c.title.as_str()), r.vid, r.itag, r.mime, r.dur));
                 self.fs = Some(r);
                 self.apply_volume(); // (eq.rs: Levelled knows this song's level now)
             }
@@ -1695,15 +1734,14 @@ impl App {
         }
     }
 
-    // A song that won't play: the next one — the music carries on. A third in a row: it isn't the songs (the
-    // internet's down, YouTube's refusing this connection), so none more skipped: this one tried again by itself from
-    // where it was, in 10 s, 20 s, 40 s, then each minute (radio.rs keeps the wait), said so; Play or Next any time.
-    // YouTube refusing this connection and saying so: not one skipped — every song after it would be refused the same
-    // way, and the whole list ran through in seconds (1.6.6). This one's kept till it plays.
+    // A song that can't be had: waited for and tried again by itself from where it was, said so, or passed over — the music
+    // carries on (radio.rs: then_of). YouTube refusing this connection, or no answer at all (a weak line, a tunnel): kept, not
+    // one skipped — every song after it would go the same way, and the whole list ran through in seconds (1.6.6) — till it
+    // plays: whole, never a clip of it (28 Dec). Play or Next any time.
     fn song_failed(&mut self, why: &str) {
         let title = self.pl.current.as_ref().map_or(String::new(), |c| c.title.clone());
         self.note(format!("failed {title} | {why}")); // (why as it came, FlowStream's own words: the log only — on screen, the page's)
-        let at = self.clock().0;
+        let at = if self.pl.current.as_ref().is_some_and(|c| c.id.starts_with("rd:")) { 0. } else { self.clock().0 }; // (a live station starts at 0 each time)
         if self.stay(at) {
             return;
         }
@@ -1712,25 +1750,38 @@ impl App {
             return self.offline_wait(why == "offline");
         }
         // (something on this computer blocks the app's own connection to its door: every stream would fail, none skipped)
-        if why != "wouldn't play" && !stream::reachable(self.door) {
-            self.trouble = self.trouble.max(1);
-            self.wait_again(why, at);
-            self.status = BLOCKED.into();
-            return;
-        }
+        let shut = why != "wouldn't play" && !stream::reachable(self.door);
         if why == uploads::REFUSED {
             self.note_limited();
-            self.trouble = self.trouble.max(1);
-            return self.wait_again(why, at);
         }
-        self.trouble += 1;
-        if self.trouble < 3 && self.pl.has_next() {
+        let status = match self.radio_then(if shut { "network: the app's own door" } else { why }, at, shut) {
+            radio::Then::On(0) => return self.go_on(why),
+            radio::Then::Again(_) | radio::Then::Stop if shut => BLOCKED.into(),
+            radio::Then::Again(n) => waiting(why, "trying again", n),
+            radio::Then::On(n) => waiting(why, "on to the next", n),
+            // (and the stage: "No source", "nothing playable for this one" — screen.rs; an hour of YouTube limiting this
+            // connection, or of no answer: left to a press)
+            radio::Then::Stop if why == uploads::REFUSED => "◇ nothing playable for now | YouTube is limiting this connection: Play tries again".into(),
+            radio::Then::Stop if uploads::no_answer(why) => "◇ nothing playable for now | no answer yet: Play tries again".into(),
+            radio::Then::Stop if self.trouble >= radio::ROW => "◇ nothing playable for now | ten songs in a row wouldn't play: Play tries again".into(),
+            radio::Then::Stop => "◇ nothing playable".into(),
+        };
+        (self.playing, self.fs, self.status) = (false, None, status);
+        #[cfg(target_os = "android")]
+        android::waits(self.radio_waiting(), at, self.clock().1);
+    }
+
+    // On to the next song from one that can't be had — the list's last: to what Autoplay finds after it
+    fn go_on(&mut self, why: &str) {
+        let title = self.pl.current.as_ref().map_or(String::new(), |c| c.title.clone());
+        if self.pl.has_next() {
             // (the page's: a stream that stopped "wouldn't load", a file or a saved song that "wouldn't play" — its
             // songFailed; uploads that wouldn't open — its playTrack)
             self.say(if why == "wouldn't load" || why == "wouldn't play" { format!("{title} {why}: on to the next") } else { format!("Couldn't load {title}: on to the next") });
             return self.next(false);
         }
-        self.wait_again(why, at);
+        (self.playing, self.fs, self.status) = (false, None, "◇ nothing playable".into());
+        self.radio_ended();
     }
 
     // Paused while its sound was looked for, and it won't play (or paused while it's waited for: radio.rs's Stay): no other
@@ -1761,43 +1812,21 @@ impl App {
         }
     }
 
-    // none skipped: this song tried again by itself from `at` (radio.rs), said so
-    fn wait_again(&mut self, why: &str, at: f64) {
-        if self.stay(at) {
-            return;
-        }
-        self.playing = false;
-        self.fs = None;
-        if let Some(secs) = self.radio_again(why, at) {
-            let what = match why {
-                uploads::REFUSED if crate::phone::on() => "YouTube says wait", // (a phone's page is narrow)
-                uploads::REFUSED => "YouTube is slowing this connection down",
-                "wouldn't play" => "it wouldn't play",
-                _ => "it wouldn't load",
-            };
-            self.status = format!("◌ {what}: trying again in {secs}{}s", if crate::phone::on() { '\u{a0}' } else { ' ' }); // (never its "s" on a line alone)
-            #[cfg(target_os = "android")]
-            android::waits(true, at, self.clock().1);
-        } else {
-            self.status = "◇ nothing playable".into(); // (and the stage: "No source", "nothing playable for this one" — screen.rs)
-            #[cfg(target_os = "android")]
-            android::waits(false, at, self.clock().1);
-        }
-    }
-
     // No internet (index.html: waitOnline; `untried`: its playTrack's own look before a song's sound is asked for): a song
     // that stopped goes on to the next one in the list saved on this device; else it waits where it was, said so, and
     // carries on by itself when the connection's back (radio.rs)
     fn offline_wait(&mut self, untried: bool) {
-        if let Some(s) = self.saved_ahead().filter(|_| !untried).and_then(|i| self.pl.play_at(i)) {
+        // (a TV is given none of them: it waits where it is)
+        if let Some(s) = self.saved_ahead().filter(|_| !untried && !self.casting()).and_then(|i| self.pl.play_at(i)) {
             self.say(format!("Offline: on to {}, saved on this device", s.title));
             return self.start(s, 0.);
         }
         let at = self.clock().0;
         self.playing = false;
         self.fs = None;
-        self.status = if untried { "◇ offline | it plays when the internet's back" } else { "◌ waiting for the internet: it carries on when it's back" }.into();
+        self.status = if untried { "◇ offline | it plays when the internet's back" } else { OFFLINE }.into();
         self.radio_wait(at);
+        self.phone_waits(true);
     }
 
     // No internet, and a song come up by itself (Next, Previous, a song's end) isn't saved here: on to the next one in the
@@ -2020,6 +2049,8 @@ impl App {
                 let t = self.offline_skip(t);
                 self.start(t, 0.)
             }
+            // (Next pressed before Autoplay has found one: this song plays on till it has — radio.rs)
+            None if !ended && !self.pl.has_next() && self.carries() => self.radio_ended(),
             None => {
                 self.playing = false;
                 if ended {
@@ -2156,6 +2187,7 @@ impl App {
         let (was, same) = (self.load, matches!(a, Act::Toggle | Act::Set(..) | Act::Eq(_) | Act::Presets(_)));
         self.act_on(ctx, a);
         if self.load != was {
+            self.radio.since = None;
             self.trouble = 0; // (your own pick, Next or Previous: the count of songs that wouldn't play starts over)
             if !same {
                 self.opening_over(); // (a folder still being read doesn't take over from it — from Play, or another Quality, it does: open)
@@ -2167,7 +2199,11 @@ impl App {
         let Some(a) = self.cast_first(a) else { return }; // (a TV plays the song: Play, Pause and the timeline are its — cast.rs)
         let (t, d) = self.clock();
         match a {
-            Act::Phone(w) => self.phone_in(ctx, "do", &w),
+            Act::Phone(w) => {
+                let (kind, d) = w.split_once('>').unwrap_or(("do", &w)); // (phone:rows>…: a word of its screens that's no press)
+                self.phone_in(ctx, kind, d)
+            }
+            Act::Toggle if self.radio_held() => self.radio_ended(), // (paused as its next was waited for: waited for again)
             Act::Toggle => match (&self.pl.current, self.resume) {
                 // (nothing to play or carry on: Search, its box taking the keys — the page's toggle; Drive mode closed
                 // first, as it's drawn over everything — the page's Search a modal on top of it)
@@ -2176,8 +2212,8 @@ impl App {
                     self.act(ctx, Act::Open(View::Search));
                 }
                 (Some(c), Some(at)) => self.start(c.clone(), at),
-                // (a found song that didn't load: tried again)
-                (Some(c), None) if c.src.is_empty() && self.fs.is_none() && !self.playing && self.saved_file(c).is_none() => self.start(c.clone(), t),
+                // (a found song that didn't load, or a file that wouldn't play: tried again)
+                (Some(c), None) if !self.playing && self.fs.is_none() && (c.src.is_empty() && self.saved_file(c).is_none() || self.stuck() && self.radio.go.is_none()) => self.start(c.clone(), t),
                 (Some(_), None) => {
                     self.playing = !self.playing;
                     if self.playing && self.eng.p[0].ended {
@@ -2201,7 +2237,12 @@ impl App {
                     let b = self.offline_skip(b);
                     self.start(b, 0.)
                 }
-                None => self.seek(0.),
+                None => {
+                    if self.radio.go == Some(true) {
+                        self.radio.go = None; // (Next taken back, its song not found yet: this one from its start, not cut off)
+                    }
+                    self.seek(0.)
+                }
             },
             Act::Skip(by) => self.seek(t + by),
             Act::SeekTo(f) => match self.resume {
@@ -2491,10 +2532,12 @@ impl App {
                 }
             }
             Act::Mute => self.set_volume(self.vol, !self.muted),
+            Act::Sounds => self.sounds_press(),
             Act::Vol(v) => self.set_volume(v, false),
             Act::Panel(p) => {
                 self.panel = if self.panel == Some(p) { None } else { Some(p) };
                 self.scroll = 0.;
+                self.sounds.open = false;
             }
             Act::Home(on) => self.home = on,
             Act::Full if self.glide_press(ctx) => {
@@ -2653,6 +2696,7 @@ impl App {
             "repeat" => Act::Repeat,
             "like" => Act::Like,
             "mute" => Act::Mute,
+            "sound" => Act::Sounds,
             "vol" => Act::Vol(n as f32),
             "queue" => Act::Panel(Panel::Queue),
             "settings" => Act::Panel(Panel::Settings),
@@ -2866,7 +2910,7 @@ impl App {
     }
 
     fn parts_log(&self) -> Vec<String> {
-        [self.lyrics_log(), self.saved_log(), self.eq_log(), self.artist_log(), self.radio_log(), self.explore_log(), self.bridge_log(), self.about_log(), self.shows_log(), self.stats_log(), self.edges_log(), self.people_log(), self.cast_log(), self.island_log(), self.voice_log(), self.ahead_log(), self.fonts_log(), self.follow_log(), self.collab_log(), self.sync_log(), self.sing_log(), self.race_log(), self.story_log(), self.presets_log(), self.gallery_log(), self.pcfonts_log(), self.extreme_log(), self.themes_log(), self.trip_log(), self.newest_log(), self.takeover_log(), self.update_log(), perf::log(self.bgq().name), self.volume_log(), self.kbd_log(), settings::bars_log(self), intro::log(), self.folderpics_log(), self.own_log(), self.cover_log(), hrow::log(), self.warm_log()].concat()
+        [self.lyrics_log(), self.saved_log(), self.eq_log(), self.artist_log(), self.radio_log(), self.explore_log(), self.bridge_log(), self.about_log(), self.shows_log(), self.stats_log(), self.edges_log(), self.people_log(), self.cast_log(), self.island_log(), self.voice_log(), self.ahead_log(), self.fonts_log(), self.follow_log(), self.collab_log(), self.sync_log(), self.sing_log(), self.race_log(), self.story_log(), self.presets_log(), self.gallery_log(), self.pcfonts_log(), self.extreme_log(), self.themes_log(), self.trip_log(), self.newest_log(), self.takeover_log(), self.update_log(), perf::log(self.bgq().name), self.volume_log(), self.sounds_log(), self.kbd_log(), settings::bars_log(self), intro::log(), self.folderpics_log(), self.own_log(), self.cover_log(), hrow::log(), self.warm_log()].concat()
     }
 
     /// At rest (no frame drawn till one's asked for: Windows' own — frame.rs —, eframe's — desktop.rs): what changes by a clock asks for its
@@ -3023,22 +3067,16 @@ impl eframe::App for App {
         // what the engine said: a song ended, a media key, a song that wouldn't open
         for e in self.eng.poll() {
             match e {
-                engine::Ev::Ended(0) if self.mix_out() => {
-                    self.trouble = 0;
-                    self.mix_hand(); // (Smooth mix: the song going out ended as the mix hands over)
-                }
-                // (the preview of a song YouTube is holding back, over: its full one waited for, from its start — not the next)
-                engine::Ev::Ended(0) if self.fs.as_ref().is_some_and(|f| f.preview.as_deref() == Some(uploads::LATER)) => {
-                    self.note(format!("ended the preview of {}", self.pl.current.as_ref().map_or("-", |c| c.title.as_str())));
-                    self.trouble = self.trouble.max(1);
-                    self.wait_again(uploads::REFUSED, 0.);
-                }
+                engine::Ev::Ended(0) if self.mix_out() => self.mix_hand(), // (Smooth mix: the song going out ended as the mix hands over)
+                // (a live station has no end: its line broke off, and it's waited for — it went silent for good, Play dead)
+                engine::Ev::Ended(0) if self.pl.current.as_ref().is_some_and(|c| c.id.starts_with("rd:")) => self.song_failed("network: the station broke off"),
                 engine::Ev::Ended(0) => {
                     self.trouble = 0;
                     self.note(format!("ended {}", self.pl.current.as_ref().map_or("-", |c| c.title.as_str()))); // (the tests count them)
                     self.next(true);
                 }
                 engine::Ev::Playing(0) => {
+                    self.radio.since = None;
                     self.note(format!("sound {} {:.3}", epoch_ms(), self.t)); // (tools/measure.py: when a song was first heard, by the wall clock and the app's)
                 }
                 // a stream that wouldn't open, or stopped: its address asked for afresh, from there — and again each time it
@@ -3059,6 +3097,8 @@ impl eframe::App for App {
                         // (YouTube limiting this connection — its host's "too many requests", to it or to its start fetched
                         // ahead: kept, not skipped)
                         _ if !vid.is_empty() && (net::limited_playing() || stream::limited(&url)) => self.song_failed(uploads::REFUSED),
+                        // (its host silent or failing: the line, not the song — kept too)
+                        _ if stream::failing() => self.song_failed("network: its stream broke off"),
                         _ => self.song_failed("wouldn't load"), // (the page's word for it: playerError's songFailed)
                     }
                 }
@@ -3106,10 +3146,6 @@ impl eframe::App for App {
                 Msg::Island(m) => self.island_msg(m),
                 Msg::Gallery(m) => self.gallery_msg(m),
                 Msg::Voice(m) => self.voice_msg(m),
-                // (its preview paused, the full song there now: paused at its start, never started by itself — ahead.rs's Later)
-                Msg::Ahead(ahead::Msg::Later(n, _, Ok(true))) if n == self.load && !self.playing && !self.radio_waiting() => {
-                    self.stay(0.);
-                }
                 Msg::Ahead(m) => self.ahead_msg(m),
                 Msg::Follow(m) => self.follow_msg(m),
                 Msg::Collab(m) => self.collab_msg(m),

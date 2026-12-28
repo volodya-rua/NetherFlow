@@ -163,6 +163,15 @@ pub struct State {
     room: f32,                 // (the round timer's room in the header, this frame)
 }
 
+#[cfg(target_os = "android")]
+impl State {
+    /// The graphics card gone (main.rs, forget): the pictures made for it.
+    pub fn gone(&mut self) {
+        (self.cards, self.agent) = Default::default();
+        *look::TILES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 /// The extras' state (the page's banner, sfx, rev): what each theme's file keeps from frame to frame — afresh for each
 /// song and each theme put on.
 #[derive(Default)]

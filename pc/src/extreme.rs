@@ -801,19 +801,23 @@ impl App {
         let _ = (back, id); // ponytail: the island's cover reader is Windows' and Linux's only: plain letters elsewhere, for now
     }
 
+    /// Off: what they kept — the fonts' words, the atlas' pixels, the emoji, the cover — let go, and the graphics card's
+    /// textures; on again, made afresh as the first time. (So too when that card is gone: main.rs, forget)
+    pub fn extreme_let_go(&mut self) {
+        let e = &mut self.extreme;
+        *e = State { mv: std::mem::take(&mut e.mv), at: None, sheets: e.sheets, cover_in: e.cover_in.clone(), ..State::default() };
+        raster::let_go();
+        gpu::Gpu::let_go();
+        trim();
+    }
+
     /// A frame of Extreme lyrics (screen.rs, once everything else is drawn), into their place under it.
     pub fn extreme_over(&mut self, c: &Cx) {
         let Some(slot) = self.extreme.at.take() else { return };
         self.extreme.shown = std::mem::take(&mut self.extreme.seen);
         self.mv_frame(c);
         if !self.extreme_on() && std::mem::take(&mut self.extreme.held) {
-            // (off: what they kept — the fonts' words, the atlas' pixels, the emoji, the cover — let go, and the graphics card's
-            // textures; on again, made afresh as the first time)
-            let e = &mut self.extreme;
-            *e = State { mv: std::mem::take(&mut e.mv), at: None, sheets: e.sheets, cover_in: e.cover_in.clone(), ..State::default() };
-            raster::let_go();
-            gpu::Gpu::let_go();
-            trim();
+            self.extreme_let_go();
         }
         if !self.extreme.shown || std::mem::take(&mut self.extreme.bare) {
             return; // (a song with no timed words: its music video alone — extreme_bare)

@@ -246,6 +246,34 @@ impl Timeline {
         dice(&mut self.seed)
     }
 
+    /// `draw` — or, `still` (App::line_still), its shapes kept, drawn afresh only when it would look different: drawn each
+    /// frame, its idle wave (Fuse's sparks, Ribbon's sway) kept the window drawing with nothing else moving, and a phone's
+    /// home awake.
+    pub fn show(&mut self, p: &Painter, th: &Th, style: &str, still: bool, n: Now) {
+        use crate::smooth;
+        use eframe::egui;
+        let key = still.then(|| smooth::key(&(n.frac, n.r, p.clip_rect(), p.opacity(), th.a, th.b, th.ink, style, n.dur, n.id, n.art.map(|a| (a, smooth::seen(a.0))), n.parts)));
+        let (ctx, kept, layer) = (p.ctx().clone(), egui::Id::unique("timeline-still"), p.layer_id());
+        type Kept = (u64, Vec<egui::epaint::ClippedShape>);
+        match key.zip(ctx.data(|m| m.get_temp::<Kept>(kept))).filter(|(k, c)| c.0 == *k) {
+            Some((_, (_, shapes))) => ctx.graphics_mut(|g| {
+                let l = g.entry(layer);
+                for s in shapes {
+                    l.add(s.clip_rect, s.shape);
+                }
+            }),
+            None => {
+                let from = ctx.graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0));
+                self.draw(p, th, style, n);
+                let shapes = key.map(|k| (k, ctx.graphics(|g| g.get(layer).map_or(Vec::new(), |l| l.all_entries().skip(from).cloned().collect()))));
+                ctx.data_mut(|m| match shapes {
+                    Some(s) => drop(m.insert_temp::<Kept>(kept, s)),
+                    None => m.remove::<Kept>(kept),
+                });
+            }
+        }
+    }
+
     pub fn draw(&mut self, p: &Painter, th: &Th, style: &str, n: Now) {
         // (the page's canvas: nothing of it outside its own box — but Fuse's sparks, flying up over the stage: free)
         let (free, p) = (p, &p.with_clip_rect(n.r.intersect(p.clip_rect())));
@@ -603,8 +631,9 @@ impl Timeline {
                         p.circle_filled(at(s[0], s[1]), s[2] * 0.65, th.ink(0.28));
                     }
                 }
-                let rr = 3. + kick * 2.5; // (the head: a plain bright star — no glow, no rays: the user's word, 15 Dec)
-                bar(p, sq(px, hy, rr * 0.75), rr * 0.75, ink, None);
+                // (the head: a plain bright star — no glow, no rays: the user's word, 15 Dec —, whole at the bar's ends too)
+                let rr = 3. + kick * 2.5;
+                bar(free, sq(px, hy, rr * 0.75), rr * 0.75, ink, None);
             }
             // a burning fuse: the braided cord ahead; the playhead its spark, spitting sparks (more on the beat); behind it
             // the burnt part, glowing hot near the spark and cooling to ash

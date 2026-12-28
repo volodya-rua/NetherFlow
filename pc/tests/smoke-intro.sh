@@ -28,6 +28,14 @@ grep -q "skipped true" "$T/log" && { echo "FAILED: I skipped the intro instead o
 # less motion asked for: the calm one, gone in a second and a half
 NET="$NET0 --profile $T/pm --less-motion --intro"
 go "look,look,look,look,look,look,look,look" 4.6 'intro on | skipped false | calm true' 'intro off | skipped false'
+# Settings › Opening animation Off (a listener's word, 28 Dec): the next start goes straight to home, I still plays it; On
+# again: played
+NET="$NET0 --profile $T/po"
+go "set:Opening animation=Off,look" 2
+NET="$NET0 --intro-first --profile $T/po"
+go "look,look,key:I,look,set:Opening animation=On,look" 3.5 'intro on | skipped false'
+grep -m1 "^   intro " "$T/log" | grep -q "intro off | skipped false" || { echo "FAILED, run $n: Opening animation Off, and the start's film played"; grep "^do \|intro" "$T/log"; exit 1; }
+go "look" 1.5 'intro on | skipped false'
 # by day or by night as asked (without either, by this computer's clock), the calm one too: said in its line
 NET="$NET0 --profile $T/pd --intro --intro-day"
 go "look,look" 2 'intro on | skipped false | calm false' '| day true'

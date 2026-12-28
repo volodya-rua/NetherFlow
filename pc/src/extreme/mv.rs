@@ -1039,7 +1039,8 @@ impl Gpu {
     // its planes given back (the pipeline stays: small, slow to make) once it's been off and faded
     fn let_go() {
         let Some(rs) = crate::intro::RS.get() else { return };
-        if let Some(m) = rs.renderer.write().callback_resources.get_mut::<Gpu>().and_then(|g| g.m.as_mut()) {
+        let mut r = rs.renderer.write();
+        if let Some(m) = r.callback_resources.get_mut::<Gpu>().and_then(|g| g.m.as_mut()) {
             (m.sets, m.group, m.cur) = ([None, None], None, 0);
         }
     }

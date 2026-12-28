@@ -310,7 +310,7 @@ fn classic(s: &Stage, d: &Deck) {
             // as blurred as Word entrance says, its time kept)
             let e = bez(0.2, 0.9, 0.3, 1., (s.since - i as f32 * 0.018) / 0.4);
             let at = pos2(x, cur + r as f32 * lh * px + base - baseline(&g) + (1. - e) * 0.306 * px * kn.rise);
-            soft(&faded(p, e), 4. * (1. - e) * kn.rise, |q, off| word(q, &g, big.as_ref(), at + off, if em { 1.12 * px } else { px }, prog, now, colors, fade(th.a, 0.55)));
+            soft(&faded(p, e), 4. * (1. - e) * kn.rise, |q, off| word(q, &g, big.as_ref(), at + off, if em { 1.12 * px } else { px }, prog, now, colors, th.a));
             x += g.size().x + gap * px;
         }
     }
@@ -325,9 +325,10 @@ fn classic(s: &Stage, d: &Deck) {
 
 // A word of the sung line at `at`: lit up to where it's sung (prog — a soft edge sweeping across it, as the page's
 // gradient over the word's box, padded .14em at its sides), the one being sung (now, eased) a little larger and lifted,
-// glowing in the accent. em: its size; big: the word laid out at its sung size, drawn as it is (still at it).
+// glowing in the accent `a`. em: its size; big: the word laid out at its sung size, drawn as it is (still at it).
 #[allow(clippy::too_many_arguments)]
-fn word(p: &Painter, g: &Arc<Galley>, big: Option<&Arc<Galley>>, at: Pos2, em: f32, prog: f32, now: f32, (lit, dim): (Color32, Color32), glow: Color32) {
+fn word(p: &Painter, g: &Arc<Galley>, big: Option<&Arc<Galley>>, at: Pos2, em: f32, prog: f32, now: f32, (lit, dim): (Color32, Color32), a: Color32) {
+    let glow = fade(a, 0.55);
     let r = Rect::from_min_size(at, g.size());
     let c = r.center().to_vec2();
     let k = lk(); // (Customize › Lyrics: how far it lifts, its glow, its sweep's edge)
@@ -343,14 +344,7 @@ fn word(p: &Painter, g: &Arc<Galley>, big: Option<&Arc<Galley>>, at: Pos2, em: f
         }
         s
     };
-    // (a lit pair's — Neon, Disco, Marquee, Laser: lit tubes —: every word glows a little, the page's .1em of the accent)
     let soft = crate::smooth::software(); // (software graphics: no glow copies, the colour change in fewer steps)
-    if crate::fonts::now().glow && !soft && k.glow > 0. {
-        for j in 0..8 {
-            let a = j as f32 * TAU / 8.;
-            p.add(shape(fade(glow, 0.12 * k.glow), vec2(a.cos(), a.sin()) * 0.04 * em));
-        }
-    }
     // (lit up to a, dim from b — the edge between: 18 % of the box, as Sweep edge has it)
     let clip = p.clip_rect();
     let pad = crate::fonts::pad(); // (a script face's .32em: room for its swashes)
@@ -363,6 +357,18 @@ fn word(p: &Painter, g: &Arc<Galley>, big: Option<&Arc<Galley>>, at: Pos2, em: f
         let (a, b) = k.sweep(prog);
         (x(a), x(b))
     };
+    // (a lit pair's — Neon, Disco, Marquee, Laser: lit tubes —: every word alight, the page's .1em of the accent, as strong
+    // as its ink there; the one being sung full, and a wide one round it, the page's .4em, in place of the glow below)
+    if crate::fonts::now().glow && k.glow > 0. {
+        // (not begun, or over: all of it — its edge then is the window's, and none wide)
+        let dimmed = |x: f32| if prog <= 0. { 1. } else if prog >= 1. { 0. } else { ((c.x + (at.x + x - c.x) * sc - xa) / (xb - xa)).clamp(0., 1.) };
+        let ink = |x: f32| (lit.a() as f32 + (dim.a() as f32 - lit.a() as f32) * dimmed(x)) / 255.;
+        let (at, on) = (|q: Pos2| tf * (at + q.to_vec2()), now.clamp(0., 1.));
+        if on > 0. {
+            crate::letters::lit(p, g, true, &at, &|x| fade(a, super::anim::WIDE * on * k.glow * ink(x)));
+        }
+        crate::letters::lit(p, g, false, &at, &|x| fade(a, (0.7 + 0.3 * on) * k.glow * ink(x)));
+    }
     // (its glow: the page's drop-shadow, a blur .22em wide of the accent at 55 % — copies of the word in four rings of
     // sixteen round it, the nearer the stronger, each so faint they melt into one haze: eight copies at two
     // distances showed as outlines round big letters, the word looking smudged. Under what's still to be sung, a fifth
@@ -374,7 +380,7 @@ fn word(p: &Painter, g: &Arc<Galley>, big: Option<&Arc<Galley>>, at: Pos2, em: f
     // (Lyrics glow: Soft half as strong — every other copy, each as strong as Full's: a copy's own strength halved was
     // rounded away in 8-bit colour but for the accent's blue, the haze turning blue —, Off none)
     let gk = k.glow;
-    if now > 0.02 && !soft && gk > 0. {
+    if now > 0.02 && !soft && gk > 0. && !crate::fonts::now().glow {
         let glow_in = |a: f32, b: f32, k: f32| {
             if b <= a {
                 return;
@@ -822,7 +828,7 @@ pub fn sheet(ui: &egui::Ui, s: &Stage, lines: &[&str], head: &str, frac: Option<
 /// A message on the stage (the page's .count over its big .msg): what's being done, or why there are no words.
 pub fn message(s: &Stage, big: &str, small: &str) {
     let (p, th, vw, vh) = (&s.p, s.th, s.win.x, s.win.y);
-    let sz = (0.15 * vw).clamp(40., 240.);
+    let sz = (0.15 * vw).clamp(40., 240.).min(100. * s.room.width() / txt(big, 100., Fam::Lyr(0), th.a).ls(0.005).up().width(p)); // (never past its room: Side by side's half)
     let x = s.room.left();
     let y = s.room.center().y - (14. + 0.024 * vh + 0.88 * sz) * 0.5;
     p.hline(x..=x + 34., y + 7., Stroke::new(1., th.a));
@@ -849,6 +855,9 @@ pub fn cover_line(p: &Painter, th: Th, at: Pos2, tw: f32, max: f32, wide: bool, 
     let widest = line.split_whitespace().map(|x| txt(x, 100., Fam::Lyr(0), th.a).ls(0.02).up().width(p)).fold(0f32, f32::max) / 100.;
     let px = fit(max, tw, 2.45 * max, 1., |px| widest * px, |px| lay(px).galley(p).size().y);
     let g = lay(px).galley(p);
+    if crate::fonts::now().glow {
+        crate::letters::lit(p, &g, false, &|q| at + q.to_vec2(), &|_| fade(th.a, 0.7)); // (a lit pair's own: Neon's)
+    }
     // (its glow: the page's text-shadow, 24 px of the accent at 45 % — a wide, faint haze)
     for (r, k) in [(6., 0.022), (12., 0.016), (18., 0.01)].into_iter().filter(|_| !crate::smooth::software()) {
         for j in 0..12 {

@@ -1163,7 +1163,7 @@ impl App {
         let mut t: Vec<((usize, usize), Track)> = base.into_iter().enumerate().map(|(i, x)| ((i + 1, 0), x)).collect();
         for (j, (((x, k), (_, mine, _)), put)) in out.into_iter().zip(rows).zip(puts).enumerate() {
             all += usize::from(put != Put::Out);
-            if put == Put::Out || matches!(put, Put::Was(i) if !pending(&t[i].1) || self.saved_file(&t[i].1).is_some()) {
+            if put == Put::Out || matches!(put, Put::Was(i) if !pending(&t[i].1) || self.saved_here(&t[i].1)) {
                 continue;
             }
             let m = x.unwrap_or_else(|| own.get_or_insert_with(|| Own::of(&self.lib)).or(&k, mine));
@@ -1357,7 +1357,7 @@ impl App {
             if !m.yt.is_empty() {
                 uploads::keep(&id, Yt { id: m.yt.clone(), dur: m.dur, ..Default::default() });
             }
-            if self.saved_file(&Track { id: id.clone(), ..Default::default() }).is_none() {
+            if !self.saved_here(&Track { id: id.clone(), ..Default::default() }) {
                 put.insert(id, m);
             }
         }
@@ -1391,7 +1391,7 @@ impl App {
 
     // a song still waiting for its cover (the page's prepWaits)
     fn prep_waits(&self, t: &Track, miss: &HashSet<String>) -> bool {
-        pending(t) && t.art.is_empty() && !miss.contains(&t.id) && !self.bridge.nocover.contains(&t.id) && self.saved_file(t).is_none()
+        pending(t) && t.art.is_empty() && !miss.contains(&t.id) && !self.bridge.nocover.contains(&t.id) && !self.saved_here(t)
     }
 
     // a song YouTube Music had nothing for (cover: Apple had no cover of it): kept, so it isn't asked for again

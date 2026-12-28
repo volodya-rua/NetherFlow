@@ -3,6 +3,20 @@ use super::super::super::*;
 use crate::eq::{self, LABELS, PRESETS, ROWS};
 
 impl App {
+    /// The player's sound button's own small panel, by it: the few rows changed from song to song (sounds.rs), and the way
+    /// to the rest.
+    pub(in crate::phone) fn sounds_sheet(&mut self) -> Value {
+        let on = self.sounds_on();
+        let mut b: Vec<Value> = ROWS
+            .iter()
+            .filter(|r| crate::sounds::HAS.contains(&r.0))
+            .map(|r| json!({ "k": "choice", "t": r.0, "s": if r.0 == "360 sound" { "On headphones." } else { "" }, "cur": self.eq_choice(r.0), "opts": r.1, "do": format!("eqset:{}", r.0) }))
+            .collect();
+        b.sort_by_key(|v| crate::sounds::HAS.iter().position(|h| v["t"] == **h));
+        b.push(json!({ "k": "rows", "items": [{ "icon": "EQ", "t": "All of the sound", "do": "sound:all" }] }));
+        json!({ "key": "sound", "by": true, "t": "Sound", "s": if on.is_empty() { crate::phone::or_tv("Tap one to hear it", "Choose one to hear it") } else { &on }, "blocks": b })
+    }
+
     pub(super) fn eq_sheet(&mut self) -> Value {
         let mut b = vec![title("Presets and bands")];
         let now = self.quality_now();
@@ -122,7 +136,7 @@ impl App {
                 }
             }
         }
-        json!({ "key": "eq", "t": "Equalizer", "full": true, "tabs": true, "find": "Find a preset or band", "blocks": b })
+        json!({ "key": "eq", "t": "Equalizer", "full": true, "tabs": true, "find": "Find a preset or band", "at": self.phone.group, "blocks": b })
     }
 
     // a preset's own menu (held), under the presets: its name, then yours' Rename, Move earlier, Move later, Share as a

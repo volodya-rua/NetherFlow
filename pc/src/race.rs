@@ -73,15 +73,22 @@ fn forced() -> Option<&'static str> {
     KEYS.iter().copied().find(|k| FLAG.get().is_some_and(|f| f == k))
 }
 
-static GPU: OnceLock<(wgpu::Device, wgpu::Queue)> = OnceLock::new();
+pub(crate) static GPU: crate::crash::Of<(wgpu::Device, wgpu::Queue)> = crate::crash::Of::new();
 /// The graphics card the window draws with (main.rs, as the app starts): the race's programs and pictures are made on it.
 pub fn gpu(rs: &egui_wgpu::RenderState) {
-    let _ = GPU.set((rs.device.clone(), rs.queue.clone()));
+    GPU.set((rs.device.clone(), rs.queue.clone()));
 }
 
 // (a frame of the race for the backdrop to draw: made with the screen, drawn as the backdrop is — paint)
 type Job = (Arc<Ready>, Arc<Live>, gpu::Scene);
 static DRAW: Mutex<Option<Job>> = Mutex::new(None);
+
+/// The graphics card gone (main.rs, forget): a frame made for it and not drawn yet goes with it.
+#[cfg(target_os = "android")]
+pub fn gone() {
+    GPU.clear();
+    crate::crash::aside(DRAW.lock().unwrap_or_else(|e| e.into_inner()).take());
+}
 
 /// gfx.rs's door: the race's frame, when there's one, drawn into the backdrop's picture over what's there.
 pub fn paint(enc: &mut wgpu::CommandEncoder, out: &wgpu::TextureView) {
@@ -220,7 +227,7 @@ fn load(tx: mpsc::Sender<Load>, ctx: egui::Context, pal: [[f32; 4]; 2]) {
         let _ = tx.send(m);
         ctx.request_repaint();
     };
-    let Some((dev, q)) = GPU.get().cloned() else { return say(Load::Failed("no graphics card to draw it on".into())) };
+    let Some((dev, q)) = GPU.get().map(|g| (*g).clone()) else { return say(Load::Failed("no graphics card to draw it on".into())) };
     let gpu = gpu::Gpu::new(dev, q);
     let list: Vec<serde_json::Value> = serde_json::from_slice(CARS).unwrap_or_default();
     let (mut cars, mut specs, mut errors) = (Vec::new(), Vec::new(), Vec::new());

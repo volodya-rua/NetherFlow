@@ -241,6 +241,7 @@ struct Shared {
     quiet: AtomicBool, // (the last buffer silent: every fade, echo and tail over)
     still: AtomicBool, // (at rest: the graph not run)
     away: AtomicBool,  // (the app out of sight: full)
+    ran: AtomicU32,    // (how often the output has asked for sound: Pulse)
 }
 
 // How the telling loop goes while something plays: every 16 ms, the spectrum made each time — or, the app out of sight,
@@ -282,6 +283,45 @@ impl Rest {
         let on = !busy && (self.on || quiet && now.saturating_duration_since(self.since) >= self.after);
         let was = std::mem::replace(&mut self.on, on);
         (was != on).then_some(on)
+    }
+}
+
+// An output that asks for no sound though a song plays: a phone can leave an app's standing with another app on the screen
+// — no error, its writes just wait —, and what makes the sound may have fallen over; the song then said it played, for
+// ever, unheard. After `limit` of it (3 s; each time for nothing twice as long, a minute at the most, till it has run for
+// ten) it's opened again. Its own looks counted, a tenth of a second at the most each: an app Android has frozen whole
+// isn't one
+#[cfg(any(target_os = "android", test))]
+struct Pulse {
+    ran: u32,
+    last: Instant,
+    still: f64,
+    well: f64,
+    limit: f64,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl Pulse {
+    fn new(now: Instant) -> Self {
+        Pulse { ran: 0, last: now, still: 0., well: 0., limit: 3. }
+    }
+    // (on: a song plays and there's an output; ran: how often it has asked)
+    fn stuck(&mut self, now: Instant, on: bool, ran: u32) -> bool {
+        let dt = now.saturating_duration_since(std::mem::replace(&mut self.last, now)).as_secs_f64().min(0.1);
+        if !on || ran != self.ran {
+            self.well += if on { self.still + dt } else { 0. };
+            (self.ran, self.still) = (ran, 0.);
+            if self.well >= 10. {
+                self.limit = 3.;
+            }
+            return false;
+        }
+        self.still += dt;
+        if self.still < self.limit {
+            return false;
+        }
+        (self.still, self.well, self.limit) = (0., 0., (self.limit * 2.).min(60.));
+        true
     }
 }
 
@@ -1045,6 +1085,7 @@ fn graph(sh: Arc<Shared>, rate: u32, ch: usize) -> impl FnMut(&mut [f32]) + Send
     let rel = 1. / (0.3 * fs as f32);
     let silent = std::env::var_os("NETHERFLOW_SOUND_MUTE").is_some(); // (the tests: everything done, nothing heard)
     move |out: &mut [f32]| {
+        sh.ran.fetch_add(1, Relaxed);
         if sh.still.load(Relaxed) {
             return out.fill(0.); // (at rest, on an output that isn't stopped)
         }
@@ -1883,6 +1924,7 @@ impl Shared {
             quiet: AtomicBool::new(false),
             still: AtomicBool::new(false),
             away: AtomicBool::new(false),
+            ran: AtomicU32::new(0),
         }
     }
 }
@@ -1975,6 +2017,8 @@ fn engine(sh: Arc<Shared>, lines: mpsc::Receiver<String>, out: &mut dyn Write) {
     let mut hex = String::with_capacity(dsp::FFT);
     const HX: &[u8; 16] = b"0123456789abcdef";
     let (mut rest, mut stopped, mut world, mut lap, mut unseen) = (Rest::new(), false, (0, false), Instant::now(), false);
+    #[cfg(target_os = "android")]
+    let mut pulse = Pulse::new(Instant::now());
     while !quit.load(Relaxed) {
         // a look every 16 ms while something plays (out of sight every 50: full); with nothing playing every 100 ms — the
         // output at rest, once a second —, or at once when told or a player has something to say. `tick` counts 16 ms
@@ -2026,7 +2070,12 @@ fn engine(sh: Arc<Shared>, lines: mpsc::Receiver<String>, out: &mut dyn Write) {
         let moved = due(60) && sh.dev.lock().unwrap().is_empty() && stream.as_ref().is_some_and(|s| cpal::default_host().default_output_device().and_then(|d| d.name().ok()).is_some_and(|n| n != s.1));
         #[cfg(not(windows))]
         let moved = false; // (ALSA's default follows the desktop's pick by itself)
-        if broken.swap(false, Relaxed) || sh.reopen.swap(false, Relaxed) || moved || (stream.is_none() && (due(60) || wake)) {
+        // (a phone's that stands still: left where it is, and another opened)
+        #[cfg(target_os = "android")]
+        let stuck = pulse.stuck(Instant::now(), playing() && !rest.on && stream.is_some(), sh.ran.load(Relaxed)) && stream.as_mut().map(|s| s.0.leave()).is_some();
+        #[cfg(not(target_os = "android"))]
+        let stuck = false;
+        if broken.swap(false, Relaxed) || sh.reopen.swap(false, Relaxed) || moved || stuck || (stream.is_none() && (due(60) || wake)) {
             (rest, stopped) = (Rest::new(), false);
             sh.still.store(false, Relaxed);
             drop(stream.take());
@@ -2041,7 +2090,7 @@ fn engine(sh: Arc<Shared>, lines: mpsc::Receiver<String>, out: &mut dyn Write) {
                     }
                 }
             }
-            let _ = writeln!(out, "{}", json!({ "ev": "out", "rate": sh.rate.load(Relaxed), "ok": stream.is_some(), "dev": stream.as_ref().map(|s| s.1.clone()) }));
+            let _ = writeln!(out, "{}", json!({ "ev": "out", "rate": sh.rate.load(Relaxed), "ok": stream.is_some(), "dev": stream.as_ref().map(|s| s.1.clone()), "stuck": stuck }));
         }
         while let Ok(m) = events.try_recv() {
             if !m.is_empty() {
@@ -2253,6 +2302,36 @@ mod tests {
         assert_eq!(turn(500, false, true), None, "said once");
         assert_eq!(turn(501, true, true), Some(false), "Play: at once");
         assert_eq!(turn(502, false, true), None);
+    }
+
+    // an output that asks for nothing while a song plays is opened again after 3 s, then 6, 12…, 3 once more when it has run
+    // for ten; never one that asks (however seldom), nor while nothing plays, nor for an app that was frozen whole
+    #[test]
+    fn an_output_that_stands_still_is_opened_again() {
+        let t = Instant::now();
+        let (mut p, mut ms, mut ran) = (Pulse::new(t), 0u64, 1);
+        // (looks every 50 ms for `secs`: how long till it's said to be stuck)
+        let mut look = |secs: f64, on: bool, asks: bool| {
+            for k in 1..=(secs * 20.) as u32 {
+                ms += 50;
+                ran += u32::from(asks && k % 4 == 0);
+                if p.stuck(t + Duration::from_millis(ms), on, ran) {
+                    return Some(k as f64 / 20.);
+                }
+            }
+            None
+        };
+        assert_eq!(look(30., true, true), None, "it asks");
+        assert_eq!(look(30., false, false), None, "nothing plays");
+        let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 0.2);
+        assert!(near(look(30., true, false), 3.));
+        assert!(near(look(30., true, false), 6.), "for nothing: twice as long");
+        assert_eq!(look(5., true, true), None);
+        assert!(near(look(30., true, false), 12.), "not ten seconds well yet");
+        assert_eq!(look(11., true, true), None);
+        assert!(near(look(30., true, false), 3.));
+        let mut p = Pulse::new(t);
+        assert!(!p.stuck(t, true, 1) && !p.stuck(t + Duration::from_secs(600), true, 1), "frozen for ten minutes");
     }
 
     // the app out of sight: the spectrum and the 60 looks a second left out — but for Feel the bass, a pause's fade and a

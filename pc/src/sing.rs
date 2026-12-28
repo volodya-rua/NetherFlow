@@ -263,7 +263,6 @@ impl App {
             && self.resume.is_none()
             && !self.status.starts_with('●')
             && !self.stuck() // (its sound in the engine's player: not still being found, nor none)
-            && self.fs.as_ref().map_or(true, |r| r.preview.is_none()) // (not the catalogue's 30-second preview)
             && !self.casting()
     }
 

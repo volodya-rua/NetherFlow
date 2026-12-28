@@ -13,8 +13,8 @@
 // for it, before the terms are accepted (may_ahead). Legal's conditions, 27 Dec.
 // Its best stream's first 256 KB come with it (Instant start: stream.rs), so it starts the moment it's played; and a
 // song whose start is kept from before, its upload known, starts from that while its address is found.
-// And while YouTube limits the connection, a song played is its preview now, and its full song later: looked for every
-// 9 s, played from its start when it comes (index.html: fullLater).
+// While YouTube limits the connection a song pressed waits, and is tried again by itself (main.rs: song_failed; radio.rs):
+// never its 30-second preview meanwhile (the user's word, 28 Dec).
 // Audius (index.html: audiusFor): the artist's own upload of a song there, at 320 kbps, plays it — looked for alongside
 // YouTube as a song loads (uploads::resolve) and for the next song ahead; only theirs, on their own verified account, by
 // the song's very name, at its album recording's length, never a remix or a live take; through the app's door, its file
@@ -41,18 +41,6 @@ pub enum Act {
 pub enum Msg {
     /// A song looked up ahead (which lookup it was, the song, the quality asked for): what to play for it, or why not.
     Found(u64, Track, &'static str, Result<Ready, String>),
-    /// The preview playing's full song looked for (which load of it, the song): its stream there now, none of its
-    /// uploads found (false), or why not.
-    Later(u64, Track, Result<bool, String>),
-}
-
-// a song playing as its preview while YouTube limits the connection: its full song looked for (index.html: fullLater)
-struct Later {
-    load: u64,    // (the song load it's for: another since, and it's over)
-    t: Track,
-    at: f64,      // (the next look)
-    left: u32,    // (looks left)
-    asking: bool, // (one under way)
 }
 
 // the next song's stream, found: whose, at what quality, and what to play
@@ -81,7 +69,6 @@ pub struct State {
     handed: u32,          // (songs started from what was found ahead)
     limited_until: f64,   // (YouTube limiting the connection, seen: two minutes from then)
     meta: String,         // (the song playing whose kept start's description was kept: its upload)
-    later: Option<Later>, // (the preview playing's full song, looked for)
     seen: u64,            // (the song load whose stream was seen: what it is, said as the page says it)
     said_limited: Option<f64>, // (YouTube limiting the connection, said: when — once in ten minutes)
 }
@@ -222,7 +209,7 @@ pub fn audius_now(t: &Track) -> Result<Option<Au>, std::sync::mpsc::Receiver<Opt
 
 /// What to play for it: its MP3 through the app's door (stream.rs fetches the file once — each ask is a play there).
 pub fn audius_ready(door: u16, a: &Au) -> Ready {
-    Ready { url: stream::address(door, &a.url, AUDIUS), vid: String::new(), itag: 0, mime: AUDIUS.into(), bitrate: 320_000, dur: a.dur, loud: 0., preview: None }
+    Ready { url: stream::address(door, &a.url, AUDIUS), vid: String::new(), itag: 0, mime: AUDIUS.into(), bitrate: 320_000, dur: a.dur, loud: 0. }
 }
 const AUDIUS: &str = "audio/mpeg";
 
@@ -286,36 +273,6 @@ impl App {
                         self.ahead.found = Some(Found { id: t.id, title: t.title, q, r });
                     }
                     Err(e) => self.note(format!("ahead not found {} | {e}", t.title)),
-                }
-            }
-            Msg::Later(load, t, r) => {
-                if load != self.load || !self.ahead.later.as_ref().is_some_and(|l| l.load == load) {
-                    return; // (another song since, or this one again)
-                }
-                match r {
-                    // (there now: played from its start, the preview over — FlowStream has its stream, nothing's asked again)
-                    Ok(true) => {
-                        self.ahead.later = None;
-                        self.note(format!("ahead full song now {}", t.title));
-                        self.say(format!("{}: the full song now", t.title));
-                        self.start(t, 0.);
-                    }
-                    // (another reason than the limit: not looked for again)
-                    Err(e) if flow::kind(&e) != "limited" => {
-                        self.ahead.later = None;
-                        self.note(format!("ahead full song later {} | {e}", t.title));
-                    }
-                    r => {
-                        self.note(format!("ahead full song later {} | {}", t.title, r.as_ref().err().map_or("none of its uploads found", String::as_str)));
-                        if r.is_err() {
-                            self.note_limited();
-                        }
-                        let now = self.t;
-                        if let Some(l) = self.ahead.later.as_mut() {
-                            (l.asking, l.at, l.left) = (false, now + 9., l.left - 1);
-                        }
-                        self.ahead.later.take_if(|l| l.left == 0);
-                    }
                 }
             }
         }
@@ -389,7 +346,7 @@ impl App {
         if q != "best" || !self.instant_on() || self.tries > 0 || !net::on() {
             return None;
         }
-        let vid = uploads::known_for(t, self.uploads.get(&t.id).map_or(&[], |v| v.as_slice()))?;
+        let vid = uploads::found(t, self.uploads.get(&t.id).map_or(&[], |v| v.as_slice())).into_iter().next()?.id;
         let all: Vec<Value> = serde_json::from_str(self.store.get("netherflow.kept")).ok()?;
         let k = &all.iter().find(|e| e[0] == vid.as_str())?[1];
         let mime = k[0].as_str().filter(|m| !m.is_empty())?.to_string();
@@ -404,7 +361,7 @@ impl App {
         });
         self.note(format!("ahead kept start {} | {vid}", t.title));
         let n = |i: usize| k[i].as_f64().unwrap_or(0.);
-        Some(Ready { url, vid, itag: n(3) as u64, mime, bitrate: n(4) as u64, dur: n(2), loud: n(1), preview: None })
+        Some(Ready { url, vid, itag: n(3) as u64, mime, bitrate: n(4) as u64, dur: n(2), loud: n(1) })
     }
 
     /// The tests' --do names of this part's (`name:arg`): the press each stands for. None: not one of them.
@@ -429,7 +386,7 @@ impl App {
             self.look_ahead("the queue changed");
         }
         // (the song playing's best stream: what its kept start needs, kept — index.html: fsStream's fsKeep)
-        if let Some(r) = self.fs.as_ref().filter(|f| f.vid != self.ahead.meta && f.preview.is_none() && f.url.contains("&id=")).cloned() {
+        if let Some(r) = self.fs.as_ref().filter(|f| f.vid != self.ahead.meta && f.url.contains("&id=")).cloned() {
             self.ahead.meta = r.vid.clone();
             self.keep_meta(&r);
         }
@@ -457,12 +414,10 @@ impl App {
                 }
             }
         }
-        // (a song's stream found, once a load: the artist's own upload on Audius — said so; a preview because YouTube is
-        // limiting the connection — said so, and its full song looked for every 9 s, the guard letting a check through
-        // every 8, for a minute and a half: index.html's source, fullLater)
-        // (Audius's by its own address: a podcast's MP3 through its door has no video either — shows.rs)
-        let seen = self.fs.as_ref().filter(|_| self.ahead.seen != self.load).map(|f| (f.preview.as_deref() == Some(uploads::LATER), f.mime == AUDIUS && f.vid.is_empty() && f.url.contains("api.audius.co")));
-        if let Some((later, au)) = seen {
+        // (a song's stream found, once a load: the artist's own upload on Audius — said so
+        // (by its own address: a podcast's MP3 through its door has no video either — shows.rs))
+        let seen = self.fs.as_ref().filter(|_| self.ahead.seen != self.load).map(|f| f.mime == AUDIUS && f.vid.is_empty() && f.url.contains("api.audius.co"));
+        if let Some(au) = seen {
             self.ahead.seen = self.load;
             if let Some(t) = self.pl.current.clone().filter(|_| self.fs.as_ref().is_some_and(|f| !f.vid.is_empty())) {
                 self.keep_upload(&t);
@@ -470,17 +425,6 @@ impl App {
             if au {
                 self.status = if self.pl.current.as_ref().is_some_and(|c| c.id.starts_with("au:")) { "◆ full song | from Audius" } else { "◆ full song | Audius 320 kbps" }.into(); // (a song of Audius's own catalogue: audius.rs)
             }
-            if let Some(t) = self.pl.current.clone().filter(|_| later) {
-                self.status = "◇ 30s preview | YouTube is slowing you down, full song soon".into();
-                self.note_limited();
-                self.ahead.later = Some(Later { load: self.load, t, at: self.t + 9., left: 10, asking: false });
-            }
-        }
-        self.ahead.later.take_if(|l| l.load != self.load); // (another song since, or this one again)
-        match self.ahead.later.as_ref().filter(|l| !l.asking).map(|l| l.at - self.t) {
-            Some(d) if d > 0. => ctx.request_repaint_after(Duration::from_secs_f64(d)),
-            Some(_) => self.full_later(),
-            None => {}
         }
     }
 
@@ -525,24 +469,6 @@ impl App {
             self.ahead.said_limited = Some(self.t);
             self.toast = Some(("YouTube is slowing you down for now: songs may start late.".into(), self.t, self.t + 9.));
         }
-    }
-
-    // the preview playing's full song looked for (index.html: fullLater's look): its upload, then its stream — FlowStream
-    // keeps that for the play
-    fn full_later(&mut self) {
-        let Some(l) = self.ahead.later.as_mut() else { return };
-        l.asking = true;
-        let t = l.t.clone();
-        self.note(format!("ahead full song later {} | looking", t.title));
-        let (tx, ctx, load, q, known) = (self.tx.clone(), self.ctx.clone(), self.load, self.quality(), self.uploads.get(&t.id).cloned().unwrap_or_default());
-        std::thread::spawn(move || {
-            let r = uploads::videos_for(&t, &known).and_then(|v| match v.first() {
-                Some(v) => flow::audio(&v.id, q, &crate::can_play()).map(|_| true),
-                None => Ok(false),
-            });
-            let _ = tx.send(crate::Msg::Ahead(Msg::Later(load, t, r)));
-            ctx.request_repaint();
-        });
     }
 
     /// Whether anything may be asked, or a connection made, before it's pressed: the terms accepted, and an internet.
@@ -700,7 +626,7 @@ impl App {
                 // (its best upload's: the one it'd play — index.html: v[0]); the best stream's first 256 KB fetched too, a
                 // quick start (index.html: /_fs/ahead)
                 let r = uploads::videos_for(&n, &known).and_then(|v| {
-                    let v = v.into_iter().next().ok_or("not found on YouTube")?;
+                    let v = v.into_iter().next().ok_or(uploads::NONE)?;
                     let s = flow::audio(&v.id, q, &crate::can_play())?;
                     Ok((s.url.clone(), uploads::ready(door, &v.id, q, s)))
                 });

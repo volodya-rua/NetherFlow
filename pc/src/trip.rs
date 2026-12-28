@@ -519,10 +519,7 @@ impl App {
         let mut y = mid - text_h * 0.5;
         if fonts_glow() && !title.is_empty() {
             // (a lit lyrics font, Neon's: the name glows in the accent — the page's text-shadow, a soft haze)
-            for j in 0..12 {
-                let a = j as f32 * std::f32::consts::TAU / 12.;
-                p.add(egui::epaint::TextShape::new(pos2(tx, y) + vec2(a.cos(), a.sin()) * 0.15 * title_px, title_g.clone(), th.a).with_override_text_color(fade(th.a, 0.06)));
-            }
+            crate::letters::lit(&p, &title_g, false, &|q| pos2(tx, y) + q.to_vec2(), &|_| fade(th.a, 0.7));
         }
         p.galley(pos2(tx, y), title_g, white);
         y += title_h + artist_gap;

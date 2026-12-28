@@ -92,6 +92,14 @@ impl Out {
         t.thread().unpark();
         Ok(())
     }
+    // told to end, and not waited for: a phone's that stands still may never come back from where it is (lib.rs: Pulse)
+    #[cfg(target_os = "android")]
+    pub fn leave(&mut self) {
+        self.0.quit.store(true, Relaxed);
+        if let Some(t) = self.1.take() {
+            t.thread().unpark();
+        }
+    }
 }
 impl Drop for Out {
     fn drop(&mut self) {
@@ -238,6 +246,9 @@ pub fn open_out(sh: Arc<Shared>, broken: Arc<AtomicBool>) -> Option<(Out, String
     let mut run = crate::graph(sh.clone(), rate, 2);
     let word = Arc::new(Word::default());
     let told = word.clone();
+    // (the tests': the first output takes nothing more after so many seconds)
+    static ONCE: AtomicBool = AtomicBool::new(false);
+    let halt = std::env::var("NETHERFLOW_SOUND_STUCK").ok().and_then(|s| s.parse::<f64>().ok()).filter(|_| !ONCE.swap(true, Relaxed)).map(|s| Instant::now() + Duration::from_secs_f64(s.clamp(0., 3600.)));
     let th = std::thread::spawn(move || {
         let pcm = pcm;
         let mut buf = vec![0f32; burst * 2];
@@ -260,9 +271,15 @@ pub fn open_out(sh: Arc<Shared>, broken: Arc<AtomicBool>) -> Option<(Out, String
             run(&mut buf);
             let mut done = 0;
             while done < burst && !told.quit.load(Relaxed) {
+                if halt.is_some_and(|t| Instant::now() > t) {
+                    std::thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
                 let r = unsafe { (a.AAudioStream_write)(pcm.0, buf[done * 2..].as_ptr().cast(), (burst - done) as i32, 1_000_000_000) };
                 if r < 0 {
-                    broken.store(true, Relaxed); // (disconnected: opened again)
+                    if !told.quit.load(Relaxed) {
+                        broken.store(true, Relaxed); // (disconnected: opened again)
+                    }
                     unsafe {
                         (a.AAudioStream_requestStop)(pcm.0);
                         (a.AAudioStream_close)(pcm.0);
@@ -304,10 +321,10 @@ impl OpusDec {
         }
         Ok(OpusDec(d, ch, vec![0.; 5760 * ch]))
     }
-    fn decode(&mut self, data: &[u8], _us: i64) -> Vec<[f32; 2]> {
+    fn decode(&mut self, data: &[u8], _us: i64) -> Result<Vec<[f32; 2]>, String> {
         let n = unsafe { (Opus::get().unwrap().opus_decode_float)(self.0, data.as_ptr(), data.len() as i32, self.2.as_mut_ptr(), 5760, 0) };
         let ch = self.1;
-        self.2[..n.max(0) as usize * ch].chunks_exact(ch).map(|c| [c[0], c[ch - 1]]).collect()
+        Ok(self.2[..n.max(0) as usize * ch].chunks_exact(ch).map(|c| [c[0], c[ch - 1]]).collect())
     }
     fn reset(&mut self) {
         if let Ok(d) = OpusDec::new(self.1, None) {
@@ -367,6 +384,16 @@ struct OpusDec {
     c: *mut c_void,
     ch: usize,
     done: bool,
+    of: (usize, Option<Vec<u8>>), // (what it was made for: again)
+    made: Instant,
+}
+
+// (the tests' NETHERFLOW_DECODER_GONE=<s>: every decoder made in the first so many seconds is taken back then)
+#[cfg(target_os = "android")]
+fn taken(made: Instant) -> bool {
+    static AT: std::sync::OnceLock<Option<Instant>> = std::sync::OnceLock::new();
+    let at = || Some(Instant::now() + Duration::from_secs_f64(std::env::var("NETHERFLOW_DECODER_GONE").ok()?.parse().ok()?));
+    AT.get_or_init(at).is_some_and(|t| made < t && Instant::now() >= t)
 }
 
 #[cfg(target_os = "android")]
@@ -394,14 +421,36 @@ impl OpusDec {
                 (m.AMediaCodec_delete)(c);
                 return Err(format!("Opus wouldn't start ({r})"));
             }
-            Ok(OpusDec { c, ch, done: false })
+            Ok(OpusDec { c, ch, done: false, of: (ch, head.map(<[u8]>::to_vec)), made: Instant::now() })
         }
     }
-    // a packet in, and what's come out meanwhile (its output lags a packet or so)
-    fn decode(&mut self, data: &[u8], us: i64) -> Vec<[f32; 2]> {
+    // a packet in, and what's come out meanwhile (its output lags a packet or so). The phone's decoders are a program of
+    // their own: gone — it fell over, or was ended for its memory while other apps are used —, this one's made again and
+    // given the packet once more (it was passed over without a word, and all the rest of the song with it)
+    fn decode(&mut self, data: &[u8], us: i64) -> Result<Vec<[f32; 2]>, String> {
+        if let Some(out) = unsafe { self.put(data, us) } {
+            return Ok(out);
+        }
+        self.again()?;
+        unsafe { self.put(data, us) }.ok_or_else(|| "the phone's Opus decoder stopped".into())
+    }
+    // What the decoder answers: a buffer's place, or less than nothing — -1 none yet, -2 and -3 news of its format and its
+    // buffers. But one the phone took back (for another app, or with the program it ran in) says 1100 or 1101: above nought,
+    // where a place would be. Taken for one, it was asked again for ever: the song shown as playing, no sound, and no press
+    // heard any more. (No decoder has a thousand buffers)
+    fn told(&self, i: isize) -> isize {
+        if (if taken(self.made) { 1101 } else { i }) >= 1000 { -10_000 } else { i }
+    }
+    // (None: it's gone)
+    unsafe fn put(&mut self, data: &[u8], us: i64) -> Option<Vec<[f32; 2]>> {
         let m = Media::get().unwrap();
-        unsafe {
-            let i = (m.AMediaCodec_dequeueInputBuffer)(self.c, 20_000);
+        let mut out = Vec::new();
+        // (room for the packet waited for, a second at the most: a phone busy opening another app can be late with it)
+        for _ in 0..50 {
+            let i = self.told((m.AMediaCodec_dequeueInputBuffer)(self.c, 20_000));
+            if i < -1 {
+                return None;
+            }
             if i >= 0 {
                 let mut cap = 0usize;
                 let b = (m.AMediaCodec_getInputBuffer)(self.c, i as usize, &mut cap);
@@ -409,17 +458,36 @@ impl OpusDec {
                 if !b.is_null() {
                     std::ptr::copy_nonoverlapping(data.as_ptr(), b, n);
                 }
-                (m.AMediaCodec_queueInputBuffer)(self.c, i as usize, 0, n, us.max(0) as u64, 0);
+                let r = (m.AMediaCodec_queueInputBuffer)(self.c, i as usize, 0, n, us.max(0) as u64, 0);
+                out.extend(self.take(0)?);
+                return (r == 0).then_some(out);
             }
-            self.take(0)
+            out.extend(self.take(0)?);
         }
+        None
     }
-    unsafe fn take(&mut self, wait_us: i64) -> Vec<[f32; 2]> {
+    // made anew, two seconds of tries: its program may be starting again
+    fn again(&mut self) -> Result<(), String> {
+        let mut why = String::new();
+        for _ in 0..8 {
+            match OpusDec::new(self.of.0, self.of.1.as_deref()) {
+                Ok(d) => {
+                    *self = d; // (the old one let go)
+                    return Ok(());
+                }
+                Err(e) => why = e,
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        Err(why)
+    }
+    // (None: it's gone)
+    unsafe fn take(&mut self, wait_us: i64) -> Option<Vec<[f32; 2]>> {
         let m = Media::get().unwrap();
         let mut out = Vec::new();
         loop {
             let mut info = BufInfo { offset: 0, size: 0, pts: 0, flags: 0 };
-            let o = (m.AMediaCodec_dequeueOutputBuffer)(self.c, &mut info, wait_us);
+            let o = self.told((m.AMediaCodec_dequeueOutputBuffer)(self.c, &mut info, wait_us));
             if o == -2 {
                 // (its format told: the channels it gives)
                 let f = (m.AMediaCodec_getOutputFormat)(self.c);
@@ -434,7 +502,7 @@ impl OpusDec {
                 continue; // (its buffers changed: older phones)
             }
             if o < 0 {
-                return out; // (nothing more yet)
+                return (o == -1).then_some(out); // (nothing more yet)
             }
             let mut cap = 0usize;
             let b = (m.AMediaCodec_getOutputBuffer)(self.c, o as usize, &mut cap);
@@ -446,12 +514,14 @@ impl OpusDec {
             (m.AMediaCodec_releaseOutputBuffer)(self.c, o as usize, false);
             if info.flags & 4 != 0 {
                 self.done = true; // (END_OF_STREAM)
-                return out;
+                return Some(out);
             }
         }
     }
     fn reset(&mut self) {
-        unsafe { (Media::get().unwrap().AMediaCodec_flush)(self.c) };
+        if unsafe { (Media::get().unwrap().AMediaCodec_flush)(self.c) } != 0 {
+            let _ = self.again();
+        }
         self.done = false;
     }
     // the song's end: what it still holds, given up
@@ -462,12 +532,13 @@ impl OpusDec {
         let m = Media::get().unwrap();
         let mut out = Vec::new();
         unsafe {
-            let i = (m.AMediaCodec_dequeueInputBuffer)(self.c, 20_000);
+            let i = self.told((m.AMediaCodec_dequeueInputBuffer)(self.c, 20_000));
             if i >= 0 {
                 (m.AMediaCodec_queueInputBuffer)(self.c, i as usize, 0, 0, 0, 4);
             }
             for _ in 0..50 {
-                out.extend(self.take(10_000));
+                let Some(o) = self.take(10_000) else { break };
+                out.extend(o);
                 if self.done {
                     break;
                 }
@@ -646,7 +717,7 @@ impl Source {
             },
             Dec::Opus(o) => {
                 let us = self.tb.map_or(0., |tb| secs(tb.calc_time(pk.ts))) * 1e6;
-                let mut f = o.decode(&pk.data, us as i64);
+                let mut f = o.decode(&pk.data, us as i64)?;
                 f.truncate(f.len().saturating_sub(pk.trim_end as usize));
                 f.drain(..(pk.trim_start as usize).min(f.len()));
                 f

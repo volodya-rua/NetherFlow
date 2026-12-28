@@ -55,7 +55,7 @@ object Lay {
         "top" to listOf("SEARCH", "MIC", "LIBRARY", "TOGETHER", "CAST", "SETTINGS", "EQ", "FULL"),
         "song" to listOf("COVER", "NAME", "HEART", "SING", "QUEUE", "MORE", "VOLUME"),
         "play" to listOf("BACK10", "PREV", "PLAY", "NEXT", "FWD10", "SHUFFLE", "REPEAT"),
-        "time" to listOf("TIME", "SYNC"))
+        "time" to listOf("TIME", "SOUND", "SYNC"))
     private val ROWS = mapOf("top" to 23f, "song" to 25f, "play" to 90f, "time" to 149f) // (each line's middle in its room, in dp)
     private val NAMES = mapOf("TOGETHER" to "Listen together", "CAST" to "Play on", "EQ" to "Equalizer", "FULL" to "Full screen", "NAME" to "Song and artist", "HEART" to "Like", "PREV" to "Previous", "BACK10" to "Skip back", "FWD10" to "Skip forward")
     const val LEAST = 0.6f
@@ -77,7 +77,7 @@ object Lay {
     val off get() = ALL.values.flatten().filter { it in (kept["off"] ?: listOf("CAST")) }
     fun of(line: String): List<String> { val o = off; return whole(line).filter { it !in o } }
     fun word(id: String) = NAMES[id] ?: id.lowercase().replaceFirstChar { it.uppercase() }
-    fun icon(id: String) = when (id) { "COVER", "NAME" -> "NOTE"; "VOLUME" -> "VOL_HIGH"; "SYNC", "TIME" -> "CLOCK"; else -> id }
+    fun icon(id: String) = when (id) { "COVER", "NAME" -> "NOTE"; "VOLUME" -> "VOL_HIGH"; "SOUND" -> "HEADPHONES"; "SYNC", "TIME" -> "CLOCK"; else -> id }
 
     private fun read(k: Map<String, List<String>>) = k["at"].orEmpty().mapNotNull { s ->
         val p = s.split(' '); val f = p.drop(2).mapNotNull { it.toFloatOrNull() }
@@ -170,7 +170,7 @@ fun Arranged(line: String, modifier: Modifier, fill: String = "", has: (String) 
     Row(modifier, if (l.size == 1 && fill.isEmpty()) Arrangement.Center else Arrangement.SpaceBetween, Alignment.CenterVertically) {
         for (id in l) key(id) {
             val m = if (id == fill) Modifier.weight(1f) else Modifier
-            if (Lay.edit) Box(m.onGloballyPositioned { Lay.saw(id, it.boundsInRoot()) }) { part(id) } else if (id == fill) Box(m) { part(id) } else part(id)
+            if (Lay.edit) Box(m.onGloballyPositioned { Lay.saw(id, it.boundsInRoot()) }) { part(id) } else if (id == fill) Box(m, if (id == "SOUND") Alignment.Center else Alignment.TopStart) { part(id) } else part(id)
         }
     }
 }

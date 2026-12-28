@@ -118,7 +118,7 @@ pub fn draw(s: &Stage, r: &Rows, y: f32, sn: f32, w: f32) {
             let (t0, t1) = r.times[i];
             let prog = ((s.t - t0) / (t1 - t0).max(0.05)).clamp(0., 1.) as f32;
             let at = pos2(x, y + base - baseline(&gs[i]) + (1. - e) * 0.306 * r.bs * lk().rise);
-            word(&faded(p, e), &gs[i], None, at, r.bs, prog, 0., colors, fade(th.a, 0.55));
+            word(&faded(p, e), &gs[i], None, at, r.bs, prog, 0., colors, th.a);
             x += gs[i].size().x + gp;
         }
     }

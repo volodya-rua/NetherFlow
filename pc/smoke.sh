@@ -57,15 +57,15 @@ go "list:0,look,sort:Custom,look,click:588:296,type:Trip,key:Enter,look,click:65
 # Settings: the gear's panel in Classic, its first page (Basics); Advanced pressed — every row; swiped to the page with
 # "Skip back / forward" (swipe.rs; since panels end over the bar's time, the row heads a page of its own), + pressed
 # (11 s); a choice whose part isn't built says so; the size and the folders through their rows' own names; Esc shuts it
-go "settings,look,click:1005:203,look,page:Skip back / forward,look,look,click:1005:208,look,set:Lyrics size=Large,look,set:Interface size=125%,look,look,set:Interface size=100%,set:Folders on the home screen=Off,look,key:Escape,look" 9     'settings 27 rows | size 100% | zoom 1 | jump 10' 'settings 61 rows' 'jump 11' 'size Large | align Left' 'size 125% | zoom 1.25' 'zoom 1 | jump 11 | folders false' 'panel None'
+go "settings,look,click:1005:203,look,page:Skip back / forward,look,look,click:1005:208,look,set:Lyrics size=Large,look,set:Interface size=125%,look,look,set:Interface size=100%,set:Folders on the home screen=Off,look,key:Escape,look" 9     'settings 28 rows | size 100% | zoom 1 | jump 10' 'settings 62 rows' 'jump 11' 'size Large | align Left' 'size 125% | zoom 1.25' 'zoom 1 | jump 11 | folders false' 'panel None'
 # (started again: what was chosen was kept)
-go "settings,look" 2.5 'settings 61 rows | size 100% | zoom 1 | jump 11 | folders false'
+go "settings,look" 2.5 'settings 62 rows | size 100% | zoom 1 | jump 11 | folders false'
 # the stage's views: Show and the ring's look are kept; the Visualiser gets a row of its own, a press on its stage
 # changes nothing (its look only from Settings), a look picked is kept
-go "settings,set:Show=Cover,set:Beat style=Flame,look,set:Show=Visualiser,look,key:Escape,stage,click:640:300,look,set:Visualiser=Lace,settings,look" 6 'settings 61 rows | size 100% | zoom 1 | jump 11 | folders false | show Cover | beat Flame' 'settings 62 rows | size 100% | zoom 1 | jump 11 | folders false | show Visualiser | beat Flame | vis Ether Ether' 'vis Lace'
+go "settings,set:Show=Cover,set:Beat style=Flame,look,set:Show=Visualiser,look,key:Escape,stage,click:640:300,look,set:Visualiser=Lace,settings,look" 6 'settings 62 rows | size 100% | zoom 1 | jump 11 | folders false | show Cover | beat Flame' 'settings 63 rows | size 100% | zoom 1 | jump 11 | folders false | show Visualiser | beat Flame | vis Ether Ether' 'vis Lace'
 grep -q 'said Visualiser' "$T/log" && { echo "FAILED, run $n: a press on the Visualiser changed its look"; exit 1; }
 # (started again: kept) V: the cover again, and back; the bar's cover does the same
-go "settings,look,key:Escape,stage,key:v,settings,look,key:Escape,stage,click:424:731,settings,look,set:Show=Lyrics,set:Beat style=Wave,look" 6.5 'show Visualiser | beat Flame | vis Lace Lace' 'settings 61 rows | size 100% | zoom 1 | jump 11 | folders false | show Lyrics | beat Flame' 'show Lyrics | beat Wave'
+go "settings,look,key:Escape,stage,key:v,settings,look,key:Escape,stage,click:424:731,settings,look,set:Show=Lyrics,set:Beat style=Wave,look" 6.5 'show Visualiser | beat Flame | vis Lace Lace' 'settings 62 rows | size 100% | zoom 1 | jump 11 | folders false | show Lyrics | beat Flame' 'show Lyrics | beat Wave'
 # the mood menu: Auto takes the cover's colours; swiped to the moods' page, a mood pressed is the mood; to the page with
 # Background beat, its On pressed; Esc shuts it; M is the next mood; Auto again by its row's name
 go "moods,look,page:Ember,look,look,click:765:166,look,page:Background beat,look,look,click:501:414,look,key:Escape,look,key:m,moods,look,set:Mood=Auto,look" 8.6 'moods 4 rows | mood Auto now Cover | bgbeat false' 'mood Ember now Ember | bgbeat false' 'mood Ember now Ember | bgbeat true' 'panel None' 'mood Acid now Acid' 'mood Auto now Cover | bgbeat true'
@@ -117,12 +117,15 @@ go "search,type:cristal cleer,look,look,look,look,look" 4.5 'top song Crystal Cl
 go "search,type:nointernet,look,look,look,look,look,look,look" 5 "stat Couldn't reach search: check your internet."
 # a found song pressed: its sound asked for and played in full — Opus, a megabyte at a time through the app's own
 # door, the engine reading the tune's own 100 seconds from it
-go "search,type:crystal,look,look,look,result:0,look,look,look,look,look,look" 6 'stream Crystal Clear | vid00001001 | itag 251 | audio/webm; codecs="opus" | 215 s | preview false' \
+go "search,type:crystal,look,look,look,result:0,look,look,look,look,look,look" 6 'stream Crystal Clear | vid00001001 | itag 251 | audio/webm; codecs="opus" | 215 s' \
     'status ◆ full song | from Some(Search)' '/ 100.0 | qi 0 of'
-# an upload that's gone, and one behind an age check (never passed, asked once): the 30-second preview, and why
-go "search,type:paper moons,look,look,look,result:0,look,look,look,look,look,look,look,look,look,look" 7.5 'stream Paper Moons |  | itag 0 | audio/mp4 | 30 s | preview true' "status ◇ couldn't load it | 30s preview"
+# an upload that's gone, and one behind an age check (never passed, asked once), no other upload of either: said so and
+# tried again by itself — never a clip of the song in its place (the user's word, 28 Dec)
 rm -f "$T/net.log"
-go "search,type:harbour lights,look,look,look,result:0,look,look,look,look,look,look,look,look" 6.5 'stream Harbour Lights |  | itag 0 | audio/mp4 | 30 s | preview true'
+go "search,type:paper moons,look,look,look,result:0,look,look,look,look,look,look,look,look,look,look" 7.5 "failed Paper Moons | couldn't load it" "status ◌ it wouldn't load: trying again in 10 s"
+grep -q 'itunes.apple.com/preview' "$T/net.log" && { echo "FAILED: a clip of a song was asked for"; exit 1; }
+rm -f "$T/net.log"
+go "search,type:harbour lights,look,look,look,result:0,look,look,look,look,look,look,look,look" 6.5 "failed Harbour Lights | couldn't load it"
 sed -i '/\/player /{/agegate/!d}' "$T/net.log" # (Autoplay's next song, found ahead meanwhile as the app finds it — ahead.rs: another upload's questions)
 asked=$(grep -c "/player" "$T/net.log")
 [ "$asked" = 2 ] || { echo "FAILED: an age-checked upload was asked for $asked times, not 2 (each of the two ways, no new visitor: none passes an age check)"; cat "$T/net.log"; exit 1; }

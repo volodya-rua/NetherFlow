@@ -26,8 +26,8 @@
 // Repeat a part (the song playing's ⋯ › Repeat a part; index.html: abOpen, abTick, abPaint): the bit of a song you love,
 // over and over — where it starts and ends set as it plays (Start, End: the moment they're pressed), shown on the
 // timeline; till it's stopped or another song starts.
-// A song that wouldn't play, with none more skipped (a third in a row, or the list's last: main.rs's song_failed): tried
-// again by itself from where it was in 10 s, 20 s, 40 s, then each minute, five times (index.html: songFailed).
+// A song that can't be had (main.rs's song_failed): waited for and tried again by itself, or passed over (then_of) — the
+// music never ends at it while something else can play (28 Dec).
 use crate::model::{Repeat, Track};
 use crate::ui::{fade, lbl, mmss, Th};
 use crate::{icons, net, search, uploads, App};
@@ -82,8 +82,9 @@ pub enum Act {
 pub enum Msg {
     /// A lookup's answer. n: which lookup; seed: the song's own upload ("": none known); seeds: the radios to rank
     /// from, the song's own first; origin: the chosen song's; got: the radios that came (whose, its songs, the year
-    /// of the song itself); spare: the artist's own songs, where the song's radio said nothing.
-    Fill { n: u64, seed: String, seeds: Vec<String>, origin: String, got: Vec<(String, Vec<Cand>, u32)>, spare: Vec<Cand> },
+    /// of the song itself); spare: the artist's own songs, where the song's radio said nothing; why: YouTube couldn't be
+    /// asked for some of it (uploads::REFUSED, or no_answer's — "": it was).
+    Fill { n: u64, seed: String, seeds: Vec<String>, origin: String, got: Vec<(String, Vec<Cand>, u32)>, spare: Vec<Cand>, why: String },
     /// Smooth mix: the next song's stream, found (n: which readying asked).
     Mixed { n: u64, r: Result<uploads::Ready, String> },
 }
@@ -161,8 +162,20 @@ pub struct State {
     /// The lookup in flight (which), and how many there have been.
     pending: Option<u64>,
     n: u64,
-    /// The song ended while its next was looked for: that one starts as soon as it's found.
-    go: bool,
+    /// Its next is wanted, and not found yet: Next was pressed as this one plays on (true), or this one is over (false). It
+    /// starts as soon as it's found, if this one's still as it was.
+    pub go: Option<bool>,
+    /// Paused in that wait, this one over: Play goes on with it.
+    held: bool,
+    /// Since when nothing sounds and a song starts by itself, by the calendar's clock (radio_tick) — through its tries too,
+    /// till one's really heard (main.rs, cast.rs) or something's pressed.
+    pub since: Option<std::time::SystemTime>,
+    /// Its next that YouTube couldn't be asked for (it limits this connection, or no answer): when it's looked for again —
+    /// or once the connection's back (its comings back counted then) —, how often it was since this one ended, and the
+    /// status line before it said so.
+    look: Option<(f64, u32)>,
+    looks: usize,
+    was: Option<String>,
     said: String,
     /// Smooth mix: on (Settings), and the mix readied or under way.
     smooth: bool,
@@ -171,20 +184,84 @@ pub struct State {
     dud: String,
     /// Repeat a part: the song it's on, where the part starts and ends (each, once set).
     ab: Option<(String, Option<f64>, Option<f64>)>,
-    /// A song that wouldn't play, tried again by itself: when (the app's clock), which, from where; the tries so far.
-    again: Option<(f64, String, f64)>,
+    /// A song that can't be had: when (the app's clock) it's tried again by itself, which, from where — or, no place told,
+    /// when it's passed over; the tries so far.
+    again: Option<(f64, String, Option<f64>)>,
     tries: usize,
+    asked: u32, // (YouTube's answers as this try of it began: net.rs)
+    from: f64, // (where the last wait was from)
+    passed: bool, // (the last song that couldn't be had was passed over)
     /// A song waiting for the internet (main.rs: offline_wait): the connection's comings back counted then, which,
     /// from where.
     wait: Option<(u32, String, f64)>,
 }
 
+/// What's done about a song that can't be had just now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Then {
+    /// Tried again by itself, in so many seconds.
+    Again(u32),
+    /// On to the next one, in so many (0: at once).
+    On(u32),
+    /// Left to a press.
+    Stop,
+}
+
+/// What that hangs on: `row`, the songs in a row that couldn't be had, this one too; `n`, how often this one was tried
+/// again; `next`, a song follows it in the list; `more`, Autoplay finds one after it; `answered`, YouTube answered
+/// something at this very try.
+struct Failed {
+    row: u32,
+    n: usize,
+    next: bool,
+    more: bool,
+    answered: bool,
+}
+
+/// So many songs in a row that couldn't be had, nothing heard to its end between them: it isn't the songs. None is gone on
+/// to after it: this one's tried a few times more, then left to a press (Legal, 28 Dec: a list and Autoplay have no end, and
+/// a phone left alone would ask YouTube all night).
+pub const ROW: u32 = 10;
+
+// YouTube limiting this connection: any other song would go the same way, so this one's kept — tried again after 10 s, 20 s
+// and 40 s, then each minute for an hour, then it's left to a press.
+// No answer, a line that broke off: soon, then each minute for an hour too (a phone's kept awake for it), none skipped — but
+// YouTube answering all the while, four tries over, it's this song's own stream or one of the searches: on to the next.
+// Anything else is the song's own: on to the next at once. A third in a row, and it may not be the songs: this one once more
+// after a while, longer with each song after it, then on all the same — a list never ends at three of them (28 Dec: it
+// did, whatever came after). Not on YouTube at all: not asked again; five of those in a row at once, then slower (each
+// takes a handful of searches: many of them, and YouTube limits this connection). None to go on to: 10 s, 20 s, 40 s, a
+// minute, a minute
+fn then_of(why: &str, f: &Failed) -> Then {
+    let others = (f.next || f.more) && f.row < ROW;
+    if why == uploads::REFUSED {
+        return if f.n < 63 { Then::Again(*[10, 20, 40].get(f.n).unwrap_or(&60)) } else { Then::Stop };
+    }
+    if uploads::no_answer(why) {
+        return if others && f.answered && f.n >= 3 {
+            Then::On(0)
+        } else if f.n < 65 {
+            Then::Again(*[3, 5, 10, 20, 40].get(f.n).unwrap_or(&60))
+        } else {
+            Then::Stop
+        };
+    }
+    let wait = |from: u32| [10, 20, 40, 60][(f.row.max(from) - from).min(3) as usize];
+    if why == uploads::NONE {
+        return if !others { Then::Stop } else if f.next && f.row > 5 { Then::On(wait(6)) } else { Then::On(0) };
+    }
+    if others {
+        return if f.n > 0 || f.next && f.row < 3 { Then::On(0) } else { Then::Again(wait(3)) };
+    }
+    [10, 20, 40, 60, 60].get(f.n).map_or(Then::Stop, |s| Then::Again(*s))
+}
+
 impl State {
     /// No song starts by itself any more; the one that waited, where it would have from.
     pub fn let_go(&mut self) -> Option<f64> {
-        self.go = false;
+        (self.go, self.look, self.held) = (None, None, false);
         let (a, w) = (self.again.take(), self.wait.take());
-        a.map(|a| a.2).or(w.map(|w| w.2))
+        a.map(|a| a.2.unwrap_or(0.)).or(w.map(|w| w.2))
     }
 }
 
@@ -408,31 +485,62 @@ pub(crate) fn read_radio(j: &Value, id: &str) -> (Vec<Cand>, u32) {
 // A song's next looked for, on a thread of its own: its upload where it isn't known yet (the one it plays, so its
 // version's language and feel carry on), then the radios not yet here — all asked at once, as the page asks them.
 fn look_up(t: &Track, seed: String, before: Vec<String>, origin: String, have: &HashSet<String>, known: &[search::Yt], n: u64) -> Msg {
-    let seed = if seed.is_empty() { uploads::videos_for(t, known).ok().and_then(|v| v.into_iter().next()).map_or(String::new(), |v| v.id) } else { seed };
+    let cant = |e: String| match crate::flow::kind(&e) {
+        "limited" => uploads::REFUSED.to_string(),
+        "shape" => e, // (an answer, an error of YouTube's: not waited for an hour)
+        _ => format!("network: {e}"),
+    };
+    let mut why = String::new();
+    let seed = if seed.is_empty() {
+        let v = uploads::videos_for(t, known).unwrap_or_else(|e| {
+            why = if t.id.starts_with("au:") { String::new() } else { cant(e) }; // (Audius's own: no upload to look for)
+            Vec::new()
+        });
+        v.into_iter().next().map_or(String::new(), |v| v.id)
+    } else {
+        seed
+    };
     let origin = if origin.is_empty() { seed.clone() } else { origin };
-    if seed.is_empty() {
-        return Msg::Fill { n, seed, seeds: Vec::new(), origin, got: Vec::new(), spare: Vec::new() };
+    if seed.is_empty() && !why.is_empty() {
+        return Msg::Fill { n, seed, seeds: Vec::new(), origin, got: Vec::new(), spare: Vec::new(), why };
     }
+    // (none, and nothing wrong — Audius's own, or not on YouTube —: on from the songs before it, or by its artist)
     let mut seeds = vec![seed.clone()];
     seeds.extend(before.into_iter().filter(|s| *s != seed));
+    seeds.extend(Some(origin.clone()).filter(|_| seed.is_empty()));
+    seeds.retain(|s| !s.is_empty());
     seeds.truncate(3);
     let mut ask: Vec<&String> = seeds.iter().collect();
     if !ask.contains(&&origin) {
         ask.push(&origin);
     }
-    ask.retain(|id| !have.contains(*id));
-    let got: Vec<(String, Vec<Cand>, u32)> = std::thread::scope(|sc| {
-        let hs: Vec<_> = ask.iter().map(|id| sc.spawn(move || radio(id).ok().map(|(l, y)| ((*id).clone(), l, y)))).collect();
-        hs.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
+    ask.retain(|id| !id.is_empty() && !have.contains(*id));
+    let said: Vec<Result<_, String>> = std::thread::scope(|sc| {
+        let hs: Vec<_> = ask.iter().map(|id| sc.spawn(move || radio(id).map(|(l, y)| ((*id).clone(), l, y)))).collect();
+        hs.into_iter().filter_map(|h| h.join().ok()).collect()
     });
+    let mut got: Vec<(String, Vec<Cand>, u32)> = Vec::new();
+    for r in said {
+        match r {
+            Ok(g) => got.push(g),
+            Err(e) if why != uploads::REFUSED => why = cant(e),
+            Err(_) => {}
+        }
+    }
     // (the song's radio not answering: the artist's own songs, not silence)
     let silent = !have.contains(&seed) && !got.iter().any(|g| g.0 == seed && !g.1.is_empty());
     let spare = if silent {
-        search::yt_music(if t.artist.is_empty() { &t.title } else { &t.artist }).map_or(Vec::new(), |(l, _)| l.into_iter().map(|y| Cand { id: y.id, title: y.title, artist: y.artist, album: y.album, dur: y.dur, art: y.art, ..Default::default() }).collect())
+        let l = search::yt_music(if t.artist.is_empty() { &t.title } else { &t.artist }).unwrap_or_else(|e| {
+            if why != uploads::REFUSED {
+                why = cant(e);
+            }
+            Default::default()
+        });
+        l.0.into_iter().map(|y| Cand { id: y.id, title: y.title, artist: y.artist, album: y.album, dur: y.dur, art: y.art, ..Default::default() }).collect()
     } else {
         Vec::new()
     };
-    Msg::Fill { n, seed, seeds, origin, got, spare }
+    Msg::Fill { n, seed, seeds, origin, got, spare, why }
 }
 
 // ---------- the ranking ----------
@@ -618,17 +726,26 @@ impl App {
                 self.say(format!("Repeating {} to {}", mmss(from), mmss(to)));
             }
             Act::Stay => {
-                if let Some(at) = self.radio.let_go() {
-                    self.stay(at);
-                    self.tg_hold();
+                let (next, (t, d)) = (self.radio.go == Some(false), self.clock());
+                let waited = self.radio.let_go().is_some();
+                if next && t > d - 2. {
+                    // (this one over, its next waited for: Play goes on waiting — a call's end too: it once played this one over)
+                    self.radio.held = true;
+                    self.status.clear();
+                    self.phone_waits(false);
+                } else if waited || next {
+                    self.stay(t); // (paused part-way as Next was pressed: from there)
+                } else {
+                    return;
                 }
+                self.tg_hold();
             }
         }
     }
 
     pub fn radio_msg(&mut self, m: Msg) {
         match m {
-            Msg::Fill { n, seed, seeds, origin, got, spare } => {
+            Msg::Fill { n, seed, seeds, origin, got, spare, why } => {
                 let year = got.iter().find(|g| g.0 == seed).map_or(0, |g| g.2);
                 for (id, list, _) in got {
                     if !list.is_empty() {
@@ -646,7 +763,14 @@ impl App {
                     let (mine, o) = (&self.radio.seeds, &self.radio.origin_seed);
                     self.radio.got.retain(|id, _| seeds.contains(id) || *id == origin || mine.contains(id) || id == o);
                 }
-                let Some(t) = self.pl.current.clone().filter(|_| !seed.is_empty()) else { return self.carry_on() };
+                let Some(t) = self.pl.current.clone() else { return };
+                let none = seeds.is_empty() && spare.is_empty();
+                if none && !why.is_empty() {
+                    if !self.pl.has_next() && self.carries() {
+                        self.offline_pick(&t); // (its own upload couldn't be asked for: what's saved)
+                    }
+                    return self.carry_on(&why);
+                }
                 if year > 0 {
                     self.radio.years.insert(t.id.clone(), year);
                 }
@@ -654,11 +778,16 @@ impl App {
                 if let Some(p) = self.radio.items.get_mut(&t.id) {
                     p.own = seed.clone();
                 }
-                (self.radio.seeds, self.radio.origin_seed) = (seeds, origin);
+                if !none { // (a song and an artist YouTube has none of: on with the radio there was)
+                    (self.radio.seeds, self.radio.origin_seed) = (seeds, origin);
+                }
                 if !self.pl.has_next() && (self.radio.on || self.station()) {
                     let (mut lists, o) = self.radios(true);
                     if lists[0].is_empty() {
                         lists[0] = spare;
+                    }
+                    if let Some(i) = lists.iter().position(|l| !l.is_empty()).filter(|_| lists[0].is_empty()) {
+                        lists.swap(0, i);
                     }
                     if lists.iter().all(|l| l.is_empty()) {
                         self.offline_pick(&t); // (no answer from YouTube Music: what's saved)
@@ -666,16 +795,15 @@ impl App {
                         self.queue_pick(&t, &lists, o.as_deref(), &seed);
                     }
                 }
-                self.carry_on();
+                self.carry_on(&why);
             }
-            // (into the other player, silent, its start loaded; the catalogue's preview, or nothing: played as usual, after)
+            // (into the other player, silent, its start loaded; nothing found: played as usual, after)
             Msg::Mixed { n, r } => {
                 if self.radio.mix.n != n || self.radio.mix.of.is_empty() {
                     return; // (dropped since)
                 }
                 let r = match r {
-                    Ok(r) if r.preview.is_none() => r,
-                    Ok(_) => return self.note("mix next is a preview: played as usual".into()),
+                    Ok(r) => r,
                     Err(why) => return self.note(format!("mix next wouldn't load | {why}")),
                 };
                 // (to be joined at this one's end, no fade: at the level it plays at, begun by the engine itself the
@@ -736,6 +864,10 @@ impl App {
     /// listener chose, where Autoplay carries on from; the one leaving, if Autoplay picked it: skipped early, a little
     /// less of its artist from now on; played through, a little more.
     pub fn radio_song(&mut self, t: &Track, _at: f64) {
+        if self.radio.now.as_ref().is_none_or(|n| n.id != t.id) {
+            self.radio.tries = 0; // (another song: its own tries)
+        }
+        self.radio.asked = net::answers();
         if let Some(prev) = self.radio.now.take().filter(|p| p.id != t.id && self.radio.items.contains_key(&p.id)) {
             let (at, d) = self.radio.at;
             if d > 0. && at < 30f64.min(d * 0.4) {
@@ -769,7 +901,7 @@ impl App {
         self.keep_mem();
         (self.radio.now, self.radio.at) = (Some(t.clone()), (0., 0.));
         self.radio.dud.clear();
-        (self.radio.pending, self.radio.go) = (None, false);
+        (self.radio.pending, self.radio.go, self.radio.look, self.radio.was) = (None, None, None, None);
         (self.radio.want, self.radio.waits) = (true, t.yt.is_empty() && self.saved_file(t).is_none());
     }
 
@@ -777,25 +909,43 @@ impl App {
     /// of it), and its next looked for once its own upload is known.
     pub fn radio_tick(&mut self, ctx: &egui::Context) {
         self.mix_tick(ctx);
-        // a song that wouldn't play: tried again when its wait is over, if it's still the one on the stage and nobody's
-        // played it since; its tries forgotten once a song plays (index.html: songFailed's timer)
-        if self.trouble == 0 {
+        if self.playing {
+            // (Play pressed on it while its next is waited for: it isn't over any more, and none cuts in once it's paused again)
+            self.unsay();
+            (self.radio.go, self.radio.held) = (self.radio.go.filter(|g| *g), false);
+        }
+        // nothing starts by itself an hour and a half after the sound stopped — by the calendar's clock: the app's own stands
+        // still while a phone or a computer sleeps, and the music began in the night as the connection came back
+        // (a try sets it playing before anything's heard: the time goes on through it)
+        if self.radio_waiting() {
+            if self.radio.since.get_or_insert_with(std::time::SystemTime::now).elapsed().is_ok_and(|e| e.as_secs() > 5400) {
+                self.radio_act(ctx, Act::Stay);
+            }
+        } else if !self.playing {
+            self.radio.since = None;
+        }
+        // a song that can't be had: tried again when its wait is over, or passed over, if it's still the one on the stage and
+        // nobody's played it since; its tries forgotten once a song plays (index.html: songFailed's timer)
+        // (or this one has played on ten seconds: a line that breaks off again is waited for afresh, not a minute at once)
+        if self.trouble == 0 || self.radio.tries > 0 && self.playing && self.fs.is_some() && self.clock().0 > self.radio.from + 10. {
             self.radio.tries = 0;
         }
-        // (and one waiting for the internet, as soon as the connection's back — index.html: trouble.wait)
-        if let Some((_, id, at)) = self.radio.wait.clone().filter(|w| w.0 != net::backs()) {
+        // (and one waiting for the internet, as soon as the connection's back — index.html: trouble.wait. Neither while its
+        // next is looked for: Next was pressed on it)
+        let next = self.radio.go.is_some();
+        if let Some((_, id, _)) = self.radio.wait.clone().filter(|w| !next && w.0 != net::backs()) {
             self.radio.wait = None;
-            if let Some(t) = self.pl.current.clone().filter(|c| c.id == id && !self.playing && self.resume.is_none()) {
-                self.start(t, at);
-            }
+            self.once_more(&id);
         }
-        if let Some((when, id, at)) = self.radio.again.clone() {
+        if let Some((when, id, at)) = self.radio.again.clone().filter(|_| !next) {
             if self.t < when {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(when - self.t));
             } else {
                 self.radio.again = None;
-                if let Some(t) = self.pl.current.clone().filter(|c| c.id == id && !self.playing && self.resume.is_none()) {
-                    self.start(t, at);
+                match at {
+                    Some(_) => self.once_more(&id),
+                    None if self.waited_for(&id) => self.go_on(uploads::NONE),
+                    None => {}
                 }
             }
         }
@@ -814,12 +964,24 @@ impl App {
                 }
             }
         }
+        // (YouTube couldn't be asked for its next: asked again as its time comes, the connection's back, or another's put in
+        // the queue — nobody waiting for it yet: not in YouTube's rest. A song only put back, too: Next pressed on it)
+        if let Some((when, backs)) = self.radio.look.filter(|_| self.playing || self.radio.go.is_some()) {
+            let yet = self.t < when && backs == net::backs() || self.radio.go.is_none() && net::resting();
+            if yet && !self.pl.has_next() {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64((when - self.t).max(1.)));
+            } else {
+                if self.radio.go == Some(false) {
+                    self.phone_waits(true); // (kept awake for it: the wait for the internet let the phone sleep)
+                }
+                self.fill();
+            }
+        }
         if self.resume.is_some() || !self.radio.now.as_ref().zip(self.pl.current.as_ref()).is_some_and(|(a, b)| a.id == b.id) {
             return;
         }
         self.radio.at = (self.eng.p[0].now(), self.eng.p[0].d);
         if self.radio.want && (!self.radio.waits || self.fs.is_some()) {
-            self.radio.want = false;
             self.fill();
         }
     }
@@ -852,37 +1014,81 @@ impl App {
         }
     }
 
-    /// The list's end: the song Autoplay looked up as this one started; if that came to nothing (no connection just
-    /// then, YouTube Music slow to answer), looked up again now — and started as soon as it's found.
+    /// The list's end, or Next pressed on its last song: the one Autoplay looked up as this one started; if that came to
+    /// nothing (no connection just then, YouTube Music slow to answer), looked up again now — and started as soon as it's
+    /// found. Next pressed: this one plays on till then, never paused for it (28 Dec: a quick second Next stopped the music).
     pub fn radio_ended(&mut self) {
-        self.radio.go = true;
+        if !self.carries() {
+            return;
+        }
+        (self.radio.go, self.radio.looks, self.radio.held) = (Some(self.playing), 0, false);
+        if !self.playing {
+            self.phone_waits(true); // (till one's found, or none: carry_on)
+        }
         if self.radio.pending.is_none() {
             self.fill();
         }
+        if self.radio.go == Some(true) {
+            self.say("Finding the next song…");
+        }
     }
 
-    /// The song playing wouldn't play, and none more is skipped (main.rs: song_failed): tried again from `at` in 10 s,
-    /// 20 s, 40 s, then each minute — five times (index.html: songFailed), or till it plays when it's YouTube refusing
-    /// this connection: that passes by itself. The wait; None: not tried again (it isn't on YouTube, or the five are
-    /// over — the next failure starts them afresh).
-    pub fn radio_again(&mut self, why: &str, at: f64) -> Option<u32> {
-        let id = self.pl.current.as_ref().filter(|_| why != "not found on YouTube")?.id.clone();
-        let secs = match [10, 20, 40, 60, 60].get(self.radio.tries) {
-            Some(&s) => s,
-            None if why == crate::uploads::REFUSED => 60,
-            None => {
+    /// Paused while its next was waited for (Stay), this one over: Play goes on with that wait — moved back since, it plays
+    /// from there.
+    pub fn radio_held(&self) -> bool {
+        let (t, d) = self.clock();
+        self.radio.held && !self.playing && t > d - 2. && self.carries() && !self.tg_guest()
+    }
+
+    // still the song on the stage, and nobody's played it or paused it since
+    fn waited_for(&self, id: &str) -> bool {
+        self.pl.current.as_ref().is_some_and(|c| c.id == id) && !self.playing && self.resume.is_none()
+    }
+
+    // a song waited for till now, tried again by itself from where it stands (moved meanwhile: from there) — home, if that's
+    // what's shown, stays
+    fn once_more(&mut self, id: &str) {
+        if let Some(t) = self.pl.current.clone().filter(|_| self.waited_for(id)) {
+            let (home, at) = (self.home, self.clock().0);
+            self.phone_waits(true); // (kept awake while it's tried)
+            self.start(t, at);
+            self.home = home;
+        }
+    }
+
+    // whether Autoplay goes on after the song playing (a file's tags may name nothing a catalogue knows; an episode or a
+    // station: no songs like it are looked for, none follows it — as in the page)
+    pub fn carries(&self) -> bool {
+        self.pl.current.as_ref().is_some_and(|t| t.src.is_empty() && t.ep.is_empty()) && (self.radio.on || self.station()) && self.pl.repeat == Repeat::Off
+    }
+
+    /// The song playing can't be had just now (main.rs: song_failed): what's done about it (then_of), its wait begun here —
+    /// tried again from `at`. `held`: none is gone on to, whatever follows.
+    pub fn radio_then(&mut self, why: &str, at: f64, held: bool) -> Then {
+        let passed = std::mem::take(&mut self.radio.passed); // (the one before it passed over: one more in the row, whatever the reason)
+        if self.trouble == 0 || passed {
+            self.trouble += 1;
+        }
+        // (a guest in Listen together goes on to none: its Next is everyone's, and the host's next starts here too. Nor does a
+        // list gone all round — Repeat all — with not one of it to be had)
+        let held = held || self.tg_guest();
+        let round = self.pl.up_next.is_empty() && self.trouble as usize > self.pl.queue.len();
+        let f = Failed { row: self.trouble, n: self.radio.tries, next: !held && !round && self.pl.has_next(), more: !held && self.carries(), answered: net::answers() != self.radio.asked };
+        let then = then_of(why, &f);
+        self.radio.passed = matches!(then, Then::On(_));
+        self.radio.again = None;
+        let (secs, at) = match then {
+            Then::Again(s) => (s, Some(at)),
+            Then::On(s) if s > 0 => (s, None),
+            _ => {
                 self.radio.tries = 0;
-                return None;
+                return then;
             }
         };
         self.radio.tries += 1;
-        self.radio.again = Some((self.t + secs as f64, id, at));
-        Some(secs)
-    }
-
-    /// The song on the stage has been tried again by itself already (radio_again), and hasn't played since.
-    pub fn radio_waited(&self) -> bool {
-        self.radio.tries > 0 && self.trouble > 0
+        self.radio.from = at.unwrap_or(0.);
+        self.radio.again = self.pl.current.as_ref().map(|c| (self.t + secs as f64, c.id.clone(), at));
+        then
     }
 
     /// The song playing waits for the internet, from `at` (main.rs: offline_wait): started again when the connection's
@@ -891,11 +1097,11 @@ impl App {
         self.radio.wait = self.pl.current.as_ref().map(|c| (net::backs(), c.id.clone(), at));
     }
 
-    /// Nothing plays, and a song starts by itself: the one on the stage, tried again (radio_again) or once the internet's
+    /// Nothing plays, and a song starts by itself: the one on the stage, tried again (radio_then) or once the internet's
     /// back (radio_wait), or Autoplay's next after the list's end (radio_ended).
     pub fn radio_waiting(&self) -> bool {
         let r = &self.radio;
-        !self.playing && (r.go || r.again.is_some() || r.wait.is_some())
+        !self.playing && (r.go == Some(false) || r.again.is_some() || r.wait.is_some())
     }
 
     /// A like, or one taken back: more of that artist from Autoplay, or less.
@@ -1080,6 +1286,7 @@ impl App {
         });
         self.radio.more.clear();
         self.radio.station = None;
+        self.fill(); // (its next not waited for any more)
     }
 
     // a song's radio is playing: the queue is that song, and Autoplay's picks after it — till another list is played
@@ -1098,7 +1305,9 @@ impl App {
 
     // a pick turned down (skipped early, taken out of the queue): not again, and less of its artist, this listening
     fn turned_down(&mut self, t: &Track) {
-        self.radio.nope.insert(search::song_key(t));
+        if !self.radio.nope.insert(search::song_key(t)) {
+            return; // (already, as Next was pressed: said again as its next starts)
+        }
         let a = art_key(&t.artist);
         if !a.is_empty() {
             let v = self.radio.cold.entry(a).or_default();
@@ -1121,17 +1330,13 @@ impl App {
     // listener chose: the radios begun again from it (and the two played before it, where their uploads are known:
     // no lookups for them).
     fn fill(&mut self) {
-        // ponytail: a song file starts no Autoplay (its tags may name nothing a catalogue knows); looked up by its
-        // names when someone asks for it
-        // (nor does an episode or a station, as in the page: no songs like it are looked for, and none follows it)
-        let t = self.pl.current.clone().filter(|t| t.src.is_empty() && t.ep.is_empty() && (self.radio.on || self.station()) && self.pl.repeat == Repeat::Off);
-        let Some(t) = t.filter(|_| !self.pl.has_next()) else {
-            self.radio.go = false;
-            return;
-        };
+        (self.radio.want, self.radio.look) = (false, None);
+        // ponytail: a song file starts no Autoplay (carries); looked up by its names when someone asks for it
+        let t = self.pl.current.clone().filter(|_| self.carries());
+        let Some(t) = t.filter(|_| !self.pl.has_next()) else { return self.carry_on("") };
         if net::offline() {
             self.offline_pick(&t); // (no connection: from what's saved — and the song's end, waiting on this, moves on)
-            return self.carry_on();
+            return self.carry_on("network: offline");
         }
         let item = self.radio.items.contains_key(&t.id);
         let seed = if t.yt.is_empty() { self.fs.as_ref().map_or(String::new(), |f| f.vid.clone()) } else { t.yt.clone() };
@@ -1218,12 +1423,12 @@ impl App {
         self.pl.queue.push(pick);
     }
 
-    // the song ended while its next was looked for: that one starts — or one of the next few the queue showed
-    fn carry_on(&mut self) {
-        if !std::mem::take(&mut self.radio.go) || self.playing {
-            return;
-        }
-        if !self.pl.has_next() {
+    // What a look for its next came to, that one waited for (go): it starts — or one of the next few the queue showed. None,
+    // as YouTube couldn't be asked (`why`): looked for again — each minute as this one plays on; once it's over, at a
+    // song's own waits (then_of), said so, for an hour
+    fn carry_on(&mut self, why: &str) {
+        let go = self.radio.go.take().filter(|g| *g == self.playing); // (paused since, or set going again: none starts)
+        if go.is_some() && !self.pl.has_next() {
             if let Some(k) = self.radio.more.iter().position(|(s, _)| !self.pl.queue.iter().any(|q| q.id == s.id)) {
                 let (t, p) = self.radio.more.remove(k);
                 self.radio.known.insert(t.id.clone());
@@ -1232,8 +1437,57 @@ impl App {
             }
         }
         if self.pl.has_next() {
-            self.next(false);
+            if go.is_some() {
+                self.next(false);
+            }
+            return;
         }
+        let over = go == Some(false);
+        let wait = match why {
+            "" => None,
+            _ if !over => (why == uploads::REFUSED || uploads::no_answer(why)).then_some(60),
+            _ => match then_of(why, &Failed { row: 1, n: self.radio.looks, next: false, more: false, answered: false }) {
+                Then::Again(s) => Some(s),
+                _ => None,
+            },
+        };
+        if let Some(s) = wait {
+            self.note(format!("radio none yet | {why} | again in {s} s"));
+            self.radio.look = Some((self.t + s as f64, net::backs()));
+        }
+        match (over, wait) {
+            (true, Some(s)) => {
+                (self.radio.go, self.radio.looks) = (go, self.radio.looks + 1);
+                let line = if net::offline() { crate::OFFLINE.into() } else { crate::waiting(why, "trying again", s) };
+                let was = std::mem::replace(&mut self.status, line);
+                self.radio.was.get_or_insert(was);
+                self.phone_waits(true);
+            }
+            (true, None) => {
+                self.unsay();
+                self.phone_waits(self.radio_waiting()); // (nothing starts by itself any more — but this one, if it's still tried again)
+            }
+            _ if go.is_some() => self.say("The next song isn't found yet, so this one plays on"),
+            _ => {}
+        }
+    }
+
+    // the status line as it was before it said that its next is waited for
+    fn unsay(&mut self) {
+        if let Some(was) = self.radio.was.take().filter(|_| self.status.starts_with('◌')) {
+            self.status = was;
+        }
+    }
+
+    // the phone's own controls told: a song starts by itself as soon as it can, or none does
+    pub fn phone_waits(&self, on: bool) {
+        #[cfg(target_os = "android")]
+        {
+            let (at, d) = self.clock();
+            crate::android::waits(on, at, d);
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = on;
     }
 
     // ---------- Smooth mix, and an album's next track with no gap ----------
@@ -1269,11 +1523,14 @@ impl App {
     // begun: with FADE seconds left, or on a beat just before, or at once where the music's gone quiet
     fn mix_tick(&mut self, ctx: &egui::Context) {
         let (t, d) = (self.eng.p[0].now(), self.eng.p[0].d);
+        // (a guest in Listen together: what comes next is the host's — its own pick was mixed in at each song's end, and its
+        // hand-over skipped the host's next song for everyone: 28 Dec)
+        let guest = self.tg_guest();
         let m = &mut self.radio.mix;
         // (a seek: the song's place jumped — back, or on further than the time since)
         let sought = m.last.is_some_and(|(p, at)| t < p - 0.5 || t > p + (self.t - at) + 1.5);
         m.last = Some((t, self.t));
-        if !m.of.is_empty() && (sought || !self.playing || (m.ready.is_some() && self.eng.other_failed)) {
+        if !m.of.is_empty() && (sought || guest || !self.playing || (m.ready.is_some() && self.eng.other_failed)) {
             // (paused, or the next not opening, the song going out shown ahead of its sound — mix_shown: its sound moved
             // there, so the timeline stays where it was, never back)
             let out = !sought && m.on && !m.swapped;
@@ -1292,7 +1549,7 @@ impl App {
             return self.mix_step();
         }
         let left = d - t;
-        let Some(cur) = self.pl.current.clone().filter(|c| left < AHEAD && self.playing && self.resume.is_none() && !self.sing.on && (self.fs.is_some() || self.file_of(c).is_some())) else { return }; // (singing: one song at a time — sing.rs)
+        let Some(cur) = self.pl.current.clone().filter(|c| left < AHEAD && !guest && self.playing && self.resume.is_none() && !self.sing.on && (self.fs.is_some() || self.file_of(c).is_some())) else { return }; // (singing: one song at a time — sing.rs)
         ctx.request_repaint_after(std::time::Duration::from_millis(50)); // (a beat caught near the end)
         let next = self.next_up();
         let gapless = self.album_next(&cur, next.as_ref());
@@ -1302,8 +1559,8 @@ impl App {
         }
         let m = &self.radio.mix;
         if m.of.is_empty() {
-            // (a song file, or one saved on this device: played as usual, after — as a preview is; nothing while a
-            // part of this one repeats; and no episode, this one or the next: its own sound at its own speed, as the
+            // (a song file, or one saved on this device: played as usual, after; nothing while a part of this one
+            // repeats; and no episode, this one or the next: its own sound at its own speed, as the
             // page's mix leaves them)
             let fits = |n: &Track| n.id != self.radio.dud && n.ep.is_empty() && cur.ep.is_empty() && self.radio.ab.as_ref().is_none_or(|ab| ab.2.is_none()) && (net::on() || self.file_of(n).is_some());
             // (Autoplay's pick too, Smooth mix or not: with it off, joined the moment this one ends, as an album's next is)
@@ -1363,7 +1620,7 @@ impl App {
         let q = self.quality();
         // (a song file, or one saved on this device: its own sound, ready at once)
         if let Some(url) = self.file_of(&next) {
-            let r = uploads::Ready { url, vid: String::new(), itag: 0, mime: String::new(), bitrate: 0, dur: next.dur, loud: 0., preview: None };
+            let r = uploads::Ready { url, vid: String::new(), itag: 0, mime: String::new(), bitrate: 0, dur: next.dur, loud: 0. };
             return self.radio_msg(Msg::Mixed { n, r: Ok(r) });
         }
         let (tx, ctx, door, known) = (self.tx.clone(), self.ctx.clone(), self.door, self.uploads.get(&next.id).cloned().unwrap_or_default());
@@ -1424,12 +1681,13 @@ impl App {
     /// The mix's hand-over: the song going out ended (its timeline full), the app on to the next — mix_step, or the
     /// engine's word that it ended, whichever comes first.
     pub(crate) fn mix_hand(&mut self) {
+        self.trouble = 0; // (it played to its end: main.rs)
         let (t, d) = self.clock();
         let (f, tl) = (t / d.max(0.01), self.radio.mix.tl);
         let tl = (f, tl.1.max(f - tl.0), tl.2.max(tl.0 - f));
         self.note(format!("mix hands over | timeline {:.4} | biggest step {:.2} s | back {:.2} s", tl.0, tl.1 * d, tl.2 * d));
         self.media_box_at(t, d); // (Windows' media box full too, as the next takes over)
-        self.next(false);
+        self.next(true); // (its end, nobody's press of Next: the one mixed in taken out of the queue meanwhile, say)
     }
 
     /// Windows' media box (the engine's smtc.rs) shows the app's own timeline while a mix's song going out is shown
@@ -1519,11 +1777,69 @@ mod tests {
     // a pause while a song's waited for: nothing's left to start it by itself, and where it was is known
     #[test]
     fn a_wait_let_go_starts_nothing_by_itself() {
-        let mut s = State { go: true, again: Some((60., "yt:a".into(), 42.)), ..Default::default() };
+        let mut s = State { go: Some(false), look: Some((9., 0)), again: Some((60., "yt:a".into(), Some(42.))), ..Default::default() };
         assert_eq!(s.let_go(), Some(42.));
+        s.again = Some((60., "yt:a".into(), None)); // (about to be passed over: Play tries it once more, from its start)
+        assert_eq!(s.let_go(), Some(0.));
         s.wait = Some((1, "yt:a".into(), 7.));
         assert_eq!(s.let_go(), Some(7.));
-        assert!(!s.go && s.again.is_none() && s.wait.is_none() && s.let_go().is_none());
+        assert!(s.go.is_none() && s.look.is_none() && s.again.is_none() && s.wait.is_none() && s.let_go().is_none());
+    }
+
+    // the one song there is, tried again soon — while YouTube limits the connection, for an hour and no longer
+    #[test]
+    fn a_song_is_tried_again_soon() {
+        let all = |why: &str| {
+            let at = |n: usize| then_of(why, &Failed { row: 1, n, next: false, more: false, answered: true });
+            (0..200).map_while(|n| if let Then::Again(s) = at(n) { Some(s) } else { None }).collect::<Vec<_>>()
+        };
+        let (refused, line, other) = (all(uploads::REFUSED), all("network: timeout"), all("couldn't load it"));
+        assert_eq!((&refused[..5], refused.iter().sum::<u32>()), (&[10, 20, 40, 60, 60][..], 3670));
+        assert_eq!((&line[..7], line.iter().sum::<u32>()), (&[3, 5, 10, 20, 40, 60, 60][..], 3678));
+        assert_eq!(other, [10, 20, 40, 60, 60]);
+        assert!(all(uploads::NONE).is_empty());
+    }
+
+    // …and with another to go on to, the music never ends at one that can't be had (28 Dec: a third in a row ended it)
+    #[test]
+    fn a_song_that_cant_be_had_is_passed_over() {
+        let then = |why: &str, row: u32, n: usize| then_of(why, &Failed { row, n, next: true, more: true, answered: true });
+        for why in ["couldn't load it", "wouldn't load", "wouldn't play"] {
+            assert_eq!((then(why, 1, 0), then(why, 2, 0)), (Then::On(0), Then::On(0)));
+            let waits = (3..9).map(|row| (then(why, row, 0), then(why, row, 1))).collect::<Vec<_>>();
+            assert_eq!(waits, [10, 20, 40, 60, 60, 60].map(|s| (Then::Again(s), Then::On(0))));
+        }
+        assert_eq!((1..10).map(|row| then(uploads::NONE, row, 0)).collect::<Vec<_>>(), [0, 0, 0, 0, 0, 10, 20, 40, 60].map(Then::On));
+        // (the list's last: one more try, then Autoplay's next — none of YouTube's: at once)
+        let last = |why: &str, n: usize| then_of(why, &Failed { row: 1, n, next: false, more: true, answered: true });
+        assert_eq!((last("couldn't load it", 0), last("couldn't load it", 1), last(uploads::NONE, 0)), (Then::Again(10), Then::On(0), Then::On(0)));
+        // (no answer: this song waited for, none gone on to — unless YouTube answers and it still can't be had)
+        let line = |n: usize, answered: bool| then_of("network: timeout", &Failed { row: 1, n, next: true, more: true, answered });
+        assert!((0..200).all(|n| !matches!(line(n, false), Then::On(_))));
+        assert_eq!((0..4).map(|n| line(n, true)).collect::<Vec<_>>(), [Then::Again(3), Then::Again(5), Then::Again(10), Then::On(0)]);
+        // (YouTube limiting the connection: none is gone on to, ever)
+        assert!((0..200).all(|n| !matches!(then(uploads::REFUSED, 5, n), Then::On(_))));
+    }
+
+    // …but not for ever: every song failing, whatever the reason, it ends by itself at the tenth (Legal, 28 Dec: a list and
+    // Autoplay have no end) — an hour at the most where YouTube says wait or nothing answers
+    #[test]
+    fn a_walk_over_songs_that_cant_be_had_ends() {
+        for (next, more) in [(true, true), (true, false), (false, true)] {
+            for (why, most) in [("couldn't load it", 25), ("wouldn't load", 25), ("wouldn't play", 25), (uploads::NONE, 10), ("network: timeout", 110), (uploads::REFUSED, 64)] {
+                let (mut row, mut n, mut tries, mut secs) = (1, 0, 0, 0);
+                loop {
+                    tries += 1;
+                    assert!(tries <= most && secs < 4600, "{why}: song {row}, {tries} tries, {secs} s");
+                    match then_of(why, &Failed { row, n, next, more, answered: true }) {
+                        Then::Again(s) => (n, secs) = (n + 1, secs + s),
+                        Then::On(s) => (row, n, secs) = (row + 1, 0, secs + s),
+                        Then::Stop => break,
+                    }
+                }
+                assert_eq!(row, if why == uploads::REFUSED { 1 } else { ROW }, "{why}");
+            }
+        }
     }
 
     #[test]

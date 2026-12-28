@@ -35,20 +35,20 @@ pub struct Done {
 }
 
 impl App {
-    /// The song playing's whole sound, to listen to (here and words.rs): its stream through the app's own door (not a
-    /// 30-second clip), or its own file on this computer — a saved song's, or one of the user's own. Before 15 Dec, the
+    /// The song playing's whole sound, to listen to (here and words.rs): its stream through the app's own door, or its
+    /// own file on this computer — a saved song's, or one of the user's own. Before 15 Dec, the
     /// stream alone: a song played from its download was never timed, its words spread by the song's pace (the user's
     /// SILENCE: "mis matched word to word timing").
     pub(super) fn heard(&self) -> Option<String> {
         if let Some(r) = self.fs.as_ref() {
-            return (r.preview.is_none() && r.url.starts_with("http:")).then(|| r.url.clone());
+            return r.url.starts_with("http:").then(|| r.url.clone());
         }
         let t = self.pl.current.as_ref()?;
         Some(t.src.clone()).filter(|s| !s.is_empty() && !s.starts_with("http")).or_else(|| self.saved_file(t).filter(|_| t.ep.is_empty()))
     }
 
     /// Every frame (voice.rs's tick; keep it quick): the song playing's lyrics, plain and four lines or more, timed once
-    /// its stream is here through the app's own door (not a 30-second clip) and the voice pack is — from what was kept
+    /// its stream is here through the app's own door and the voice pack is — from what was kept
     /// for the song, or by Whisper.
     pub fn lyrics_listen(&mut self) {
         if self.lyrics.listen.tried == self.lyrics.load || !self.voice_pack() {

@@ -31,7 +31,7 @@ def route(h, me, host, path, q, sent, body):
         return h.answer(200, me.picture(path), "image/png") or True
     if host == "radio.standin.example":
         if path.startswith("/live/"):
-            return stream(h)
+            return stream(h, me.knob("radio-cut"))
         return h.answer(200, me.picture(path), "image/png") or True
     if host == "all.api.radio-browser.info" and path == "/json/servers":
         return h.answer(200, json.dumps([{"ip": "127.0.0.1", "name": SERVER}, {"ip": "::1", "name": SERVER}])) or True
@@ -52,8 +52,9 @@ def route(h, me, host, path, q, sent, body):
     return h.answer(404, json.dumps({"error": "not found"})) or True
 
 
-def stream(h):
-    # (a live stream: no length said, the connection closed when it's over; the tune again and again, at about twice its pace)
+def stream(h, cut=0.):
+    # (a live stream: no length said, the connection closed when it's over; the tune again and again, at about twice its
+    # pace — till `cut` seconds on: the file radio-cut beside the port file)
     if not MP3:
         MP3.append(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tune.mp3"), "rb").read())
     h.send_response(200)
@@ -62,10 +63,12 @@ def stream(h):
     h.send_header("Connection", "close")
     h.end_headers()
     h.close_connection = True
-    data = MP3[0]
+    data, began = MP3[0], time.time()
     try:
         while True:
             for i in range(0, len(data), 16000):
+                if cut and time.time() > began + cut:
+                    return True
                 h.wfile.write(data[i:i + 16000])
                 h.wfile.flush()
                 time.sleep(1.)

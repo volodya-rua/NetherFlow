@@ -26,7 +26,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// The backgrounds a story draws itself (the page's PLAIN); every other one is the renderer's own scene.
 const PLAIN: [&str; 4] = ["Gradient", "Cover", "Pictures", crate::settings::SIDE];
@@ -38,11 +38,19 @@ const OWN: &str = "Picture or video";
 static STORY: icons::Icon = icons::Icon { w: 24., h: 24., sw: 1.7, round: true, parts: &[icons::P::SR(6., 2.5, 12., 19., 2.5), icons::P::SC(12., 10.5, 3.2), icons::P::S("M9 16.5h6")] };
 
 // (the screen's renderer: a scene's frames are drawn with its device, by programs of their own)
-pub(crate) static GPU: OnceLock<egui_wgpu::RenderState> = OnceLock::new();
+pub(crate) static GPU: crate::crash::Of<egui_wgpu::RenderState> = crate::crash::Of::new();
 
 /// As the window opens (main.rs): the renderer a story's backdrop is drawn with.
 pub fn gpu(rs: &egui_wgpu::RenderState) {
-    let _ = GPU.set(rs.clone());
+    GPU.set(rs.clone());
+}
+
+/// The graphics card gone (main.rs, forget): what was made on it.
+#[cfg(target_os = "android")]
+pub fn gone() {
+    GPU.clear();
+    // (not waited for: a story's preview may be at that card, and hang there)
+    std::thread::spawn(|| drop(draw::SCENE.lock().unwrap_or_else(|e| e.into_inner()).take()));
 }
 
 /// What a press of this part's does: Act::Story(..) in a screen's `acts`, done in story_act.
@@ -707,7 +715,8 @@ impl Job {
     // The video, with its options: the song's sound for the clip, each frame drawn — a scene background afresh — and
     // encoded (never recorded as it plays: as fast as the computer goes). Stopped, or failed: its file thrown away.
     fn video(self, file: PathBuf, test: bool) {
-        let r = self.make(&file, test);
+        // (one of its drawers falling over — a phone's graphics gone meanwhile — is its end, not a wait without one)
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.make(&file, test))).unwrap_or_else(|_| Err("its drawing stopped".into()));
         if !self.live() || r.is_err() {
             let _ = std::fs::remove_file(&file);
         }
@@ -728,7 +737,7 @@ impl Job {
                 }
                 self.send(Msg::Note(self.id, "Adding the song… 0%".into()));
                 match crate::uploads::resolve(t, known, "best", &crate::can_play(), *door, &|| true) {
-                    Ok(r) if r.preview.is_none() => r.url,
+                    Ok(r) => r.url,
                     Err(e) if e.starts_with("not found") => return Err("it isn't on YouTube".into()),
                     _ => return Err("it didn't download".into()),
                 }
@@ -1110,7 +1119,7 @@ impl App {
         let src = match self.saved_file(&t) {
             Some(f) => Src::At(f),
             None if !t.src.is_empty() => Src::At(t.src.clone()),
-            None => match self.fs.as_ref().filter(|f| cur && f.preview.is_none()) {
+            None => match self.fs.as_ref().filter(|_| cur) {
                 Some(f) => Src::At(f.url.clone()),
                 // (nothing streams before "Before you press play" is agreed to: about.rs)
                 None if !self.about_agreed() => Src::Not("it didn't download"),

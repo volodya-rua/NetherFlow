@@ -16,8 +16,45 @@ static ERRORS: AtomicU32 = AtomicU32::new(0);
 static AGAIN: OnceLock<(bool, bool)> = OnceLock::new(); // (may start again: not in the tests; already on software graphics)
 /// A graphics error since the app last looked (main.rs: the backdrop drawn still from then on).
 pub static FAULT: AtomicBool = AtomicBool::new(false);
-/// The graphics device lost (main.rs: the app starts again).
+/// The graphics device lost (main.rs: the app starts again; a phone's opens another by itself, its music going on: android.rs).
 pub static LOST: AtomicBool = AtomicBool::new(false);
+/// How many graphics cards this run has let go of (a phone's alone).
+pub static CARDS: AtomicU32 = AtomicU32::new(0);
+
+/// Something made on the graphics card, for all to use: none till it's made, and once the card is gone; another in its
+/// place when the next is opened.
+pub struct Of<T>(std::sync::RwLock<Option<std::sync::Arc<T>>>);
+impl<T: Send + Sync + 'static> Of<T> {
+    pub const fn new() -> Self {
+        Self(std::sync::RwLock::new(None))
+    }
+    pub fn get(&self) -> Option<std::sync::Arc<T>> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub fn set(&self, t: T) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(t));
+    }
+    /// Made on a thread of its own (kept only if the card it was made on is still the one).
+    pub fn make(&'static self, f: impl FnOnce() -> T + Send + 'static) {
+        let n = CARDS.load(Relaxed);
+        std::thread::spawn(move || {
+            let t = f();
+            if CARDS.load(Relaxed) == n {
+                self.set(t);
+            }
+        });
+    }
+    #[cfg(any(target_os = "android", test))]
+    pub fn clear(&self) {
+        aside(self.0.write().unwrap_or_else(|e| e.into_inner()).take());
+    }
+}
+
+/// Let go on a thread of its own: what was made on a card that's gone, whose driver may never be done with it.
+#[cfg(any(target_os = "android", test))]
+pub fn aside<T: Send + 'static>(t: T) {
+    std::thread::spawn(move || drop(t));
+}
 
 /// The background on trial — the one wanted: its place, its name, whether trial.txt names it, and since when it's been drawn. Its
 /// name stays in that file, in the profile, till it's been drawn 10 s or the app closes: a driver that falls over making
@@ -84,6 +121,11 @@ pub fn init(dir: Option<std::path::PathBuf>, restart: bool, software: bool) {
     let _ = AGAIN.set((restart, software));
     let rust = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
+        // (a phone's app goes on after one: the first 50 are written, or one at every picture would fill the file)
+        static N: AtomicU32 = AtomicU32::new(0);
+        if cfg!(target_os = "android") && N.fetch_add(1, Relaxed) >= 50 {
+            return;
+        }
         // (only the drawing thread's: a builder thread's panic is caught by its join, and the app carries on)
         let card = restarts(p.location().map(|l| l.file()), std::thread::current().name());
         let then = if card { if again() { " -> started again" } else { " -> the graphics gone, not started again" } } else { "" };
@@ -153,8 +195,11 @@ pub fn write(what: &str) {
 /// The device's errors written down, never a panic (the first 20 to the file: one each frame would fill it), and its loss.
 pub fn watch(device: &wgpu::Device, info: &wgpu::AdapterInfo, ctx: egui::Context) {
     *CARD.lock().unwrap_or_else(|e| e.into_inner()) = format!("{} (driver {} {}, {:?})", info.name, info.driver, info.driver_info, info.backend);
-    let c = ctx.clone();
+    let (c, n) = (ctx.clone(), CARDS.load(Relaxed));
     device.on_uncaptured_error(std::sync::Arc::new(move |e: wgpu::Error| {
+        if CARDS.load(Relaxed) != n {
+            return; // (a card that's gone)
+        }
         if ERRORS.fetch_add(1, Relaxed) < 20 {
             write(&format!("graphics error {}", e.to_string().replace('\n', " ")));
         }
@@ -162,6 +207,9 @@ pub fn watch(device: &wgpu::Device, info: &wgpu::AdapterInfo, ctx: egui::Context
         c.request_repaint();
     }));
     device.set_device_lost_callback(move |why, msg| {
+        if CARDS.load(Relaxed) != n {
+            return;
+        }
         write(&format!("graphics device lost ({why:?}) {msg}"));
         LOST.store(true, Relaxed);
         ctx.request_repaint();
@@ -189,5 +237,23 @@ mod tests {
         assert!(super::restarts(Some("egui-wgpu/src/renderer.rs"), Some("main")) && super::restarts(Some("wgpu/x.rs"), Some("frames")));
         assert!(!super::restarts(Some("wgpu/src/backend.rs"), Some("gfx-warm")) && !super::restarts(Some("wgpu/x.rs"), None));
         assert!(!super::restarts(Some("src/screen.rs"), Some("main")));
+    }
+
+    // what's made on a card that has gone meanwhile isn't kept for the next one
+    #[test]
+    fn made_on_the_card_there_is() {
+        static A: super::Of<u32> = super::Of::new();
+        static B: super::Of<u32> = super::Of::new();
+        let until = |ok: &dyn Fn() -> bool| (0..200).any(|_| ok() || { std::thread::sleep(std::time::Duration::from_millis(10)); false });
+        A.make(|| 1);
+        assert!(until(&|| A.get().as_deref() == Some(&1)));
+        A.clear();
+        assert!(A.get().is_none());
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        B.make(move || { let _ = rx.recv(); 2 });
+        super::CARDS.fetch_add(1, super::Relaxed);
+        tx.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        assert!(B.get().is_none());
     }
 }

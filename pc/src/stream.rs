@@ -7,7 +7,7 @@
 // has its requests here cut (engine.rs), so one stalled on its host never holds the next up. No server of ours is in
 // the way: this runs inside the app, on this computer only (127.0.0.1, a port of the system's choosing, never the
 // current app's 41739), opens only to the app itself (a key made at each start), and fetches only from YouTube's own
-// stream hosts and the catalogue's previews.
+// stream hosts, Audius's, and the episode's or station's playing — the catalogue's 30-second previews never.
 //
 // Instant start (the shell's kept starts, as they are there): a song's first 256 KB, kept — the next song's fetched
 // ahead, the one playing's taken from its stream's own first part — so it starts the moment it's played, the rest from
@@ -136,7 +136,7 @@ fn drop_start(id: &str) {
 }
 
 /// The next song's start, fetched ahead (on the thread that found it): its first 256 KB in one request — none when it's
-/// here already, or its bytes are still in memory (played this run: Kept).
+/// here already, or its bytes are still in memory (played this run: Kept), nor while YouTube rests from this connection.
 pub fn fetch_start(id: &str, url: &str) {
     let era = heads().lock().unwrap().era;
     if !vid_ok(id) || !host_ok(url) || has_start(id) || enough(url) {
@@ -145,6 +145,9 @@ pub fn fetch_start(id: &str, url: &str) {
     let mem = kept().0.lock().unwrap().get(&key_of(url, id)).and_then(|k| Some((k.total?, k.have.iter().find(|h| h.0 == 0)?.1.iter().take(HEAD as usize).copied().collect::<Vec<u8>>())));
     if let Some((total, b)) = mem {
         return keep_start(id, total, &b, era, true);
+    }
+    if net::resting() {
+        return;
     }
     match net::part(url, 0, HEAD - 1) {
         Ok((206, Some(total), b)) => keep_start(id, total, &b, era, true),
@@ -156,9 +159,9 @@ pub fn fetch_start(id: &str, url: &str) {
 /// A song's stream just found, pressed or about to be: its first 256 KB asked for at once, on a thread of its own — the
 /// engine, asking a moment later, takes them as they come (Open), whatever the quality. `best`: it's the best one, whose
 /// start may be kept. `part`: how far into it it's to be carried on from (0: its start), the half megabyte round there
-/// asked for too. (A catalogue's preview the same way.) Asked by what nobody's waiting for (net::behind): so are these.
+/// asked for too. Asked by what nobody's waiting for (net::behind): so are these, and not while YouTube rests.
 pub fn warm(id: &str, url: &str, part: f64, best: bool) {
-    if ![".googlevideo.com/", ".itunes.apple.com/"].iter().any(|h| url.contains(h)) || !host_ok(url) || best && part <= 0. && has_start(id) {
+    if !url.contains(".googlevideo.com/") || !host_ok(url) || best && part <= 0. && has_start(id) || net::unwaited() && net::resting() {
         return;
     }
     let (id, url) = (id.to_string(), url.to_string());
@@ -356,10 +359,10 @@ fn reply(s: &mut TcpStream, code: u16) -> std::io::Result<()> {
     write!(s, "HTTP/1.1 {code} {why}\r\nContent-Type: text/plain\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
 }
 
-// YouTube's own stream hosts, the catalogue's 30-second previews, Audius's API (its uploads' streams): nothing else is
-// fetched for anyone
+// YouTube's own stream hosts, Audius's API (its uploads' streams): nothing else is fetched for anyone — not the
+// catalogue's 30-second previews: a song plays whole, or says why it can't (the user's word, 28 Dec)
 pub(crate) fn host_ok(url: &str) -> bool {
-    url.strip_prefix("https://").and_then(|r| r.split(['/', '?', ':']).next()).is_some_and(|h| h.ends_with(".googlevideo.com") || h.ends_with(".itunes.apple.com") || h.ends_with(".mzstatic.com") || h == "api.audius.co")
+    url.strip_prefix("https://").and_then(|r| r.split(['/', '?', ':']).next()).is_some_and(|h| h.ends_with(".googlevideo.com") || h == "api.audius.co")
         || crate::shows::door_ok(url) // (and the episode, chapter or concert's song being played, from its own host: shows.rs)
 }
 
@@ -870,6 +873,14 @@ fn fresh(f: &(String, Instant, Instant)) -> bool {
     f.2.elapsed() < Duration::from_secs(15)
 }
 
+// nothing came of a try, begun then: this address failing since, or still
+fn silent(url: &str, began: Instant) {
+    let mut f = FAILING.lock().unwrap();
+    let first = f.iter().find(|f| f.0 == url && fresh(f)).map_or(began, |f| f.1);
+    f.retain(|f| f.0 != url && fresh(f));
+    f.push((url.to_string(), first, Instant::now()));
+}
+
 fn gave_up(url: &str) -> bool {
     FAILING.lock().unwrap().iter().any(|f| f.0 == url && fresh(f) && f.1.elapsed() >= Duration::from_secs(30))
 }
@@ -886,7 +897,17 @@ fn enough(url: &str) -> bool {
 
 /// Whether the stream at this address of the door's is one of those: its song's waited for, not skipped (main.rs).
 pub fn limited(address: &str) -> bool {
-    address.split(['?', '&']).find_map(|kv| kv.strip_prefix("u=")).is_some_and(|u| enough(&dec(u)))
+    source(address).is_some_and(|u| enough(&u))
+}
+
+/// The stream's own address in one of the door's (none in one still to be found: a kept start's).
+pub fn source(address: &str) -> Option<String> {
+    address.split(['?', '&']).find_map(|kv| kv.strip_prefix("u=")).map(dec)
+}
+
+/// Whether a stream's host has been silent or failing just now (FAILING): the line, or the host — not the song.
+pub fn failing() -> bool {
+    FAILING.lock().unwrap().iter().any(fresh)
 }
 
 // it was said now: a stream's of YouTube's, it's limiting this connection — what nobody pressed rests (net.rs), and the
@@ -986,10 +1007,7 @@ fn part_flow(url: &str, from: u64, to: u64, tee: Tee) -> Result<(u16, Option<u64
         }
         if got.len() == had {
             to = at + (to - at) / 2; // (nothing came: half as much)
-            let mut f = FAILING.lock().unwrap(); // (and this address failing since this try, or still)
-            let first = f.iter().find(|f| f.0 == url && fresh(f)).map_or(began, |f| f.1);
-            f.retain(|f| f.0 != url && fresh(f));
-            f.push((url.to_string(), first, Instant::now()));
+            silent(url, began);
         }
         tries = if got.len() >= had + (64 << 10) { 0 } else { tries + 1 }; // (one that moved on isn't a failure)
         std::thread::sleep(Duration::from_millis(300 * tries.max(1)));
@@ -1118,9 +1136,11 @@ fn through(s: &mut TcpStream, url: &str, mime: &str, range: Range, live: bool, n
         }
     }
     let asked = range.map(|(a, z)| format!("bytes={a}-{}", z.map_or(String::new(), |z| z.to_string())));
+    let began = Instant::now();
     let (code, head, mut body) = match net::open(url, asked.as_deref(), live) {
         Ok((code @ (200 | 206), head, body)) => {
             MANY.lock().unwrap().take_if(|m| m.0 == url);
+            FAILING.lock().unwrap().retain(|f| f.0 != url);
             (code, head, body)
         }
         Ok((429, ..)) => {
@@ -1129,7 +1149,12 @@ fn through(s: &mut TcpStream, url: &str, mime: &str, range: Range, live: bool, n
         }
         Ok((403 | 404 | 410, ..)) => return reply(s, 404),
         Ok((416, ..)) => return reply(s, 416),
-        _ => return reply(s, 502),
+        r => {
+            if r.is_err() {
+                silent(url, began); // (no answer: the line, or its host — its song's kept: main.rs)
+            }
+            return reply(s, 502);
+        }
     };
     write!(s, "HTTP/1.1 {code} {}\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nConnection: close\r\n", if code == 206 { "Partial Content" } else { "OK" })?;
     for (k, v) in head {
@@ -1254,7 +1279,8 @@ mod tests {
 
     #[test]
     fn the_door_opens_only_to_the_app_and_only_for_streams() {
-        assert!(host_ok("https://rr3---sn-abc.googlevideo.com/videoplayback?x=1") && host_ok("https://audio-ssl.itunes.apple.com/p.m4a"));
+        assert!(host_ok("https://rr3---sn-abc.googlevideo.com/videoplayback?x=1") && host_ok("https://api.audius.co/v1/tracks/a/stream"));
+        assert!(!host_ok("https://audio-ssl.itunes.apple.com/p.m4a") && !host_ok("https://a1.mzstatic.com/p.m4a"), "a 30-second preview never plays");
         assert!(!host_ok("http://rr3.googlevideo.com/x") && !host_ok("https://googlevideo.com.evil.example/x") && !host_ok("https://example.com/?u=.googlevideo.com") && !host_ok("file:///c:/x"));
         assert_eq!((parse_range("bytes=0-"), parse_range("bytes=100-199"), parse_range("lines=1-2")), (Some((0, None)), Some((100, Some(199))), None));
         let a = address(4321, "https://rr1---sn-x.googlevideo.com/videoplayback?id=a&sig=b%2Fc", "audio/webm; codecs=\"opus\"");
@@ -1513,7 +1539,7 @@ mod tests {
     // just once, two seconds on (once more each time it's been served meanwhile)
     #[test]
     fn too_many_requests_is_asked_once() {
-        let url = "https://audio-ssl.itunes.apple.com/itunes-assets/many/p.m4a";
+        let url = "https://many.googlevideo.com/videoplayback/many/p.m4a";
         fake::host(url, |_, s| drop(s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
         let port = start().unwrap();
         for _ in 0..2 {
@@ -1521,7 +1547,7 @@ mod tests {
             assert!(head.starts_with("HTTP/1.1 404"), "{head}");
         }
         assert!(matches!(part_again(url, 0, 99), Ok((429, ..))));
-        assert!(limited(&address_for(port, url, "audio/mp4", "toomanyvid1", true)) && !limited(&address(port, "https://audio-ssl.itunes.apple.com/other.m4a", "audio/mp4")));
+        assert!(limited(&address_for(port, url, "audio/mp4", "toomanyvid1", true)) && !limited(&address(port, "https://many.googlevideo.com/videoplayback/other.m4a", "audio/mp4")));
         fetch_start("toomanyvid1", url);
         assert_eq!(fake::asked(url).len(), 1, "{:?}", fake::asked(url));
         let (count, end) = ("https://count.example.org/r/pods.example.org/many/ep3.mp3", "https://pods.example.org/many/ep3.mp3");
@@ -1586,21 +1612,6 @@ mod tests {
         let (code, total, b) = open.get(&|_, _, _: Tee| panic!("asked again"), mid, mid + HEAD - 1, &mut |_, _, _| {}).unwrap();
         assert!(code == 206 && total == Some(3 << 20) && b == file[mid as usize..(mid + HEAD) as usize]);
         assert_eq!(fake::asked(url), [format!("bytes=0-{}", HEAD - 1), format!("bytes={from}-{}", from + 2 * HEAD - 1)]);
-    }
-
-    // a preview asked for as its song's looked for elsewhere: there as it's opened, its bytes asked for once
-    #[test]
-    fn a_previews_start_is_here_already() {
-        let url = "https://audio-ssl.itunes.apple.com/itunes-assets/warm/p.m4a";
-        fake::host(url, |r, s| fake::ranged(&[5; 9000], r, s));
-        warm("", url, 0., false);
-        let t0 = Instant::now();
-        while kept().0.lock().unwrap().get(url).is_none_or(|k| k.total.is_none() || !k.busy.is_empty()) {
-            assert!(t0.elapsed().as_secs() < 5, "not fetched");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let r = Open::new(url, "").get(&|_, _, _: Tee| panic!("asked again"), 0, HEAD - 1, &mut |_, _, _| {}).unwrap();
-        assert_eq!((r.0, r.1, r.2.len(), fake::asked(url).len()), (206, Some(9000), 9000, 1));
     }
 
     // a request's line and headers are read 16 KB at most before its key is checked: one that goes on is refused there

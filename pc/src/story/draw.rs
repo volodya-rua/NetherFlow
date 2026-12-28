@@ -90,12 +90,12 @@ fn soften(px: &mut Vec<u8>, w: usize, h: usize, blur: f32, dim: f32) {
 
 // (the scene being drawn for stories, made once and kept: its program, numbers and pictures its own — the screen's
 // renderer isn't touched, and this is held only for a frame at a time)
-static SCENE: Mutex<Option<(usize, gfx::Small)>> = Mutex::new(None);
+pub(super) static SCENE: Mutex<Option<(usize, gfx::Small)>> = Mutex::new(None);
 
 /// Scene k's frame with g's numbers, at w × h: RGBA rows (None: no graphics card, or it can't make the scene).
 pub fn scene_frame(k: usize, mut g: gfx::Globals, w: usize, h: usize) -> Option<Vec<u8>> {
-    let rs = super::GPU.get()?;
     let mut s = SCENE.lock().unwrap_or_else(|e| e.into_inner());
+    let rs = super::GPU.get()?; // (once it's ours: the card there is now)
     if s.as_ref().is_none_or(|x| x.0 != k) {
         *s = Some((k, gfx::Small::new(&rs.device, &rs.queue, k)?));
     }
@@ -940,11 +940,14 @@ impl Prep {
         Some(
             (0..p)
                 .map(|j| {
-                    let mut own: Option<gfx::Small> = None;
+                    let (mut own, mut on) = (None::<gfx::Small>, None);
                     Box::new((j..n).step_by(p).map(move |i| {
-                        let rs = super::GPU.get()?;
+                        let rs = super::GPU.get();
+                        // (a phone's graphics gone since — main.rs, forget —: given up, never a video black from there on)
+                        assert!(on.as_ref().is_none_or(|on| rs.as_ref().is_some_and(|rs| std::sync::Arc::ptr_eq(on, rs))), "the graphics it was made on are gone");
+                        let rs = rs?;
                         if own.is_none() {
-                            own = gfx::Small::new(&rs.device, &rs.queue, k);
+                            (own, on) = (gfx::Small::new(&rs.device, &rs.queue, k), Some(rs.clone()));
                         }
                         let mut g = gfx::Globals { time: g.time + (i as f64 / fps) as f32, ..g };
                         (g.res, g.bres) = ([w as f32, h as f32], [w as f32, h as f32]);

@@ -352,7 +352,7 @@ fn search_look() -> SearchLook {
 /// under one don't take its wheel too.
 pub(crate) fn over_panel(ctx: &egui::Context) -> bool {
     let Some(at) = ctx.input(|i| i.pointer.hover_pos()) else { return false };
-    ["settings-panel", "eq-panel", "together-panel", "cast-panel", "sync-panel", "queue-panel"]
+    ["settings-panel", "eq-panel", "together-panel", "cast-panel", "sync-panel", "queue-panel", "sounds"]
         .iter()
         .any(|k| ctx.read_response(egui::Id::unique(k)).is_some_and(|r| r.rect.contains(at)))
 }

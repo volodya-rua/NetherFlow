@@ -253,6 +253,12 @@ impl App {
                 return self.people_wake();
             }
         };
+        if role == Role::Guest {
+            // (one's own song waited for, or its next: let go — found later, its start would skip the host's for everyone)
+            let ctx = self.ctx.clone();
+            self.radio_act(&ctx, crate::radio::Act::Stay);
+        }
+        let tg = &mut self.people.tg;
         (tg.conn, tg.key, tg.role, tg.relay, tg.since, tg.every, tg.held, tg.applied, tg.state, tg.offs) = (Some(conn), key, role, at, t, [t; 3], false, None, None, Vec::new());
         (tg.last, tg.last_pos) = (String::new(), None);
         if role == Role::Host {
@@ -307,6 +313,11 @@ impl App {
         self.fs.as_ref().map(|f| f.vid.as_str()).filter(|v| !v.is_empty()).unwrap_or(&c.yt)
     }
 
+    // playing, as the guests are told it: a song only being tried again isn't
+    fn tg_playing(&self) -> bool {
+        self.playing && !(self.trouble > 0 && self.status == "● loading")
+    }
+
     // what's playing, as a guest needs it: the song (and its very upload, so the timing's the same), where it's at
     fn tg_now(&self) -> Option<Value> {
         let c = self.pl.current.as_ref()?;
@@ -317,7 +328,7 @@ impl App {
         }
         let id = c.id.parse::<u64>().map_or(json!(c.id), |n| json!(n));
         track["trackId"] = id.clone();
-        Some(json!({ "id": id, "track": track, "vid": vid, "pos": (self.clock().0 * 100.).round() / 100., "playing": self.playing, "at": ms() as u64 }))
+        Some(json!({ "id": id, "track": track, "vid": vid, "pos": (self.clock().0 * 100.).round() / 100., "playing": self.tg_playing(), "at": ms() as u64 }))
     }
 
     /// Four times a second, in a session: the host's song sent every 2 s, changed or not, members not heard from in 30 s
@@ -367,7 +378,7 @@ impl App {
     pub fn tg_host(&mut self, tick: bool) {
         let Some(c) = self.pl.current.as_ref().filter(|_| self.people.tg.role == Role::Host) else { return };
         let (vid, tg) = (self.tg_vid(c), &self.people.tg);
-        let (pos, playing, now, sig) = (self.clock().0, self.playing, ms(), format!("{}|{vid}|{}", c.id, self.playing));
+        let (pos, playing, now, sig) = (self.clock().0, self.tg_playing(), ms(), format!("{}|{vid}|{}", c.id, self.tg_playing()));
         let drift = tg.last_pos.map_or(0., |lp| (pos - (lp + if playing { (now - tg.last_at) / 1000. } else { 0. })).abs());
         if sig != tg.last && !vid.is_empty() || tick && (sig != tg.last || drift > 1.5 || now - tg.last_at > 2000.) {
             let Some(s) = self.tg_now() else { return };

@@ -1316,6 +1316,11 @@ pub fn opened(name: &'static str) -> Option<FontData> {
     open(name)
 }
 
+/// … one already open, by the name egui has it under: a lyrics face, given by Lyrics below (letters.rs).
+pub fn known(name: &str) -> Option<FontData> {
+    OPENED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|x| x.0 == name).map(|x| x.1.clone())
+}
+
 /// A built-in family's Latin letters as a file, for the phone's Kotlin screens: made once, in the app's cache folder.
 pub fn face_file(family: &str, italic: bool) -> String {
     static MADE: Mutex<Vec<(&str, String)>> = Mutex::new(Vec::new());

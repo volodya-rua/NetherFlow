@@ -106,7 +106,7 @@ pub fn draw(st: &mut State, s: &Stage, l: &Lyr, i: usize, dur: f64, c: &crate::s
     st.key = key;
     st.seen = now;
     let fx = Fx { s, lines: &l.lines, i, dur, pace: l.pace, now, dt: c.dt.clamp(0., 0.1), kick: c.kick, emoji: store.get("netherflow.kinemoji") != "Off", fresh, leave, look };
-    let mut ink = Ink::default();
+    let mut ink = Ink::on(&s.p);
     if look == "NFF" {
         soul::draw(&mut st.soul, &fx, key.0, &mut ink, &mut st.said);
     } else if look == "Scroll" {
@@ -303,9 +303,19 @@ impl<X: Default> Lines<X> {
 #[derive(Default)]
 pub struct Ink {
     m: Mesh,
+    l: Mesh, // (a lit pair's light, under it all: halo)
+    under: Vec<Mesh>, // (what was drawn before floor(), in order: the light over it)
+    ctx: Option<eframe::egui::Context>,
 }
 
+/// A lit pair's word being sung: how strong its wide light is (the page's second shadow, half of the word's and its first's).
+pub const WIDE: f32 = 0.9;
+
 impl Ink {
+    /// One that a lit pair's light can be drawn in (halo).
+    pub fn on(p: &Painter) -> Ink {
+        Ink { ctx: Some(p.ctx().clone()), ..Default::default() }
+    }
     fn v(&mut self, pos: Pos2, color: Color32) -> u32 {
         self.m.vertices.push(Vertex { pos, uv: Pos2::ZERO, color });
         self.m.vertices.len() as u32 - 1
@@ -316,9 +326,14 @@ impl Ink {
     }
     /// What's drawn since `from` seen through a mask (its opacity at each point: the page's mask-image).
     pub fn mask(&mut self, from: usize, f: impl Fn(Pos2) -> f32) {
-        for v in &mut self.m.vertices[from..] {
+        for v in self.m.vertices[from..].iter_mut().chain(&mut self.l.vertices).chain(self.under.iter_mut().flat_map(|m| &mut m.vertices)) {
             v.color = fade(v.color, f(v.pos));
         }
+    }
+    /// What's drawn so far is behind all that comes: a lit pair's light, which goes under every letter, goes over it (the
+    /// cube's faces behind its line, the black hole before the letters in front of it).
+    pub fn floor(&mut self) {
+        self.under.extend([std::mem::take(&mut self.l), std::mem::take(&mut self.m)].into_iter().filter(|m| !m.is_empty()));
     }
     /// A flat polygon round its middle `c`: a fan from it.
     pub fn fan(&mut self, c: (Pos2, Color32), pts: &[(Pos2, Color32)]) {
@@ -426,12 +441,27 @@ impl Ink {
     }
     /// Another's drawing, over this one's.
     pub fn add(&mut self, o: Ink) {
+        if !o.under.is_empty() {
+            self.floor();
+            self.under.extend(o.under);
+        }
         self.m.append(o.m);
+        if self.l.is_empty() || o.l.texture_id == self.l.texture_id {
+            self.l.append(o.l);
+        }
     }
     /// A galley in one colour.
     pub fn plain(&mut self, g: &Galley, at: &dyn Fn(Pos2) -> Pos2, c: Color32) {
         if c.a() > 0 {
             self.text(g, at, &|_| c, &[]);
+        }
+    }
+    /// A lit pair's galley (Neon's: fonts.rs's glow) alight, soft and close along its strokes — or `wide`, round the word
+    /// being sung —, coloured by `col` at each letter's x: letters.rs.
+    pub fn halo(&mut self, g: &Galley, wide: bool, at: &dyn Fn(Pos2) -> Pos2, col: &dyn Fn(f32) -> Color32) {
+        let k = lk().glow; // (Customize › Lyrics glow)
+        if let Some(ctx) = self.ctx.as_ref().filter(|_| k > 0.) {
+            crate::letters::light(ctx, &mut self.l, g, wide, at, &|x| fade(col(x), k));
         }
     }
     /// A galley glowing (the page's text-shadow / drop-shadow 0 0 r: faint copies all round, `r` in its own space).
@@ -501,15 +531,17 @@ impl Ink {
     // ponytail: text laid out after this in the same frame that grows the texture leaves these glyphs wrong for that one
     // frame; to be exact, the mesh would be made at tessellation (a paint callback)
     pub fn paint(mut self, p: &Painter) {
-        if self.m.vertices.is_empty() {
-            return;
-        }
+        self.floor();
         let [w, h] = p.ctx().fonts(|f| f.font_image_size());
         let k = vec2(1. / w as f32, 1. / h as f32);
-        for v in &mut self.m.vertices {
-            v.uv = pos2(v.uv.x * k.x, v.uv.y * k.y);
+        for mut m in self.under {
+            if m.texture_id == Mesh::default().texture_id {
+                for v in &mut m.vertices {
+                    v.uv = pos2(v.uv.x * k.x, v.uv.y * k.y);
+                }
+            }
+            p.add(Shape::mesh(m));
         }
-        p.add(Shape::mesh(self.m));
     }
 }
 
@@ -893,8 +925,8 @@ impl Lit {
 
 /// A word: galley `g`, its top left at `o` in the word's own space (which `at` takes onto the stage); `em` its size;
 /// `lift` how far it's the one being sung (eased — the page's translateY(-.05em) scale(1.04) on .w.now > span); `glow`
-/// the page's drop-shadow round it (its strength in the alpha); `al` its opacity; `tubes`: a lit pair's faces (Neon,
-/// Disco…) glow a little round every word.
+/// the page's drop-shadow round it (its strength in the alpha); `al` its opacity; `tubes`: the colour a lit pair's words
+/// (Neon's, Disco's…) are alight in, every one of them.
 #[allow(clippy::too_many_arguments)]
 pub fn word(ink: &mut Ink, g: &Galley, o: Pos2, at: &dyn Fn(Pos2) -> Pos2, em: f32, lit: Lit, lift: f32, glow: Option<Color32>, al: f32, tubes: Color32) {
     let w = g.size().x;
@@ -903,24 +935,30 @@ pub fn word(ink: &mut Ink, g: &Galley, o: Pos2, at: &dyn Fn(Pos2) -> Pos2, em: f
     let sc = 1. + 0.04 * lift * k.lift;
     let up = -0.05 * em * lift * k.lift;
     let m = |q: Pos2| at(c + (q + o.to_vec2() - c) * sc + vec2(0., up));
-    if crate::fonts::now().glow && tubes.a() > 0 {
-        ink.glow(g, &m, fade(tubes, 0.85 * al), 0.06 * em);
-    }
-    if let Some(gc) = glow {
-        ink.glow(g, &m, fade(gc, al), 0.11 * em);
-    }
     let pad = crate::fonts::pad(); // (a script face's .32em: room for its swashes)
     let x = |f: f32| -pad * em + (w + 2. * pad * em) * f;
     let (a, b) = k.sweep(lit.prog);
     let (xa, xb) = (x(a), x(b));
+    let col = |gx: f32| {
+        let gx = if lit.rtl { w - gx } else { gx };
+        // (not begun, or over: all of it, its light's far corners too)
+        let k = if lit.prog <= 0. { 1. } else if lit.prog >= 1. { 0. } else { ((gx - xa) / (xb - xa)).clamp(0., 1.) };
+        fade(mix(lit.lit, lit.dim, k), al)
+    };
+    if crate::fonts::now().glow && tubes.a() > 0 {
+        // (the page's .fp-glow: every word's light as strong as its ink there, the one being sung's full, and a wide one)
+        let on = if glow.is_some() { lift.clamp(0., 1.) } else { 0. };
+        ink.halo(g, false, &m, &|x| fade(tubes, (0.7 + 0.3 * on) * col(x).a() as f32 / 255.));
+        if on > 0. {
+            ink.halo(g, true, &m, &|x| fade(tubes, WIDE * on * col(x).a() as f32 / 255.));
+        }
+    } else if let Some(gc) = glow {
+        ink.glow(g, &m, fade(gc, al), 0.11 * em);
+    }
     if lit.lit == lit.dim || lit.prog >= 1. || lit.prog <= 0. {
         let c = if lit.prog <= 0. { lit.dim } else { lit.lit };
         return ink.plain(g, &m, fade(c, al));
     }
-    let col = |gx: f32| {
-        let gx = if lit.rtl { w - gx } else { gx };
-        fade(mix(lit.lit, lit.dim, ((gx - xa) / (xb - xa)).clamp(0., 1.)), al)
-    };
     let cuts = if lit.rtl { [w - xa, w - xb] } else { [xa, xb] };
     ink.text(g, &m, &col, &cuts);
 }

@@ -502,7 +502,11 @@ impl Renderer {
             texture_flag_buffers,
             textures: HashMap::default(),
             atlas: Default::default(),
-            next_user_texture_id: 0,
+            // (each renderer's own block of them: a picture kept from one whose device was lost is never taken for another's)
+            next_user_texture_id: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                NEXT.fetch_add(1 << 32, std::sync::atomic::Ordering::Relaxed)
+            },
             samplers: HashMap::default(),
             options,
             callback_resources: CallbackResources::default(),
@@ -1396,7 +1400,9 @@ fn read_texture(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Text
     enc.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } }, texture.size());
     queue.submit([enc.finish()]);
     buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-    device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+    // (a phone's graphics that never answer: not waited for but two seconds)
+    let wait = wgpu::PollType::Wait { submission_index: None, timeout: cfg!(target_os = "android").then_some(std::time::Duration::from_secs(2)) };
+    device.poll(wait).ok()?;
     let data = buffer.slice(..).get_mapped_range().ok()?;
     let mut pixels = Vec::with_capacity(w as usize * h as usize);
     for line in data.chunks_exact(row as usize) {

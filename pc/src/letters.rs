@@ -8,7 +8,7 @@ use skrifa::{outline::DrawSettings, prelude::*, MetadataProvider};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock, Mutex};
-use vello_cpu::kurbo::{Affine, BezPath};
+use vello_cpu::kurbo::{Affine, BezPath, Shape as _};
 
 type Shape = Option<(BezPath, f32)>; // (a letter's outline, its baseline at 0, y up; the face's own nudge down, points)
 
@@ -18,9 +18,17 @@ struct Kept {
     spun: HashMap<u64, (TextureHandle, f32, u64)>, // (spun's: its words, the picture, its side in points, the pass last shown)
     shapes: HashMap<(egui::FontFamily, char, u32, Vec<(u32, u32)>), Shape>,
     pass: u64,
+    lights: Lights,
 }
 
 static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(Default::default);
+
+/// The graphics card gone (main.rs, forget): the pictures made for it.
+#[cfg(target_os = "android")]
+pub fn gone() {
+    let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let _old = (std::mem::take(&mut k.rings), std::mem::take(&mut k.spun), std::mem::take(&mut k.lights));
+}
 
 /// The ring's letters, each laid out alone, with the point its middle goes to and its angle, drawn as one picture about
 /// `c`; false (nothing drawn): a letter whose outline isn't to be had (egui's own way then).
@@ -79,7 +87,7 @@ fn paths(kept: &mut Kept, ctx: &egui::Context, letters: &[(Arc<Galley>, Pos2, f3
         let (Some(row), Some(sec)) = (g.rows.first(), g.job.sections.first()) else { continue };
         let Some(gl) = row.glyphs.first().filter(|gl| !gl.chr.is_whitespace()) else { continue };
         let f = &sec.format;
-        let key = (f.font_id.family.clone(), gl.chr, f.font_id.size.to_bits(), f.coords.as_ref().iter().map(|(t, v)| (u32::from_be_bytes(t.to_be_bytes()), v.to_bits())).collect::<Vec<_>>());
+        let key = (f.font_id.family.clone(), gl.chr, f.font_id.size.to_bits(), axes(&f.coords));
         if !kept.shapes.contains_key(&key) {
             let s = shape(ctx, &f.font_id, &f.coords, gl.chr);
             kept.shapes.insert(key.clone(), s);
@@ -153,11 +161,110 @@ pub fn spun(p: &egui::Painter, c: Pos2, key: u64, letters: impl FnOnce() -> Vec<
     true
 }
 
+// a face's variation, as a key
+fn axes(c: &eframe::epaint::text::VariationCoords) -> Vec<(u32, u32)> {
+    c.as_ref().iter().map(|(t, v)| (u32::from_be_bytes(t.to_be_bytes()), v.to_bits())).collect()
+}
+
+// The light round the letters of a lit pair (Neon's, Disco's…: fonts.rs's glow) — the page's drop-shadow(0 0 .1em), and the
+// wide one round the word being sung, .4em: each letter's shape blurred once, small (a blur has nothing finer), all of them
+// in one picture, and stretched to any size: soft along its strokes, one layer of drawing however wide (copies of the word
+// round it: a hard edge, or dozens of layers).
+const EM: f32 = 24.; // (pixels an em there; a wide one's a quarter of it)
+const BLUR: f32 = 0.1 * EM; // (… and how far each is blurred: .1em, or .4)
+const SIDE: usize = 512;
+const ROW: usize = 48;
+
+#[derive(Default)]
+struct Lights {
+    tex: Option<TextureHandle>,
+    next: (usize, usize),
+    at: HashMap<(egui::FontFamily, char, Vec<(u32, u32)>, bool), Option<(Rect, Rect)>>, // (where it goes about the letter's place on its baseline, ems; where it is in the picture)
+}
+
+impl Lights {
+    fn cell(&mut self, ctx: &egui::Context, f: &egui::TextFormat, ch: char, wide: bool) -> Option<(Rect, Rect)> {
+        let key = (f.font_id.family.clone(), ch, axes(&f.coords), wide);
+        if let Some(c) = self.at.get(&key) {
+            return *c;
+        }
+        let em = if wide { EM / 4. } else { EM };
+        let made = shape(ctx, &egui::FontId::new(em, f.font_id.family.clone()), &f.coords, ch).filter(|s| !s.0.elements().is_empty()).map(|(path, dy)| {
+            let (b, pad) = (path.bounding_box(), 3. * BLUR as f64);
+            // (one too tall for its row, or too wide: smaller)
+            let k = ((ROW - 2) as f64 / (b.height() + 2. * pad)).min((SIDE - 2) as f64 / (b.width() + 2. * pad)).min(1.);
+            let [w, h] = [b.width(), b.height()].map(|x| ((x + 2. * pad) * k).ceil() as usize);
+            let (n, s) = (w.max(h), BLUR * k as f32);
+            let a = drawn(n as u16, &[(path, Affine::scale(k) * Affine::translate((pad - b.x0, pad + b.y1)) * Affine::FLIP_Y)]);
+            let a = blur(&blur(&a.pixels.iter().map(|p| p.a() as f32).collect::<Vec<_>>(), n, s), n, s);
+            let img = egui::ColorImage::new([w, h], (0..w * h).map(|i| Color32::from_white_alpha((a[i / w * n + i % w] + 0.5) as u8)).collect());
+            if self.next.0 + w > SIDE {
+                self.next = (0, self.next.1 + ROW);
+            }
+            if self.next.1 + ROW > SIDE {
+                (self.tex, self.next) = (None, (0, 0)); // (full: begun anew)
+                self.at.clear();
+            }
+            let (x, y) = self.next;
+            self.next.0 += w + 1;
+            self.tex.get_or_insert_with(|| ctx.load_texture("lights", egui::ColorImage::filled([SIDE; 2], Color32::TRANSPARENT), TextureOptions::LINEAR)).set_partial([x, y], img, TextureOptions::LINEAR);
+            let (size, one) = (egui::vec2(w as f32, h as f32), SIDE as f32);
+            (Rect::from_min_size(egui::pos2((b.x0 - pad) as f32 / em, (dy - (b.y1 + pad) as f32) / em), size / (em * k as f32)), Rect::from_min_size(egui::pos2(x as f32, y as f32) / one, size / one))
+        });
+        self.at.insert(key, made);
+        made
+    }
+}
+
+// `a` (n by n) blurred along its rows, `s` pixels of it, and laid on its side: twice, and it's blurred both ways
+fn blur(a: &[f32], n: usize, s: f32) -> Vec<f32> {
+    let r = (3. * s).ceil() as isize;
+    let k: Vec<f32> = (-r..=r).map(|i| (-(i * i) as f32 / (2. * s * s)).exp()).collect();
+    let all: f32 = k.iter().sum();
+    let at = |x: isize, y: usize| if x < 0 || x >= n as isize { 0. } else { a[y * n + x as usize] };
+    (0..n * n).map(|i| (-r..=r).zip(&k).map(|(d, k)| at((i / n) as isize + d, i % n) * k).sum::<f32>() / all).collect()
+}
+
+/// That light of each of `g`'s letters — close, or `wide` —, put on `m` (a mesh with nothing else on it): its corners
+/// through `at` (from the galley's own top left), coloured by `col` at their x in the galley.
+pub fn light(ctx: &egui::Context, m: &mut egui::Mesh, g: &Galley, wide: bool, at: &dyn Fn(Pos2) -> Pos2, col: &dyn Fn(f32) -> Color32) {
+    let Some(f) = g.job.sections.first().map(|s| &s.format) else { return };
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    for row in &g.rows {
+        for gl in row.glyphs.iter().filter(|gl| !gl.uv_rect.is_nothing() && !gl.is_color) {
+            let Some((r, uv)) = kept.lights.cell(ctx, f, gl.chr, wide) else { continue };
+            let Some(tex) = kept.lights.tex.as_ref().map(|t| t.id()) else { continue };
+            if m.is_empty() {
+                m.texture_id = tex;
+            } else if m.texture_id != tex {
+                return; // (the picture begun anew half way: the rest of its light from the next frame)
+            }
+            let o = row.pos.to_vec2() + gl.pos.to_vec2();
+            let k = m.vertices.len() as u32;
+            for (p, uv) in [(r.left_top(), uv.left_top()), (r.right_top(), uv.right_top()), (r.left_bottom(), uv.left_bottom()), (r.right_bottom(), uv.right_bottom())] {
+                let p = p * f.font_id.size + o;
+                m.vertices.push(egui::epaint::Vertex { pos: at(p), uv, color: col(p.x) });
+            }
+            m.add_triangle(k, k + 1, k + 2);
+            m.add_triangle(k + 2, k + 1, k + 3);
+        }
+    }
+}
+
+/// … on the painter at once, under what's drawn after it.
+pub fn lit(p: &egui::Painter, g: &Galley, wide: bool, at: &dyn Fn(Pos2) -> Pos2, col: &dyn Fn(f32) -> Color32) {
+    let mut m = egui::Mesh::default();
+    light(p.ctx(), &mut m, g, wide, at, col);
+    if !m.is_empty() {
+        p.add(egui::Shape::mesh(m));
+    }
+}
+
 /// A letter's outline as egui draws it: in the face egui takes it from (the family's first that has it), its size and
 /// variation (the face's own, then the text's).
 fn shape(ctx: &egui::Context, font: &egui::FontId, coords: &eframe::epaint::text::VariationCoords, ch: char) -> Shape {
     let name = ctx.fonts_mut(|f| f.characters(&font.family).get(&ch).and_then(|n| n.first().cloned()))?;
-    let data = ctx.fonts(|f| f.definitions().font_data.get(&name).map(|d| (**d).clone()).or_else(|| f.discovered_fonts().iter().find(|i| i.name == name).map(|i| i.data.clone())))?;
+    let data = ctx.fonts(|f| f.definitions().font_data.get(&name).map(|d| (**d).clone()).or_else(|| f.discovered_fonts().iter().find(|i| i.name == name).map(|i| i.data.clone()))).or_else(|| crate::fonts::known(&name))?;
     let bytes: &[u8] = (*data.font).as_ref();
     let face = FontRef::from_index(bytes, data.index).ok()?;
     let id = face.charmap().map(ch)?;
@@ -185,5 +292,41 @@ impl skrifa::outline::OutlinePen for Pen {
     }
     fn close(&mut self) {
         self.0.close_path();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // a lit font's light: a letter's four corners each, about it and past its edges; the blur soft, even and losing nothing
+    #[test]
+    fn a_letters_light_is_soft_and_round_it() {
+        let mut a = vec![0f32; 21 * 21];
+        a[10 * 21 + 10] = 255.;
+        let b = blur(&blur(&a, 21, 2.4), 21, 2.4);
+        assert!((b.iter().sum::<f32>() - 255.).abs() < 1. && (b[10 * 21 + 7] - b[7 * 21 + 10]).abs() < 1e-3 && b[10 * 21 + 10] > b[10 * 21 + 12] && b[10 * 21 + 12] > b[10 * 21 + 15]);
+        let (ctx, mut m, mut at) = (egui::Context::default(), egui::Mesh::default(), Rect::NOTHING);
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            let g = ui.painter().layout_no_wrap("Hi".into(), egui::FontId::proportional(40.), Color32::WHITE);
+            light(ui.ctx(), &mut m, &g, false, &|q| q, &|_| Color32::RED);
+            at = g.mesh_bounds;
+        });
+        let r = m.calc_bounds();
+        assert_eq!((m.vertices.len(), m.indices.len()), (8, 12));
+        assert!(r.contains_rect(at) && (at.left() - r.left() - 12.).abs() < 3. && (r.bottom() - at.bottom() - 12.).abs() < 3., "{r:?} round {at:?}");
+        // (a lyrics face, given to egui by a provider: its letters too)
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx, None);
+        let mut m = egui::Mesh::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            let f = egui::FontId::new(90., egui::FontFamily::Name("lyr 2 0 0".into()));
+            let g = ui.painter().layout_no_wrap("river".into(), f, Color32::WHITE);
+            light(ui.ctx(), &mut m, &g, false, &|q| q, &|_| Color32::RED);
+            let close = m.calc_bounds();
+            light(ui.ctx(), &mut m, &g, true, &|q| q, &|_| Color32::RED);
+            assert!((close.left() - m.calc_bounds().left() - 81.).abs() < 6.); // (the wide one: .9em further)
+        });
+        assert_eq!(m.vertices.len(), 40);
     }
 }

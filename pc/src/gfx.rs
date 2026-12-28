@@ -545,6 +545,11 @@ pub fn keep(profile: std::path::PathBuf) {
 // (Vulkan's cache of the programs it compiles — Linux, the phone —, kept in the profile's "vulkan.cache" and loaded at the
 // next start; data of another card or driver is left unused by wgpu. With it, how much of it is saved)
 static CACHE: std::sync::Mutex<Option<(wgpu::Device, wgpu::PipelineCache, usize)>> = std::sync::Mutex::new(None);
+/// Another card, or none (main.rs: card_begin, forget): the last one's let go. (Two opened one after another can't be told
+/// apart by `==`: each is the first of its own instance.)
+pub fn gone() {
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
 pub(crate) fn cached(device: &wgpu::Device) -> Option<wgpu::PipelineCache> {
     if !device.features().contains(wgpu::Features::PIPELINE_CACHE) {
         return None;

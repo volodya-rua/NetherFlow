@@ -98,9 +98,9 @@ fn glow(th: Th, l: f32) -> Option<Color32> {
     (l > 0.02).then(|| fade(th.a, 0.55 * l.min(1.)))
 }
 
-/// A lit pair's glow round every word (the page's .fp-glow drop-shadow).
+/// What a lit pair's words are alight in (the page's .fp-glow drop-shadow: word()).
 fn tubes(th: Th) -> Color32 {
-    fade(th.a, 0.55)
+    th.a
 }
 
 /// Word i is the one being sung (not a break's dot).
@@ -688,9 +688,12 @@ fn wave(fx: &Fx, ink: &mut Ink, ln: &mut Ln<X>, said: &mut String) {
                 false => unlit,
             };
             if crate::fonts::now().glow {
-                ink.glow(&g, &place, fade(tubes(th), 0.85 * e), 0.06 * size);
-            }
-            if let Some(gc) = glow(th, l) {
+                let on = ln.is_lit(i, k, n);
+                ink.halo(&g, false, &place, &|_| fade(tubes(th), if on { 0.7 } else { 0.15 } * e));
+                if l > 0. {
+                    ink.halo(&g, true, &place, &|_| fade(tubes(th), WIDE * l.min(1.) * if on { 1. } else { 0.2 } * e));
+                }
+            } else if let Some(gc) = glow(th, l) {
                 ink.glow(&g, &place, fade(gc, e), 0.11 * size);
             }
             ink.plain(&g, &place, fade(col, e));
@@ -765,6 +768,13 @@ fn shatter(fx: &Fx, ink: &mut Ink, ln: &mut Ln<X>, said: &mut String) {
             }
             let al = ln.after(ln.lit_at(i, k, n), 0.3, EASE) * al_cur * (1. - lt / 0.12).max(0.);
             let place = |p: Pos2| span.at(*at + p.to_vec2());
+            if crate::fonts::now().glow {
+                ink.halo(g, false, &place, &|_| fade(tubes(th), 0.7 * al));
+                if l > 0. {
+                    ink.halo(g, true, &place, &|_| fade(tubes(th), WIDE * l.min(1.) * al));
+                }
+                continue;
+            }
             if sung_now(ln, i) {
                 ink.bloom(g, &place, fade(th.a, 0.5 * al), 0.3 * size);
             }
@@ -1050,6 +1060,7 @@ fn cube(fx: &Fx, ink: &mut Ink, ln: &mut Ln<X>, said: &mut String) {
     let mut order: Vec<usize> = (0..6).collect();
     order.sort_by(|&a, &b| depth(&faces[b].0, &faces[b].1).total_cmp(&depth(&faces[a].0, &faces[a].1)));
     let line = |ink: &mut Ink| {
+        ink.floor(); // (the faces behind it)
         let at = |q: Pos2| md.at(q);
         beside(s, ln, ink, &f, s.room.left() + 0.06 * w, 0.88 * w, 1., 0., since, &at);
         let eye = M4::eye(800.).about2(f.cur.center());

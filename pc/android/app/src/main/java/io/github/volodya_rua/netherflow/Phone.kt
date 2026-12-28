@@ -66,7 +66,8 @@ object Phone {
         ContextCompat.registerReceiver(c, object : BroadcastReceiver() { override fun onReceive(x: Context, i: Intent) { h.postDelayed({ tell() }, 500) } },
             IntentFilter("androidx.car.app.connection.action.CAR_CONNECTION_UPDATED"), ContextCompat.RECEIVER_EXPORTED)
         try {
-            c.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            val nets = c.getSystemService(ConnectivityManager::class.java)
+            nets?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(n: Network, k: NetworkCapabilities) {
                     val p = if (k.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) "0" else "1"
                     if (p != paid) { paid = p; Core.nativeSend("metered", p) }
@@ -82,6 +83,7 @@ object Phone {
                     if (p != proxy) { proxy = p; Core.nativeSend("proxy", p) }
                 }
             })
+            if (nets != null && nets.activeNetwork == null) { online = "0"; Core.nativeSend("net", "0") } // (opened with none: that says nothing)
         } catch (e: Exception) { Log.w("NetherFlow", "the net: $e") }
         aside.execute { NowPlayingWidget.refresh(c) } // (just begun: a song from before the app was ended isn't on any more)
         c.contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, object : ContentObserver(h) { override fun onChange(self: Boolean) = loud() })

@@ -1123,7 +1123,7 @@ impl App {
         let url = stream::address(self.door, &t.ep, mime);
         self.eng.play_src(0, &url, at);
         self.eng.send(json!({ "op": "rate", "id": 0, "v": speed }));
-        self.fs = Some(crate::uploads::Ready { url, vid: String::new(), itag: 0, mime: mime.into(), bitrate: 0, dur: t.dur, loud: 0., preview: None });
+        self.fs = Some(crate::uploads::Ready { url, vid: String::new(), itag: 0, mime: mime.into(), bitrate: 0, dur: t.dur, loud: 0. });
         self.status = format!("◆ {}{}{}", kind_words(&t.id), times(speed), if at > 0. { format!(" | from {}", ui::mmss(at)) } else { String::new() });
         self.note(format!("episode {} | {} | from {at:.0} | {mime} | {}", t.title, kind_words(&t.id), t.ep));
         true
@@ -1412,9 +1412,9 @@ impl App {
     // opened again, or Try again) — None while it comes
     fn want(&mut self, key: &str, extra: &str) -> Option<Result<Got, String>> {
         // (asked for ahead, and a second and a half on its way now that it's wanted: asked for once more alongside, as
-        // what's pressed is — net.rs)
+        // what's pressed is — net.rs; Apple's lists never)
         let ahead = net::unwaited();
-        let slow = !ahead && self.shows.got.get(key).is_some_and(|x| x.1.is_none() && self.t - x.0 > 1.5) && self.shows.ahead.remove(key);
+        let slow = !ahead && !key.starts_with("pod") && self.shows.got.get(key).is_some_and(|x| x.1.is_none() && self.t - x.0 > 1.5) && self.shows.ahead.remove(key);
         let fresh = !slow && self.shows.got.get(key).is_some_and(|x| x.1.is_none() || self.t - x.0 < 1200.);
         if !fresh {
             let t = self.t;

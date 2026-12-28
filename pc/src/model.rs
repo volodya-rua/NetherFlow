@@ -269,7 +269,7 @@ impl Player {
             if n.is_none() && self.repeat == Repeat::All {
                 self.heard.clear();
                 self.order = std::mem::take(&mut self.round); // (the round drawn ahead, if it was: its first song the one Smooth mix readied)
-                n = self.shuffle_next();
+                n = self.shuffle_next().or_else(|| self.queue.first().cloned()); // (a list of one song: it again)
             }
             return n.map(|t| self.start(t, false));
         }

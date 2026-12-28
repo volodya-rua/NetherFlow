@@ -38,7 +38,7 @@ pub fn search(q: &str) -> Result<Vec<Track>, String> {
 pub fn ready(door: u16, t: &Track) -> Option<Ready> {
     let id = t.id.strip_prefix("au:").filter(|i| !i.is_empty())?;
     let url = format!("{API}/tracks/{}/stream?app_name=NetherFlow", net::enc(id));
-    Some(Ready { url: stream::address(door, &url, "audio/mpeg"), vid: String::new(), itag: 0, mime: "audio/mpeg".into(), bitrate: 0, dur: t.dur, loud: 0., preview: None })
+    Some(Ready { url: stream::address(door, &url, "audio/mpeg"), vid: String::new(), itag: 0, mime: "audio/mpeg".into(), bitrate: 0, dur: t.dur, loud: 0. })
 }
 
 impl App {

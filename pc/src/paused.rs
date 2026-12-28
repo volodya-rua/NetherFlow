@@ -64,6 +64,12 @@ impl App {
         self.flow_stops() && !self.playing && self.resume.is_none() && self.pl.current.is_some()
     }
 
+    /// Paused, with the background's motion Off, stopped by the pause, or less motion asked for: the timeline a still
+    /// picture too.
+    pub fn line_still(&self) -> bool {
+        !self.playing && (self.bgq().still || !crate::cursor::motion() || self.flow_k == 0.)
+    }
+
     /// A frame of it (screen.rs, before anything's drawn). What has just begun ends first (flow_hold): words coming in,
     /// a picture fading.
     pub fn flow_tick(&mut self) {

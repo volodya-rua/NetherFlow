@@ -17,7 +17,8 @@
 #   nointernet       every source fails (HTTP 500)
 #   robotcheck       YouTube answers with its "unusual traffic" page (all it's asked: the file yt-refuse)
 # and by song: "Paper Moons" has an upload that's gone, "Harbour Lights" one behind an age check (the app never
-# passes one: both fall back to the 30-second preview).
+# passes one: neither plays). More of them gone: their ids in the file yt-gone beside the port file ("all": every one);
+# yt-dead there: YouTube answers nothing at all, each connection shut (a line that breaks off).
 import http.server, json, math, random, struct, sys, threading, time, urllib.parse, zlib, os
 
 ARTISTS = {501: ("The Testers", "Pop"), 502: ("Neon & the 808s", "Electronic"), 503: ("Lumen Vale", "Alternative"), 504: ("परीक्षक", "Bollywood"), 505: ("Crystal Fen", "Indie Pop")}
@@ -403,6 +404,9 @@ class H(http.server.BaseHTTPRequestHandler):
         no = knob("yt-refuse", str) if host.endswith("youtube.com") else ""
         if no == "pages" and sent.get("continuation"):
             return self.answer(503, json.dumps({"error": {"code": 503, "message": "The service is currently unavailable."}}))
+        if knob("yt-dead", str) and host.endswith(("youtube.com", ".googlevideo.com")):
+            self.close_connection = True
+            return
         if host.endswith("youtube.com") and "robotcheck" in term or no == "all" or no == "search" and not path.endswith(("/player", "/visitor_id")):
             return self.answer(429, SORRY, "text/html; charset=utf-8")
         if host == "music.youtube.com" and path.endswith("/search"):
@@ -426,7 +430,7 @@ class H(http.server.BaseHTTPRequestHandler):
             vid = sent.get("videoId", "")
             if vid.startswith("agegate"):
                 return self.answer(200, json.dumps({"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm your age"}}))
-            if vid.startswith("gone"):
+            if vid.startswith("gone") or {vid, "all"} & set(knob("yt-gone", str).split()):
                 return self.answer(200, json.dumps({"playabilityStatus": {"status": "ERROR", "reason": "Video unavailable"}}))
             if vid.startswith("cipher"):  # (every stream behind a cipher, no plain address: one FlowStream never works out)
                 f = {"itag": 137, "mimeType": 'video/mp4; codecs="avc1.640028"', "width": 1920, "height": 1080, "signatureCipher": "s=AB&sp=sig&url=https%3A%2F%2Frr1---sn-standin.googlevideo.com%2Fvideoplayback%3Fid%3D" + vid}
@@ -444,14 +448,12 @@ class H(http.server.BaseHTTPRequestHandler):
             fmt = lambda itag: {"itag": itag, "url": "https://rr1---sn-standin.googlevideo.com/videoplayback?id=%s&itag=%d%s" % (vid, itag, stale), "mimeType": MEDIA[itag][1], "bitrate": 96000, "contentLength": str(len(YT140[0] if itag == 140 else MEDIA[itag][0])), "approxDurationMs": str(secs * 1000), "loudnessDb": 1.5}
             only = [140] if knob("mp4-only") else sorted(MEDIA)  # (mp4-only beside the port file: songs YouTube has no Opus of — smoke-playreal.sh)
             return self.answer(200, json.dumps({"playabilityStatus": {"status": "OK"}, "videoDetails": {"videoId": vid, "lengthSeconds": str(secs)}, "streamingData": {"expiresInSeconds": "21600", "adaptiveFormats": [fmt(i) for i in only] + more}}))
-        if host.endswith(".googlevideo.com") or host == "audio-ssl.itunes.apple.com":
-            # a song's stream, the part asked for (a megabyte at a time, as the app asks); a preview: the AAC one
+        if host.endswith(".googlevideo.com"):
+            # a song's stream, the part asked for (a megabyte at a time, as the app asks)
             own = [m for x in EXTRA if hasattr(x, "media") for m in [x.media(q)] if m]  # (a part's own: standin_mv.py's video)
             data, kind = own[0] if own else MEDIA[int(q.get("itag", 140)) if int(q.get("itag", 140)) in MEDIA else sorted(MEDIA)[0]]
             if not own and q.get("itag") == "140" and host.endswith(".googlevideo.com"):
                 data = YT140[0]
-            if host == "audio-ssl.itunes.apple.com" and os.environ.get("STANDIN_PREVIEW"):  # (a file laid out as Apple's previews are: its index at its start)
-                data = open(os.environ["STANDIN_PREVIEW"], "rb").read()
             if own and slow_mv():  # (each part of the music video as long in coming as the real internet's)
                 time.sleep(slow_mv())
             kind = kind.split(";")[0]

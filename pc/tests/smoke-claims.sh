@@ -104,20 +104,20 @@ NET=""
 go "saved,look,row:0,look,look,look" 4 'status ◆ saved on this device' 'sync +0.10 | for netherflow.off.auAuOwn01'
 NET=$NET_CL
 
-# ---------- Three songs in a row that won't load: on to the next twice, then tried again ----------
-# four found songs in a playlist; the internet down (every request answered "not here"): the first two said and
-# skipped, the third waits to be tried again — the fourth never asked for. (Instant start off: their first quarter of a
-# minute, kept as each was pressed, would play first)
+# ---------- Three songs in a row that can't be had: passed over, and the fourth plays ----------
+# four found songs in a playlist, every upload of the first three gone (yt-gone): the first two said and skipped at once,
+# the third tried once more after 10 s, then skipped too — a list never ends at three of them (28 Dec: it did). (Instant
+# start off: their first quarter of a minute, kept as each was pressed, would play first)
 cl_in skip
 go "set:Instant start=Off,search,type:crystal,look,look,look,newlist:Found,result:0,addto:0,result:1,addto:0,result:2,addto:0,result:3,addto:0,look" 7 'lists ["Found (4)"]'
-NET="$NET_CL/down"
-go "list:0,playall,$(cl_looks 18)" 9 "status ◌ it wouldn't load: trying again in 10 s"
-# (each song's start and its failure, in order: the first two each followed by the next's start, the third by none)
-order=$(sed -n '/^do list:0/,$p' "$T/log" | grep -E '^(play|failed) ' | cut -d'|' -f1 | head -6 | tr '\n' ',')
-[ "$order" = "play Crystal Clear ,failed Crystal Clear ,play Crystal Garden ,failed Crystal Garden ,play Crystal Tide ,failed Crystal Tide ," ] \
-    && grep -q "said Crystal Garden wouldn't load: on to the next" "$T/log" && ! grep -q '| qi 3 of 4 |' "$T/log" \
-    || { echo "FAILED, run $n: not two skipped and the third waiting"; grep -E '^(do|play|failed|   status)' "$T/log"; exit 1; }
-NET=$NET_CL
+echo vid00001001 mvofficial1 ytv0000003 vid00001100 vid00001101 > "$CLAIMS_T/yt-gone"
+go "list:0,playall,$(cl_looks 55)" 24 "status ◌ it wouldn't load: trying again in 10 s"
+rm -f "$CLAIMS_T/yt-gone"
+order=$(sed -n '/^do list:0/,$p' "$T/log" | grep -E '^(play|failed) ' | cut -d'|' -f1 | tr '\n' ',')
+two() { echo "play Crystal $1 ,failed Crystal $1 ,"; }
+[ "$order" = "$(two Clear)$(two Garden)$(two Tide)$(two Tide)play Crystal Morning ," ] && grep -q "said Couldn't load Crystal Garden: on to the next" "$T/log" \
+    && cl_steps | tail -1 | grep -qE '^look\|Crystal Morning\|true\|(0\.[1-9]|[1-9])' \
+    || { echo "FAILED, run $n: not two skipped, the third tried once more, and the fourth played: $order"; grep -E '^(do|play|failed|   status)' "$T/log"; exit 1; }
 
 # ---------- Autoplay with no internet: saved songs; a like moves its artist up ----------
 # three saved (none of them played), and another song of one of their artists liked; then offline, the first of them

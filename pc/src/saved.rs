@@ -320,12 +320,22 @@ fn kinds_of(t: &Track) -> &'static [&'static str] {
 
 // (read back: only a found song, and only under a name this app gives a song's file — its own, or another of its songs'
 // that has the same upload: kept once for both — never a path to somewhere else)
+// (a copy that isn't the song — 1.6.7 and before took an upload of any length for it, an hour's mix, a piece of it —: `old`, so
+// Save again is offered for it)
 fn kept_from(v: &Value) -> Option<Kept> {
     let t = track_from(&v["track"]).filter(|t| t.src.is_empty() && !t.id.is_empty())?;
     let name = name_of(&t.id);
     let kinds = kinds_of(&t);
     let file = v["file"].as_str().filter(|f| f.rsplit_once('.').is_some_and(|(n, x)| named(n) && kinds.contains(&x)))?.to_string();
-    Some(Kept { t, file, size: v["size"].as_u64().unwrap_or(0), at: v["savedAt"].as_u64().unwrap_or(0), vid: v["ytId"].as_str().unwrap_or("").into(), off: v["offKey"].as_str().unwrap_or("").into(), dur: v["dur"].as_f64().unwrap_or(0.), mv: mv_from(&v["mv"], &name), old: v["old"] == true, due: v[DUE] == true })
+    let mut k = Kept { t, file, size: v["size"].as_u64().unwrap_or(0), at: v["savedAt"].as_u64().unwrap_or(0), vid: v["ytId"].as_str().unwrap_or("").into(), off: v["offKey"].as_str().unwrap_or("").into(), dur: v["dur"].as_f64().unwrap_or(0.), mv: mv_from(&v["mv"], &name), old: v["old"] == true, due: v[DUE] == true };
+    k.old |= k.wrong();
+    Some(k)
+}
+
+impl Kept {
+    fn wrong(&self) -> bool {
+        self.t.ep.is_empty() && uploads::wrong_length(self.dur, self.t.dur)
+    }
 }
 
 // a download still to come, kept as the page's DL_PENDING keeps it: the song, and whether its lyrics are kept with it
@@ -566,8 +576,9 @@ fn whole(url: &str, to: &Path, came: &dyn Fn(u64, u64), stop: &AtomicBool, again
 }
 
 // A song saved, on a thread of its own (the page's saveOne and downloadSong): its uploads, as the app finds them to
-// play; the first of them (three at most) whose stream comes whole — always the best there is, whatever Sound ›
-// Quality says —, its bytes once it has a place for them (`seat`). An upload that's gone, or that asks for an age check, is
+// play; the first of them (three at most; none of them opens: four more, looked for further as playing it does) whose
+// stream comes whole — always the best there is, whatever Sound › Quality says —, its bytes once it has a place for
+// them (`seat`). An upload that's gone, or that asks for an age check, is
 // never got round: the next one, or the song isn't saved and says why. An upload saved here already for another of the
 // user's songs (`have`: each one's upload, file and length) isn't downloaded again: that file plays this song too.
 fn fetch(t: &Track, known: &[Yt], dir: &Path, seat: &Seat, came: &dyn Fn(u64, u64), video: Option<u32>, have: &[(String, String, f64)]) -> End {
@@ -581,7 +592,7 @@ fn fetch(t: &Track, known: &[Yt], dir: &Path, seat: &Seat, came: &dyn Fn(u64, u6
         let (vid, file, dur) = have.iter().find(|h| h.0 == id && dir.join(&h.1).is_file())?;
         Some(End::Same { file: file.clone(), vid: vid.clone(), dur: *dur, cover: None })
     };
-    if let Some(e) = uploads::known_for(t, known).and_then(|v| same(&v)) {
+    if let Some(e) = uploads::found(t, known).first().and_then(|v| same(&v.id)) {
         return e;
     }
     // (the artist's own upload on Audius when it's there — ahead.rs: the page's audiusFor —; else YouTube's best)
@@ -599,7 +610,22 @@ fn fetch(t: &Track, known: &[Yt], dir: &Path, seat: &Seat, came: &dyn Fn(u64, u6
     let can = crate::can_play(); // (only a kind this computer plays)
     let name = name_of(&t.id);
     let mut last = End::Failed("it didn't download".into());
-    for v in vids.iter().take(3) {
+    let (mut todo, mut tried, mut opened) = (vids.into_iter().take(3).collect::<std::collections::VecDeque<_>>(), Vec::new(), false);
+    let mut further = false;
+    loop {
+        let Some(v) = todo.pop_front() else {
+            if further || opened {
+                break;
+            }
+            further = true;
+            match uploads::others(t, &tried) {
+                Ok(v) => todo.extend(v.into_iter().take(4)),
+                Err(e) if flow::kind(&e) == "shape" => break,
+                Err(_) => return End::NoNet,
+            }
+            continue;
+        };
+        tried.push(v.clone());
         if seat.stop.load(Relaxed) {
             return End::Stopped;
         }
@@ -626,6 +652,7 @@ fn fetch(t: &Track, known: &[Yt], dir: &Path, seat: &Seat, came: &dyn Fn(u64, u6
         if !stream::host_ok(&s.url) {
             continue; // (only from the streams' own hosts, as the app's door to them)
         }
+        opened = true;
         let file = format!("{name}.{}", if s.mime.contains("webm") { "webm" } else { "m4a" });
         let part = dir.join(format!("{file}.{}.part", seat.n));
         let again = || {
@@ -908,7 +935,10 @@ impl App {
                 }
                 match end {
                     // (whole: only now does it take its name — a file half-written is never played)
-                    End::Whole { part, cover, file, size, vid, off, dur, mv } => match std::fs::rename(&part, s.dir.join(&file)) {
+                    End::Whole { part, cover, file, size, vid, off, dur, mv } => {
+                        // (saved again, its old file another song's too: that one's left as it is)
+                        let file = if s.list.iter().any(|k| k.file == file && k.t.id != job.t.id) { file.replacen('.', "_.", 1) } else { file };
+                        match std::fs::rename(&part, s.dir.join(&file)) {
                         Ok(()) => {
                             // (its video, saved with it: named as the song's; its bytes and its cover's counted with the song's)
                             let mv = mv.and_then(|(p, m)| match std::fs::rename(&p, s.dir.join(&m.file)) {
@@ -929,7 +959,8 @@ impl App {
                             s.last = format!("{title} failed: {e}");
                             s.failed.push((title, e.to_string()));
                         }
-                    },
+                        }
+                    }
                     // (its upload saved here already, for another of the user's songs: that file is this one's too)
                     End::Same { file, vid, dur, cover } => {
                         let size = len(&s.dir.join(&file)) + cover.as_deref().map_or(0, len);
@@ -1358,7 +1389,7 @@ impl App {
             if t.ep.is_empty() {
                 self.status = "◆ saved on this device".into(); // (an episode's own says so: shows.rs)
             }
-        } else {
+        } else if !self.saved_here(t) {
             // (its file is gone — cleared by hand: forgotten, and it streams, as the page plays one whose storage was cleared;
             // its music video's file with it, else left there uncounted)
             if let Some(m) = self.saved.list.iter().find(|k| k.t.id == t.id).and_then(|k| k.mv.as_ref()) {
@@ -1429,13 +1460,25 @@ impl App {
         std::iter::once(line).chain(ask).collect()
     }
 
-    /// A found song's own file on this device, where it has been saved (None: it streams). Asked before a stream is.
-    pub fn saved_file(&self, t: &Track) -> Option<String> {
+    // a song's copy saved on this device, its file there
+    fn copy_of(&self, t: &Track) -> Option<(&Kept, String)> {
         if !self.saved.ids.contains(&t.id) {
             return None;
         }
-        let f = self.saved.dir.join(&self.saved.list.iter().find(|k| k.t.id == t.id)?.file);
-        f.is_file().then(|| f.to_string_lossy().into_owned())
+        let k = self.saved.list.iter().find(|k| k.t.id == t.id)?;
+        let f = self.saved.dir.join(&k.file);
+        f.is_file().then(|| (k, f.to_string_lossy().into_owned()))
+    }
+
+    /// A song's saved on this device: the song itself, or a copy that isn't (what plays: saved_file).
+    pub fn saved_here(&self, t: &Track) -> bool {
+        self.copy_of(t).is_some()
+    }
+
+    /// A found song's own file on this device, where it has been saved (None: it streams). Asked before a stream is.
+    pub fn saved_file(&self, t: &Track) -> Option<String> {
+        // (a copy that isn't the song: the song itself streams while there's an internet)
+        self.copy_of(t).filter(|(k, _)| !k.wrong() || net::offline()).map(|x| x.1)
     }
 
     /// A saved song's music video, saved with it, where its file is here (None: none, or gone): extreme/mv.rs plays it.

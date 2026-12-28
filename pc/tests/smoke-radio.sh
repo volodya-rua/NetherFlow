@@ -45,14 +45,49 @@ rm -rf "$T/p" && mv "$T/p.all" "$T/p"
 go "search,type:crystal,look,look,look,result:0,look,look,look,look,part,seek:0.5,partstart,look,look,look,look,look,partend,$(printf 'look,%.0s' $(seq 1 12))part,look" 15 \
     'said Tap Start, then End, to mark the part' 'said Repeating 00:5' 'said Repeating the part: off'
 awk -F'|' '/^do partend/ { on = 1 } /^do part / { on = 0 } on && /^do look/ { split($3, x, " "); t = x[2] + 0; if (t > 53.5) bad = 1; if (t < last) back = 1; last = t } END { exit !(back && !bad) }' "$T/log" || { echo "FAILED, run $n: the part didn't play over and over"; grep -E "^do (look|part)" "$T/log"; exit 1; }
-# a song that won't play, the only one in its list (the internet down: every request answered "not here"): tried again
-# by itself from where it was once 10 s are over, said so — and failing again, in 20 s. (A profile of its own, with
+# a song that won't play, the only one in its list (the internet down: every request answered "not here"), Autoplay off:
+# tried again by itself from where it was once 10 s are over, said so — and failing again, in 20 s. (A profile of its own, with
 # that one song played before: the runs' own one is put back after. Instant start off: its first quarter of a minute,
 # kept from then, would play first)
 mv "$T/p" "$T/p.all"
-go "set:Instant start=Off,search,type:crystal,look,look,look,result:0,look" 4.5 'play Crystal Clear' 'title Crystal Clear — NetherFlow'
+go "set:Instant start=Off,set:Autoplay=Off,search,type:crystal,look,look,look,result:0,look" 4.5 'play Crystal Clear' 'title Crystal Clear — NetherFlow'
 NET0=$NET NET="$NET/down"
 go "recent:0,$(printf 'look,%.0s' $(seq 1 30))look" 13.5 "status ◌ it wouldn't load: trying again in 10 s" "status ◌ it wouldn't load: trying again in 20 s"
 [ "$(grep -c 'trying again in 10 s' "$T/log")" -ge 20 ] || { echo "FAILED, run $n: the song was tried again before its 10 s were over"; grep -E "^(play|stream|failed|   status)" "$T/log"; exit 1; }
 NET=$NET0
+# Autoplay on: tried once more, then on to a song like it — the music doesn't end at one that can't be had (Paper Moons: its
+# one upload is gone)
+go "set:Autoplay=On,search,type:paper moons,look,look,look,result:0,$(printf 'look,%.0s' $(seq 1 42))look" 20 "status ◌ it wouldn't load: trying again in 10 s"
+[ "$(grep -c '^failed Paper Moons ' "$T/log")" = 2 ] && grep '^do look' "$T/log" | tail -1 | grep -v ' Paper Moons ' | grep -qE '\| playing true \| t (0\.[1-9]|[1-9])' \
+    || { echo "FAILED, run $n: Autoplay didn't go on from a song that can't be had"; grep -E "^(do look|play|stream|failed|   radio|   status)" "$T/log" | tail -n 30; exit 1; }
+# Next pressed before Autoplay knows its next song (YouTube limiting its look for it — yt-refuse —, the song itself playing):
+# it plays on, said so, never paused for it (28 Dec: a quick second Next stopped the music for good); pressed again once
+# YouTube answers, the next one plays
+rm -rf "$T/p"
+go "set:Autoplay=Off,search,type:crystal,look,look,look,result:0,look,look,look,look,set:Autoplay=On" 6 'stream Crystal Clear'
+cp -r "$T/p" "$T/p.one"
+echo search > "$T/yt-refuse"
+(for i in $(seq 1 150); do grep -q "said The next song isn't found yet" "$T/log" 2>/dev/null && break; sleep 0.2; done; rm -f "$T/yt-refuse") &
+go "recent:0,look,look,look,look,next,look,look,look,rest:9,look,next,look,look,look,look,look" 20 'radio none yet | YouTube is limiting your connection | again in 60 s' "said The next song isn't found yet, so this one plays on" '| qi 1 of 3'
+rm -f "$T/yt-refuse"
+! grep '^do ' "$T/log" | sed '1,/^do next /d' | grep -q '| playing false' && sed '/^do rest/q' "$T/log" | grep '^do look' | tail -1 | grep -q '^do look -> Crystal Clear ' \
+    && grep '^do look' "$T/log" | tail -1 | grep -v ' Crystal Clear ' | grep -q '| playing true |' || { echo "FAILED, run $n: Next pressed before Autoplay's next was known stopped the music, or never came to it"; grep -E "^(do|play|stream|radio|   radio|   status)" "$T/log" | tail -n 40; exit 1; }
+# … and the song over with YouTube still limiting (the last of the songs played lately, two by now): its next waited for, said
+# so, and it plays by itself as soon as it's found
+echo search > "$T/yt-refuse"
+(for i in $(seq 1 150); do grep -q 'slowing this connection down: trying again in 10 s' "$T/log" 2>/dev/null && break; sleep 0.2; done; sleep 1; rm -f "$T/yt-refuse") &
+go "set:Smooth mix=Off,recent:1,look,look,next,look,look,look,look,seek:0.97,$(printf 'look,%.0s' $(seq 1 45))look" 25 'status ◌ YouTube is slowing this connection down: trying again in 10 s'
+rm -f "$T/yt-refuse"
+over=$(grep '^ended ' "$T/log" | head -1 | cut -c7-)
+[ -n "$over" ] && grep '^do look' "$T/log" | tail -1 | grep -v " $over " | grep -q '| playing true |' || { echo "FAILED, run $n: the music ended with $over: Autoplay's next never came"; grep -E "^(do look|ended|play|stream|radio|   radio|   status)" "$T/log" | tail -n 40; exit 1; }
+# … paused in that wait (a call, say): nothing's tried by itself any more, and Play goes on waiting — the song that's over
+# doesn't start again; and on Play once more (that song again) and Pause, none cuts in either
+rm -rf "$T/p" && mv "$T/p.one" "$T/p"
+echo search > "$T/yt-refuse"
+go "set:Smooth mix=Off,recent:0,look,look,look,look,seek:0.97,$(printf 'look,%.0s' $(seq 1 14))mediakey:pause,look,rest:10.5,look,mediakey:play,look,look,play,look,look,play,look,rest:10.5,look" 40 'ended Crystal Clear'
+rm -f "$T/yt-refuse"
+awk '/^do mediakey:pause/ { at = "held"; next } /^do mediakey:play/ { at = "again"; next } /^do play/ { at = at == "again" ? "on" : "off"; next }
+    /^   status/ && /trying again in/ { said[at]++ } /^do look/ { look[at]++; if (/ playing true /) runs[at]++; if (at != "" && !/-> Crystal Clear /) other++ }
+    END { exit !(said[""] && !said["held"] && look["held"] == 2 && !runs["held"] && said["again"] && !runs["again"] && runs["on"] == look["on"] && !said["off"] && look["off"] == 2 && !runs["off"] && !other) }' "$T/log" \
+    || { echo "FAILED, run $n: paused while Autoplay's next was waited for, it didn't stay so, or Play didn't go on waiting"; grep -E "^(do|ended|play|stream|radio|   status)" "$T/log" | tail -n 50; exit 1; }
 rm -rf "$T/p" && mv "$T/p.all" "$T/p"

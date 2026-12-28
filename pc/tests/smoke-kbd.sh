@@ -194,7 +194,7 @@ NET=$NET_KBD
 # Esc clears it, then the app's letter keys typed (M I R Q F L V): all of them in the line, none of them acting
 NET="$NET_KBD --profile $T/kbd-type"
 go "settings,set:Settings=Advanced,look,press:skip,look,key:Escape,press:mirqflv,look,key:Escape,key:Escape,look,moods,look,press:ember,look,key:Escape,press:mirqflv,look,key:Escape,key:Escape,look,eq,look,press:rock,look,key:Escape,press:mirqflv,look,look" 14 \
-    'find settings "skip" | found 1' 'find settings "mirqflv" | found 0' 'find moods "ember" | found 1' 'find moods "mirqflv" | found 0' 'find eq "rock" | found 1' 'find eq "mirqflv" | found 0'
+    'find settings "skip" | found 2' 'find settings "mirqflv" | found 0' 'find moods "ember" | found 1' 'find moods "mirqflv" | found 0' 'find eq "rock" | found 1' 'find eq "mirqflv" | found 0'
 ! grep -a '^   keys focus' "$T/log" | grep -aqv '| mood Auto |' || { echo "FAILED, run $n: a letter typed in a panel changed the mood"; exit 1; }
 ! grep -aqE '^   full true|glide true' "$T/log" || { echo "FAILED, run $n: a letter typed in a panel went full screen"; exit 1; }
 ! grep -aqE 'said Repeat|^   page Some\(Library\)|panel Some\(Queue\)|^   intro on' "$T/log" || { echo "FAILED, run $n: a letter typed in a panel was the app's key (R, L, Q or I)"; exit 1; }

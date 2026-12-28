@@ -18,6 +18,21 @@ go "search,type:testers,look,look,look,look,artist:0,look,look,album:0,look,look
 for m in '1001 synced' '1002 plain' '1003 plain' '1004 none' '1005 synced'; do
     grep '^   lyrics marks ' "$T/log" | tail -n 1 | grep -qE "(marks|[|]) (yt:vid0000)?$m" || { echo "FAILED, run $n: a row's lyrics mark isn't \"$m\""; grep '^   lyrics marks ' "$T/log" | tail -n 1; exit 1; }
 done
+# … on a phone too: its own screens (Kotlin's) say which rows are in sight, by their ⋯'s words (read here from its page
+# first), and are told by the songs' ids
+tags_phone() { # tags_phone <presses> <seconds>
+    n=$((n + 1))
+    rm -f "$T/log"
+    NETHERFLOW_KOTLIN=1 NETHERFLOW_PHONE=2.625 timeout 180 "$EXE" --offscreen --mute --demo --size 412x915 --profile "$T/p" --log "$T/log" $NET --do "$1" --quit "$2" \
+        || { echo "FAILED, run $n: the app stopped answering or fell over ($1)"; exit 1; }
+}
+tags_phone "phone:tab:search,phone:find:=testers,look,look,look,look,look" 5
+rows=$(grep -a '^phone page ' "$T/log" | tail -n 1 | grep -o '"menu":"[^"]*"' | cut -d'"' -f4 | tr '\n' ' ')
+tags_phone "phone:tab:search,phone:find:=testers,look,look,look,look,look,phone:rows>$rows,look,look,look,look,look,look" 7.5
+for m in '"1001":"synced"' '"1003":"plain"' '"1004":"none"'; do
+    grep -a '^phone marks ' "$T/log" | tail -n 1 | grep -qF "$m" || { echo "FAILED, run $n: a phone's rows weren't told $m"; grep -a '^phone marks ' "$T/log" | tail -n 3; exit 1; }
+done
+echo "ok $n: a phone's lyrics tags"
 # Imported playlists kept in sync (in a profile of their own): a list imported, then — a day on, as its record is made to
 # say, two of its songs new in it since (out of what was read then, and of the playlist) and one taken out here — read
 # again by the pass that looks after imported lists: the two added, said so, the one taken out stays out. As imported

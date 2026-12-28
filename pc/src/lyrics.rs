@@ -126,7 +126,7 @@ fn keep_lyr(st: &mut State, id: String, lyr: Arc<Lyr>) {
 }
 
 /// What plays of a song, once its sound is found — the page's lyrics(playing, vid, others): the length that plays (that
-/// upload is the lyrics' clock; 0: not known, a 30-second preview), the upload that plays (YouTube Music's lyrics of
+/// upload is the lyrics' clock; 0: not known), the upload that plays (YouTube Music's lyrics of
 /// it), and the song's other uploads found (its twin's).
 #[derive(Default)]
 struct Plays {
@@ -135,11 +135,10 @@ struct Plays {
     others: Vec<Yt>,
 }
 
-/// The same, for the status line: the full song or a preview, played from the copy saved here, and the length of the
-/// upload that streams (how far it runs from the lyrics' own: 0, none).
+/// The same, for the status line: played from the copy saved here, and the length of the upload that streams (how far
+/// it runs from the lyrics' own: 0, none).
 #[derive(Clone, Copy)]
 struct Told {
-    full: bool,
     saved: bool,
     len: f64,
 }
@@ -280,8 +279,8 @@ fn theirs(p: &Plays, ahead: bool) -> impl FnOnce() -> (fetch::Listed, Option<Yt>
 
 // A song's lyrics looked for (on a thread of their own): the open database by its name and the word timing at once, as
 // the song starts; then, told what plays once its sound is found (lyrics_tick), YouTube Music's lyrics of that upload.
-// The database's own exact match shown as soon as it's in, when it's timed to the length that plays (a preview's words
-// aren't timed to it: shown all the same), and its words' times as soon as they are; the whole answer when everything is
+// The database's own exact match shown as soon as it's in, when it's timed to the length that plays (or that isn't
+// known), and its words' times as soon as they are; the whole answer when everything is
 // — for that length (the database asked again with it, when its lyrics were timed to a recording more than 2 s off),
 // checked against YouTube Music's. The database busy or out of reach (or busy while another source stood in for it):
 // asked once more 6 s later, shown if found then. `ahead`: for the next song — not the whole answer if YouTube Music's
@@ -446,11 +445,8 @@ fn kept(v: &serde_json::Value) -> Lyr {
 }
 
 /// The upload a found song's stream is of, as the page keys the bar's Sync by it (`netherflow.off.<this>`): YouTube's
-/// video, or Audius's track as "au" and its id (the page's 'au' + au.id); "" for the catalogue's 30-second preview.
+/// video, or Audius's track as "au" and its id (the page's 'au' + au.id); "" for any other.
 pub fn off_upload(r: &crate::uploads::Ready) -> String {
-    if r.preview.is_some() {
-        return String::new();
-    }
     if !r.vid.is_empty() {
         return r.vid.clone();
     }
@@ -635,7 +631,7 @@ impl App {
     }
 
     /// Each frame (main.rs's parts_tick): what plays of the song, once its sound is found — a stream (the full song from
-    /// an upload, from Audius, or a preview), its own file, or its copy saved here — told to the thread finding its
+    /// an upload, or from Audius), its own file, or its copy saved here — told to the thread finding its
     /// lyrics (the length they're for, the upload whose YouTube Music lyrics are asked), and kept for the status line.
     /// Nothing playable yet (loading, or none): asked again the next frame.
     pub fn lyrics_tick(&mut self, _ctx: &egui::Context) {
@@ -654,26 +650,24 @@ impl App {
     fn plays_of(&self, t: &Track, r: Option<&crate::uploads::Ready>) -> Option<(Plays, Told)> {
         Some(if let Some(r) = r {
             let others = crate::uploads::found(t, self.uploads.get(&t.id).map_or(&[][..], |v| v));
-            if r.preview.is_some() {
-                (Plays { others, ..Default::default() }, Told { full: false, saved: false, len: 0. })
-            } else if r.vid.is_empty() {
+            if r.vid.is_empty() {
                 // (Audius's: YouTube Music's lyrics of the label's upload, for their words, not their timing — an
                 // episode's: none)
                 let vid = others.first().filter(|_| r.url.contains("api.audius.co")).map(|v| Yt { channel: "Audius".into(), ..v.clone() });
-                (Plays { len: r.dur, vid, others }, Told { full: true, saved: false, len: 0. })
+                (Plays { len: r.dur, vid, others }, Told { saved: false, len: 0. })
             } else {
                 let mut v = others.iter().find(|v| v.id == r.vid).cloned().unwrap_or_else(|| Yt { id: r.vid.clone(), ..Default::default() });
                 if r.dur > 0. {
                     v.dur = r.dur; // (what plays: that upload's own length)
                 }
                 let len = v.dur;
-                (Plays { len, vid: Some(v), others }, Told { full: true, saved: false, len })
+                (Plays { len, vid: Some(v), others }, Told { saved: false, len })
             }
         } else if !t.src.is_empty() {
-            (Plays { len: t.dur, ..Default::default() }, Told { full: true, saved: false, len: 0. })
+            (Plays { len: t.dur, ..Default::default() }, Told { saved: false, len: 0. })
         } else if let Some((vid, len)) = self.saved_upload(t) {
             let vid = (!vid.is_empty()).then(|| Yt { id: vid, ..Default::default() });
-            (Plays { len, vid, ..Default::default() }, Told { full: true, saved: true, len: 0. })
+            (Plays { len, vid, ..Default::default() }, Told { saved: true, len: 0. })
         } else {
             return None;
         })
@@ -693,15 +687,13 @@ impl App {
             return String::new();
         }
         let Some(l) = self.lyrics_here() else {
-            return if self.lyrics.asking && told.full && !told.saved { format!("{source} | finding lyrics…") } else { source.to_string() };
+            return if self.lyrics.asking && !told.saved { format!("{source} | finding lyrics…") } else { source.to_string() };
         };
         let unsure = (l.kind == "lyrics offline" || l.kind == "lyrics busy") && l.lines.is_empty();
         let kind = if unsure && net::on() {
             (if l.note == BUSY_LAST { "the lyrics site is busy" } else { "lyrics site busy, trying again" }).to_string()
-        } else if told.full {
-            l.kind.clone()
         } else {
-            l.kind.replacen("synced ", "", 1)
+            l.kind.clone()
         };
         let by = if l.credit.is_empty() { String::new() } else { format!(" by {}", l.credit) };
         let gap = if told.len > 0. && l.dur > 0. { (told.len - l.dur + 0.5).floor() } else { 0. }; // (rounded as the page rounds)
@@ -711,12 +703,49 @@ impl App {
 
     /// A song's row: whether it has lyrics, a small mark before its second line (the page's .lyb: Lyrics, Unsynced
     /// lyrics, No lyrics) — `at` its left and middle, `ink` the line's colour, `acc` the mood's there. How much room it
-    /// took. Looked up as the row shows, three at a time, the latest shown first; one passed by before its turn, when
-    /// it's back; kept for the run (the page's lyricsKind). None for the tests' pretend songs, a file with no artist, or
-    /// with no connection.
+    /// took.
     pub fn lyrics_mark(&mut self, pl: &egui::Painter, t: &Track, at: egui::Pos2, ink: egui::Color32, acc: egui::Color32) -> f32 {
-        if t.id.starts_with("demo:") || t.title.trim().is_empty() || t.artist.trim().is_empty() || !net::on() {
-            return 0.;
+        let now = self.t;
+        let Some((k, since)) = self.lyrics_has(t) else { return 0. };
+        let (words, col) = match k {
+            "synced" => ("Lyrics", acc),
+            "plain" => ("Unsynced lyrics", ink),
+            _ => ("No lyrics", ink),
+        };
+        let show = if crate::cursor::motion() { ((now - since) / 0.4).clamp(0., 1.) as f32 } else { 1. }; // (it fades in)
+        if show < 1. {
+            pl.ctx().request_repaint();
+        }
+        let col = crate::ui::fade(col, 0.55 * show);
+        let t = crate::ui::txt(words, 9., crate::ui::Fam::Mono, col).ls(0.1).up();
+        // (the page's is a span in its row's line: its letters on that line's baseline — the row's 10 px words' — and its
+        // box round them, 1 + 1 above their 9 and 2 + 1 + 1 under)
+        let w = t.paint(pl, egui::pos2(at.x + 6., at.y + 1.2), egui::Align2::LEFT_CENTER).width() + t.trail(); // (its width as the page's: the spacing after its last letter too)
+        let r = egui::Rect::from_min_max(egui::pos2(at.x + 0.5, at.y - 6.5), egui::pos2(at.x + w + 11.5, at.y + 7.5));
+        if k == "none" {
+            // (dashed, round its corners)
+            let c = [(r.right_top() + egui::vec2(-4., 4.), -90f32), (r.right_bottom() + egui::vec2(-4., -4.), 0.), (r.left_bottom() + egui::vec2(4., -4.), 90.), (r.left_top() + egui::vec2(4., 4.), 180.)];
+            let mut pts: Vec<egui::Pos2> = c.iter().flat_map(|&(o, a)| (0..4).map(move |j| o + egui::Vec2::angled((a + 30. * j as f32).to_radians()) * 4.)).collect();
+            pts.push(pts[0]);
+            pl.extend(egui::Shape::dashed_line(&pts, egui::Stroke::new(1., col), 3., 3.));
+        } else {
+            pl.rect_stroke(r, 4., egui::Stroke::new(1., col), egui::StrokeKind::Middle);
+        }
+        w + 12. + 8.
+    }
+
+    /// The phone's rows on the screen (phone.rs: its own screens draw the marks): each song's, by its id, once it's known.
+    pub fn lyrics_marks(&mut self, l: &[Track]) -> serde_json::Value {
+        l.iter().filter_map(|t| Some((t.id.clone(), self.lyrics_has(t)?.0.into()))).collect::<serde_json::Map<_, _>>().into()
+    }
+
+    // Whether a song has lyrics — "synced", "plain", "none" —, and since when that's known. Looked up as its row shows (asked
+    // at each pass it does), three at a time, the latest shown first; one passed by before its turn, when it's back; kept
+    // for the run (the page's lyricsKind). None: not known yet; the tests' pretend songs, a file with no artist, no
+    // connection, or the terms not agreed to yet (a shared list is shown under their sheet).
+    fn lyrics_has(&mut self, t: &Track) -> Option<(&'static str, f64)> {
+        if t.id.starts_with("demo:") || t.title.trim().is_empty() || t.artist.trim().is_empty() || !net::on() || !self.about_agreed() {
+            return None;
         }
         // (a found song shown by its upload till now, the store's from here on: its mark is the same one, not asked again)
         let id = self.finder.stand_in.get(&t.id).unwrap_or(&t.id);
@@ -750,33 +779,7 @@ impl App {
                 _ => {}
             }
         }
-        let Some(&(k, since)) = st.marks.get(id) else { return 0. };
-        let (words, col) = match k {
-            "synced" => ("Lyrics", acc),
-            "plain" => ("Unsynced lyrics", ink),
-            "none" => ("No lyrics", ink),
-            _ => return 0.,
-        };
-        let show = if crate::cursor::motion() { ((now - since) / 0.4).clamp(0., 1.) as f32 } else { 1. }; // (it fades in)
-        if show < 1. {
-            pl.ctx().request_repaint();
-        }
-        let col = crate::ui::fade(col, 0.55 * show);
-        let t = crate::ui::txt(words, 9., crate::ui::Fam::Mono, col).ls(0.1).up();
-        // (the page's is a span in its row's line: its letters on that line's baseline — the row's 10 px words' — and its
-        // box round them, 1 + 1 above their 9 and 2 + 1 + 1 under)
-        let w = t.paint(pl, egui::pos2(at.x + 6., at.y + 1.2), egui::Align2::LEFT_CENTER).width() + t.trail(); // (its width as the page's: the spacing after its last letter too)
-        let r = egui::Rect::from_min_max(egui::pos2(at.x + 0.5, at.y - 6.5), egui::pos2(at.x + w + 11.5, at.y + 7.5));
-        if k == "none" {
-            // (dashed, round its corners)
-            let c = [(r.right_top() + egui::vec2(-4., 4.), -90f32), (r.right_bottom() + egui::vec2(-4., -4.), 0.), (r.left_bottom() + egui::vec2(4., -4.), 90.), (r.left_top() + egui::vec2(4., 4.), 180.)];
-            let mut pts: Vec<egui::Pos2> = c.iter().flat_map(|&(o, a)| (0..4).map(move |j| o + egui::Vec2::angled((a + 30. * j as f32).to_radians()) * 4.)).collect();
-            pts.push(pts[0]);
-            pl.extend(egui::Shape::dashed_line(&pts, egui::Stroke::new(1., col), 3., 3.));
-        } else {
-            pl.rect_stroke(r, 4., egui::Stroke::new(1., col), egui::StrokeKind::Middle);
-        }
-        w + 12. + 8.
+        st.marks.get(id).copied().filter(|m| !m.0.is_empty() && m.0 != "?")
     }
 
     /// The song playing's lyrics still being found (the stage's Loading says so: screen.rs).
@@ -806,7 +809,7 @@ impl App {
     /// vocals while Backing vocals is Small; None without timed lines, before the first, `wait` seconds after a line's
     /// end or at a break (ovl_line).
     pub fn lyrics_overlay(&self, second: u8, wait: Option<f64>, breaks: bool) -> Option<crate::overlay::Cur> {
-        let l = self.lyrics_here().filter(|l| l.synced && self.lyrics_preview().is_none())?;
+        let l = self.lyrics_here().filter(|l| l.synced)?;
         let i = ovl_line(&l.lines, self.lyrics_now(), wait, breaks)?;
         let ln = &l.lines[i];
         let roman = second == 1;
@@ -840,7 +843,7 @@ impl App {
     }
 
     /// The bar's Sync moved (− later, + sooner; [ and ]), as the page's setOffset: kept for the upload playing under
-    /// the page's own key, since the gap is the upload's; a song with none (a preview, a file, an episode) keeps
+    /// the page's own key, since the gap is the upload's; a song with none (a file, an episode) keeps
     /// nothing.
     pub fn sync_by(&mut self, by: f32) {
         self.sync = ((self.sync + by) * 100.).round() / 100.;
@@ -871,15 +874,10 @@ impl App {
         (sec, l.rows.iter().map(|r| r.t - self.sync as f64).collect())
     }
 
-    // the song playing as a 30-second preview: why (its lines can't be timed to a clip)
-    fn lyrics_preview(&self) -> Option<&str> {
-        self.fs.as_ref().and_then(|r| r.preview.as_deref())
-    }
-
     /// The song map's rows for the timeline's Chapters (the page's mapRows there): each one's name (and tag), its start
     /// and end on the song's clock (Sync taken off), whether it's a break — none without timed lines.
     pub fn lyrics_parts(&self, dur: f64) -> Vec<(String, f64, f64, bool)> {
-        let Some(l) = self.lyrics_here().filter(|_| self.lyrics_preview().is_none()) else { return Vec::new() };
+        let Some(l) = self.lyrics_here() else { return Vec::new() };
         let (last, s) = (l.lines.last().map_or(0., |x| x.t) + 4., self.sync as f64);
         let end = |k: usize| l.rows.get(k + 1).map_or(last.max(dur), |r| r.t);
         l.rows.iter().enumerate().map(|(k, r)| (if r.tag.is_empty() { r.name.clone() } else { format!("{} {}", r.name, r.tag) }, r.t - s, end(k) - s, r.brk)).collect()
@@ -890,7 +888,7 @@ impl App {
     pub fn lyrics_story(&self, t: &Track) -> Option<(Vec<(f64, String, Vec<(f64, f64)>)>, Option<usize>)> {
         let cur = self.pl.current.as_ref().is_some_and(|c| c.id == t.id);
         let l = if cur { self.lyrics_here() } else { self.lyrics.kept.get(&t.id) }.filter(|l| l.keep || !l.lines.is_empty())?;
-        let at = if cur && l.synced && self.lyrics_preview().is_none() { timing::line_at(&l.lines, self.lyrics_now()) } else { None };
+        let at = if cur && l.synced { timing::line_at(&l.lines, self.lyrics_now()) } else { None };
         Some((l.lines.iter().map(|x| (x.t, x.text.clone(), x.words.iter().map(|w| (w.t, w.e)).collect())).collect(), at)) // (each word's own times, where they're known)
     }
 
@@ -942,7 +940,7 @@ impl App {
         let Some(l) = self.lyrics_here() else {
             return if self.lyrics.asking && self.lyrics.song == cur.id { Shows::Loading } else { Shows::Cover };
         };
-        if l.synced && self.lyrics_preview().is_none() {
+        if l.synced {
             Shows::Lines
         } else if self.lyrics.skip.as_deref() != Some(cur.id.as_str()) {
             Shows::Cover
@@ -953,35 +951,33 @@ impl App {
         }
     }
 
-    /// V, or the bar's cover pressed (main.rs, Act::View): the page's flipView — Lyrics, Cover, Visualiser in turn;
-    /// for a song with no timed words, its cover by itself and its words (or why there are none) in turn.
+    // where V goes from here — the page's flipView: Lyrics, Cover, Visualiser in turn —, and whether the song's plain words
+    // are asked for with it. With no timed words the round is as long: its cover by itself, its words (or why there are
+    // none), the Visualiser (the user's word, 28 Dec: it only went between the first two) — but for one whose words aren't
+    // looked for yet, left from last time and waiting for Play: its cover and the Visualiser
+    fn flip_to(&self) -> (&'static str, bool) {
+        match (self.view(), self.lyrics_shows()) {
+            ("Cover", _) => ("Visualiser", false),
+            ("Visualiser", _) => ("Lyrics", false),
+            (_, Shows::Cover) if self.lyrics_here().is_some() => ("Lyrics", true),
+            (_, Shows::Cover | Shows::Sheet | Shows::Message) => ("Visualiser", false),
+            _ => ("Cover", false),
+        }
+    }
+
+    /// V, or the bar's cover pressed (main.rs, Act::View; a phone's: Player.kt).
     pub fn lyrics_flip(&mut self, ctx: &egui::Context) {
-        let view = self.view();
-        let cur = self.pl.current.as_ref().map(|c| c.id.clone());
-        let synced = self.lyrics_here().is_some_and(|l| l.synced) && self.lyrics_preview().is_none();
-        if view == "Lyrics" && cur.is_some() && self.lyrics.skip == cur && !synced {
-            self.lyrics.skip = None; // (its cover again: this song only)
-            return;
-        }
-        let auto = self.lyrics_shows() == Shows::Cover;
-        let shown = view == "Cover" || (auto && view == "Lyrics");
-        let to = if view == "Cover" { "Visualiser" } else if view == "Visualiser" || shown { "Lyrics" } else { "Cover" };
-        if to == "Lyrics" && auto {
-            self.lyrics.skip = cur; // (the lyrics asked for: this song's words)
-        }
+        let (to, words) = self.flip_to();
+        self.lyrics.skip = self.pl.current.as_ref().filter(|_| words).map(|c| c.id.clone()); // (this song's alone)
         self.set(ctx, "Show", to.to_string());
     }
 
     /// What V does now, for the bar's cover (screen.rs): the page's words for it.
     pub fn lyrics_flip_name(&self) -> &'static str {
-        let view = self.view();
-        let shown = view == "Cover" || (view == "Lyrics" && self.lyrics_shows() == Shows::Cover);
-        if view == "Visualiser" || (shown && view == "Lyrics") {
-            "Show the lyrics (V)"
-        } else if shown {
-            "Show the visualiser (V)"
-        } else {
-            "Show the cover (V)"
+        match self.flip_to() {
+            ("Visualiser", _) => "Show the visualiser (V)",
+            ("Lyrics", words) if words || self.lyrics_shows() != Shows::Cover => "Show the lyrics (V)",
+            _ => "Show the cover (V)",
         }
     }
 
@@ -1049,7 +1045,7 @@ impl App {
     /// The cover view's line (cover.rs): the line being sung, under the song's name — timed lyrics only. `at`: its
     /// top (its left, or its middle when the words are centred), `max`: its size at most.
     pub fn lyrics_cover_line(&self, c: &Cx, at: egui::Pos2, tw: f32, max: f32, wide: bool) {
-        let Some(l) = self.lyrics_here().filter(|l| l.synced && self.lyrics_preview().is_none()) else { return };
+        let Some(l) = self.lyrics_here().filter(|l| l.synced) else { return };
         if let Some(i) = timing::line_at(&l.lines, self.lyrics_now()) {
             stage::cover_line(&c.p, c.th, at, tw, max, wide, &l.lines[i].text);
         }
@@ -1057,14 +1053,14 @@ impl App {
 
     /// The same line as words, as it's shown (Romanize lyrics: roman.rs) — Drive mode's line (trip.rs); "" for none.
     pub fn lyrics_line(&self) -> String {
-        let Some(l) = self.lyrics_here().filter(|l| l.synced && self.lyrics_preview().is_none()) else { return String::new() };
+        let Some(l) = self.lyrics_here().filter(|l| l.synced) else { return String::new() };
         timing::line_at(&l.lines, self.lyrics_now()).map_or(String::new(), |i| crate::roman::shown(&l.lines[i].text).into_owned())
     }
 
     /// How long till lyrics_line says the next line, by the song's own speed; None while the song stands still, or with no
     /// line to come.
     pub fn lyrics_next_line(&self) -> Option<std::time::Duration> {
-        let l = self.lyrics_here().filter(|l| l.synced && self.lyrics_preview().is_none() && self.playing && !self.eng.p[0].waiting)?;
+        let l = self.lyrics_here().filter(|l| l.synced && self.playing && !self.eng.p[0].waiting)?;
         let w = timing::next_line_in(&l.lines, self.lyrics_now())?;
         Some(std::time::Duration::from_secs_f64(w / self.eng.p[0].r.max(0.25) + 0.02)) // (a touch after: the clock runs a few hundredths behind)
     }
@@ -1097,7 +1093,7 @@ impl App {
 
     fn lyrics_log_song(&self) -> Vec<String> {
         let rows = format!("size {} | align {}", self.lyrics_size().0, self.lyrics_align().0);
-        let rows = format!("{rows} | {}", anim::log(&self.lyrics.anim, &self.store));
+        let rows = format!("{rows} | {} | view {}", anim::log(&self.lyrics.anim, &self.store), self.view());
         let Some(cur) = self.pl.current.as_ref() else { return vec![format!("   lyrics - | {rows}")] };
         if !cur.ep.is_empty() {
             let (head, about) = ep::words(cur);
@@ -1197,17 +1193,12 @@ impl App {
                 }
             }
             (Shows::Sheet, Some(l)) => {
-                let preview = self.lyrics_preview().map(str::to_string);
                 // (they could be timed by listening, but Lyrics timing's files aren't here: the head says so, and a press on
                 // it opens that row — voice.rs)
-                let hint = preview.is_none() && l.lines.len() >= 4 && self.lyr_hint() && self.heard().is_some();
-                let head = match &preview {
-                    Some(why) => format!("30s clip, lyrics can't sync | {why}"),
-                    None if hint => format!("{} | Time them: Settings › Lyrics timing", self.listen_head()),
-                    None => self.listen_head().to_string(),
-                };
+                let hint = l.lines.len() >= 4 && self.lyr_hint() && self.heard().is_some();
+                let head = if hint { format!("{} | Time them: Settings › Lyrics timing", self.listen_head()) } else { self.listen_head().to_string() };
                 let words: Vec<&str> = l.lines.iter().map(|x| x.text.as_str()).filter(|x| !x.is_empty()).collect();
-                let frac = (preview.is_none() && dur > 0.).then(|| (self.clock().0 / dur) as f32);
+                let frac = (dur > 0.).then(|| (self.clock().0 / dur) as f32);
                 s.th = self.lyrics_th(s.th); // (Customize › Lyrics colours)
                 let hr = stage::sheet(ui, &s, &words, &head, frac, &mut self.lyrics.sheet_y, &mut self.lyrics.wheel_at, self.t);
                 if hint && hr.is_positive() && crate::ui::hit(ui, "lyr-hint", hr, "Time them: Settings › Lyrics timing").clicked() {
@@ -1286,7 +1277,7 @@ mod look_tests {
         let timed = Some(fetch::Timed { raw: yrc, dur: 200., src: "words".into(), yrc: true, amll: false, extra: String::new() });
         let listed = fetch::Listed { lines: fetch_lines(LINES, 0.3), plain: String::new(), source: "LyricFind".into() };
         let (none, vid) = (fetch::Listed::default(), Yt { id: "vid00000001".into(), channel: "Them - Topic".into(), dur: 200., ..Default::default() });
-        // (what the database has, and for the length that plays; the word timing; YouTube Music's; that length: 0 a preview's; how many come first)
+        // (what the database has, and for the length that plays; the word timing; YouTube Music's; that length: 0 not known; how many come first)
         let cases = [
             (found(true, 200., "synced lyrics"), timed.clone(), &listed, 200., 1..=2),
             (found(true, 200., "synced lyrics"), None, &listed, 200., 1..=1),
@@ -1377,18 +1368,17 @@ mod sync_tests {
     use super::{au_key, off_upload};
     use crate::uploads::Ready;
 
-    fn ready(url: &str, vid: &str, preview: bool) -> Ready {
-        Ready { url: url.into(), vid: vid.into(), itag: 0, mime: String::new(), bitrate: 0, dur: 0., loud: 0., preview: preview.then(|| "not found on YouTube".to_string()) }
+    fn ready(url: &str, vid: &str) -> Ready {
+        Ready { url: url.into(), vid: vid.into(), itag: 0, mime: String::new(), bitrate: 0, dur: 0., loud: 0. }
     }
 
     #[test]
     fn the_sync_is_kept_by_the_upload_as_the_page_keys_it() {
-        assert_eq!(off_upload(&ready("http://127.0.0.1:9/_fs/media?k=a&u=x", "vid00001001", false)), "vid00001001");
-        assert_eq!(off_upload(&ready("https://audio-ssl.itunes.apple.com/p.m4a", "", true)), "", "a preview keeps nothing");
+        assert_eq!(off_upload(&ready("http://127.0.0.1:9/_fs/media?k=a&u=x", "vid00001001")), "vid00001001");
         let au = crate::stream::address(9, "https://api.audius.co/v1/tracks/Q9xzw/stream?app_name=NetherFlow", "audio/mpeg");
-        assert_eq!(off_upload(&ready(&au, "", false)), "auQ9xzw", "Audius: 'au' and its own id, as the page's");
+        assert_eq!(off_upload(&ready(&au, "")), "auQ9xzw", "Audius: 'au' and its own id, as the page's");
         let other = crate::stream::address(9, "https://media.example/a.mp3", "audio/mpeg");
-        assert_eq!(off_upload(&ready(&other, "", false)), "");
+        assert_eq!(off_upload(&ready(&other, "")), "");
         // (a song saved from Audius: its record keeps Audius's own address's track, as the page's offKey)
         assert_eq!(au_key("https://api.audius.co/v1/tracks/Q9xzw/stream?app_name=NetherFlow"), "auQ9xzw");
     }

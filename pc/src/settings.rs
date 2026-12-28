@@ -67,7 +67,7 @@ pub fn phone_card() -> bool {
 pub const SEARCH_HOME: &str = "Search on Home";
 
 /// The rows of Classic (the page's CLASSIC, as a computer has them); Advanced has them all.
-const CLASSIC: &[&str] = &["Settings", crate::presets::ROW, crate::knobs::ROW, "Theme", "Update", "Privacy", "Interface size", "Top buttons", "Daily lines", SEARCH_HOME, "Show", crate::place::ROW, "Volume slider", "Hide controls", PLATES, FROSTED, crate::paused::ROW, crate::paused::SCREEN, "Lyrics animation", "Lyrics size", "Song parts", crate::dbl::ROW, "Autoplay", "Smooth mix", "Sync", "Liked songs offline", "Island", "Your other NetherFlow"];
+const CLASSIC: &[&str] = &["Settings", crate::presets::ROW, crate::knobs::ROW, "Theme", "Update", "Privacy", "Interface size", "Top buttons", crate::intro::ROW, "Daily lines", SEARCH_HOME, "Show", crate::place::ROW, "Volume slider", "Hide controls", PLATES, FROSTED, crate::paused::ROW, crate::paused::SCREEN, "Lyrics animation", "Lyrics size", "Song parts", crate::dbl::ROW, "Autoplay", "Smooth mix", "Sync", "Liked songs offline", "Island", "Your other NetherFlow"];
 
 /// A phone's own rows: there in Classic too.
 const PHONE: &[&str] = &["Mic button", "Drive mode", "Folders on the home screen", "Update notifications", "Liked songs offline"];
@@ -83,6 +83,7 @@ const ROWS: &[(&str, &[&str], &str)] = &[
     ("Privacy", &["Count me once"], "Not counted. Count me once adds 1 to the public install count, nothing about you."),
     ("Interface size", SIZES, "Makes everything larger or smaller."),
     ("Top buttons", &["Icons", "Names"], "Top buttons as icons, or names where there's room."),
+    (crate::intro::ROW, &["On", "Off"], "The logo's film as the app opens. Off: straight to home."),
     ("Home", HOME_ROWS, "Home shows albums, recent songs, both or none."),
     ("Daily lines", &["On", "Off"], "Two big lines on home, new each part of the day."),
     (SEARCH_HOME, &["On", "Off"], "The search on home: the magnifier and its line."),
@@ -563,6 +564,7 @@ impl App {
                 "Interface size" => (self.ui_size().to_string(), true),
                 "Home" => (self.home_rows().to_string(), true),
                 "Top buttons" => (if self.top_names() { "Names" } else { "Icons" }.to_string(), true),
+                crate::intro::ROW => (if self.store.get(crate::intro::KEY) == "Off" { "Off" } else { "On" }.to_string(), true),
                 "Daily lines" => (if self.store.get("netherflow.dailylines") == "Off" { "Off" } else { "On" }.to_string(), true),
                 SEARCH_HOME => (if self.home_searching() { "On" } else { "Off" }.to_string(), true),
                 "Open the player when a song starts" => (if self.open_player() { "On" } else { "Off" }.to_string(), true),
@@ -721,6 +723,15 @@ impl App {
         let was = self.store.get("netherflow.bgcosts");
         self.store.set("netherflow.bgcosts", format!("{of}={ms:.2};{was}"));
     }
+    /// … whether it was tried, learnt or not (phone.rs, phone_bar); and kept so, untold.
+    pub fn phone_tried(&self) -> bool {
+        let bg = self.background();
+        self.store.get("netherflow.bgcosts").split(';').any(|x| x.split_once('=').is_some_and(|x| x.0 == bg))
+    }
+    pub fn phone_untold(&mut self) {
+        let was = self.store.get("netherflow.bgcosts");
+        self.store.set("netherflow.bgcosts", format!("{}=?;{was}", self.background()));
+    }
     /// The pixels a point `bg` is drawn at on this phone: what its quality asks (phone_px); where the person hasn't picked
     /// one, no more than these graphics have the time for at 30 pictures a second (phone.room: a quarter of it, or over a
     /// third where its work waits behind the screens' own — android.rs), but .9 anyway, 1.6.5's own, while they still draw it
@@ -838,6 +849,7 @@ impl App {
                 let n = v.parse::<i32>().unwrap_or(10).clamp(1, 60);
                 self.store.set("netherflow.jump", if n == 10 { String::new() } else { n.to_string() });
             }
+            crate::intro::ROW => self.store.set(crate::intro::KEY, if v == "Off" { "Off" } else { "" }),
             "Daily lines" => self.store.set("netherflow.dailylines", if v == "Off" { "Off" } else { "" }),
             SEARCH_HOME => self.store.set("netherflow.homesearch", if v == "Off" { "Off" } else { "" }),
             "Top buttons" => self.store.set("netherflow.topbtns", if v == "Names" { "Names" } else { "" }),
@@ -1607,6 +1619,7 @@ const ALIASES: &[(&str, &str)] = &[
     (PLATES, "frosted frost blur glass panel controls behind buttons timeline icons ascii"),
     (FROSTED, "frosted frost blur glass panels menus settings moods sound equalizer library search boxes"),
     ("Theme", "skin"),
+    (crate::intro::ROW, "intro start startup splash launch logo film video skip"),
     (crate::knobs::ROW, "customise custom personalize personalise your way"),
     ("Romanize lyrics", "language script latin"),
     (crate::place::ROW, "double click drag move resize"),
@@ -1661,7 +1674,7 @@ fn found(rows: &[Row], words: &str) -> Vec<(usize, &'static str)> {
 /// The user's word, 22 Dec: "rearrange the settings so that they are in a nice order" and "change the setting pages
 /// names too cause they are too generic". Nothing the mood menu has is here (Theme, Extreme lyrics, the background).
 const GROUPS: &[(&str, &[&str])] = &[
-    ("Basics", &["Settings", crate::presets::ROW, crate::knobs::ROW, "Interface size", "Top buttons", "Cursor", "Agent", "3D race"]),
+    ("Basics", &["Settings", crate::presets::ROW, crate::knobs::ROW, "Interface size", "Top buttons", crate::intro::ROW, "Cursor", "Agent", "3D race"]),
     ("Home", &["Home", "Daily lines", crate::tiles::ROW, "Folders on the home screen", SEARCH_HOME, "Home-screen widget"]),
     ("Lyrics", &["Lyrics animation", "Lyrics size", "Lyrics alignment"]),
     ("Lyric extras", &["Song parts", "Romanize lyrics", crate::fonts::EMOJI_ROW, "Lyrics on the lock screen", "Lyrics overlay", "Overlay place", "Overlay see-through", "Overlay size", "Overlay animation", "Overlay font", "Overlay next line", "Overlay backing", "Overlay colour"]),

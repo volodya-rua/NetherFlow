@@ -112,3 +112,10 @@ go "look,eqset:By style=Off,look,eqset:360 sound=Off,eqset:Night mode=Off,look" 
     'eq on true | preset Rock | g [5, 4, 2, 0, -1, 0, 1, 3, 4, 4] | by style Off | engine {"g":[5,4,2,0,-1,0,1,3,4,4],"on":true,"op":"eq"}' \
     'night On | outputs 0 | play on Default | engine {"clarity":false,"cross":"Off","level":1.0,"lowvol":-1.0,"night":true,"op":"fx","sing":0,"space":"Wide"}' \
     'sound tools 360 Off | crossfeed Off | clarity Off | low volume Off | night Off | outputs 0 | play on Default | engine {"clarity":false,"cross":"Off","level":1.0,"lowvol":-1.0,"night":false,"op":"fx","sing":0,"space":"Off"}'
+# the player's sound button (sounds.rs; a listener's word, 28 Dec: only in a panel before): its menu by it; Orbit pressed
+# is heard at once and the menu stays; Esc closes it, and a press outside; its last row is the Equalizer's panel, the
+# menu gone
+go "look,click:706:732,look,click:424:448,look,key:Escape,look,click:706:732,look,click:604:557,look,click:200:300,look,sound,look,click:480:681,look,eqset:360 sound=Off,eqset:Audio profile=Off,look" 9 \
+    'sounds open true | on  | box 314,331 410x377 | button 706,732' 'sounds open true | on Orbit | box' 'sounds open false | on Orbit | box' \
+    'sounds open true | on Orbit | Focus | box' 'sounds open false | on Orbit | Focus | box' 'panel Some(Eq)' '"space":"Orbit"' 'sounds open false | on  | box'
+case "$(sed -n '/^do click:480:681/,$p' "$T/log" | grep -m1 '^   sounds ')" in *'open false'*) ;; *) echo "FAILED, run $n: the sound menu stayed over the Equalizer's panel"; exit 1 ;; esac

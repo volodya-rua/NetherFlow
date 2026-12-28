@@ -188,14 +188,16 @@ fn tile(size: f32, ppp: f32, f: impl Fn(f32, f32) -> [f32; 4]) -> egui::ColorIma
     egui::ColorImage::new([n, n], px)
 }
 
+/// (`tex`'s, made once; let go with the graphics card they were made for: State::gone)
+pub(super) static TILES: Mutex<Option<(f32, Vec<TextureHandle>)>> = Mutex::new(None);
+
 // (the themes' textures, each a tile repeated — Blocks' stone (the page's pixTex: 16 × 16 squares from its seed, a tile
 // 48 px), Spider's halftone (a dot in each 7 px square: rgba(255,45,85,.12) to 25 %, gone at 27 %), Redline's carbon (on
 // #101114, stripes at -45° in black at 35 % and at 45° in white at 3.5 %, 2 px and 2 px) — made for the screen's pixels,
 // again if they change)
 fn tex(ctx: &egui::Context, k: usize) -> TextureId {
-    static T: Mutex<Option<(f32, Vec<TextureHandle>)>> = Mutex::new(None);
     let ppp = ctx.pixels_per_point();
-    let mut t = T.lock().unwrap();
+    let mut t = TILES.lock().unwrap_or_else(|e| e.into_inner());
     if t.as_ref().is_none_or(|t| t.0 != ppp) {
         let mut s = 11u64;
         let greys = [0x7b7b7b, 0x6f6f6f, 0x868686, 0x747474, 0x6a6a6a, 0x818181, 0x5f5f5f];

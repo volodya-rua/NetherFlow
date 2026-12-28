@@ -526,7 +526,7 @@ pub fn known(term: &str) -> bool {
 }
 
 // (`stale`: the box has moved on — nothing more asked, and what comes back is dropped unread: an empty list)
-fn itunes_unless(path: &str, params: &[(&str, &str)], stale: &dyn Fn() -> bool) -> Result<Vec<Value>, String> {
+fn itunes_unless(path: &str, params: &[(&str, &str)], stale: &(dyn Fn() -> bool + Sync)) -> Result<Vec<Value>, String> {
     asked();
     let url = itunes_url(path, params);
     let kept = &*APPLES;
@@ -614,18 +614,32 @@ fn apple_ask<'a>(words: &'a str, kinds: &'a str, store: &'a str) -> [(&'a str, &
 }
 // (heard: 1 once YouTube Music has songs for these words — nothing at Apple's by them is an answer then, not asked again
 // for songs alone and by fewer words: a second a question, nine for a typo —, 2 when it says others were meant)
-fn ask_apple(term: &str, kinds: &str, failed: &AtomicBool, stale: &dyn Fn() -> bool, heard: &dyn Fn() -> u8) -> Apple {
+fn ask_apple(term: &str, kinds: &str, failed: &AtomicBool, stale: &(dyn Fn() -> bool + Sync), heard: &dyn Fn() -> u8) -> Apple {
     let (mut q, mut found, mut ask) = (apple_words(term), Vec::new(), kinds);
     let songs = |l: &[Value]| l.iter().filter(|v| v["wrapperType"] == "track").count();
     while !q.is_empty() && !stale() {
         let t = q.join(" ");
         let unanswered = AtomicBool::new(false); // (this round's own)
+        let get = |kinds: &str, store: &str, missed: &AtomicBool| quiet(itunes_unless("search", &apple_ask(&t, kinds, store), stale), missed);
         // (the home store first; the other only when it gave few — one request instead of two for most searches)
-        found = Vec::new();
-        for c in stores() {
-            found.extend(quiet(itunes_unless("search", &apple_ask(&t, ask, c), stale), &unanswered));
-            if songs(&found) >= 20 || songs(&found) == 0 && heard() == 2 {
-                break;
+        let all = stores();
+        found = get(ask, all[0], &unanswered);
+        if let Some(&other) = all.get(1).filter(|_| songs(&found) < 20 && !(songs(&found) == 0 && heard() == 2)) {
+            if found.is_empty() && ask != "song" && heard() == 0 && !unanswered.load(Relaxed) {
+                // (nothing of any kind: both asked for songs alone beside it — should it have nothing either, they'd be asked
+                // next, one after the other, a second each. It has something: they aren't waited for)
+                let over = Arc::new(AtomicBool::new(false));
+                let alone = [all[0], other].map(|c| {
+                    let (t, over) = (t.clone(), over.clone());
+                    std::thread::spawn(move || itunes_unless("search", &apple_ask(&t, "song", c), &|| over.load(Relaxed)))
+                });
+                found = get(ask, other, &unanswered);
+                if found.is_empty() && !stale() {
+                    (found, ask) = (alone.map(|h| quiet(h.join().unwrap_or_else(|_| Err(String::new())), &unanswered)).concat(), "song");
+                }
+                over.store(true, Relaxed);
+            } else {
+                found.extend(get(ask, other, &unanswered));
             }
         }
         // (a word dropped only when every request answered: a failed one says nothing about the words)
@@ -664,7 +678,7 @@ fn apple_words(term: &str) -> Vec<String> {
 pub fn search_artists(term: &str, failed: &AtomicBool) -> Vec<Artist> {
     artists_unless(term, failed, &|| false)
 }
-fn artists_unless(term: &str, failed: &AtomicBool, stale: &dyn Fn() -> bool) -> Vec<Artist> {
+fn artists_unless(term: &str, failed: &AtomicBool, stale: &(dyn Fn() -> bool + Sync)) -> Vec<Artist> {
     named(quiet(itunes_unless("search", &[("term", term), ("entity", "musicArtist"), ("limit", "8")], stale), failed).iter().map(artist), term)
 }
 fn named(l: impl Iterator<Item = Artist>, term: &str) -> Vec<Artist> {
@@ -749,7 +763,7 @@ pub fn ytm_post(path: &str, body: Value) -> Result<Value, String> {
 }
 fn ytm_post_unless(path: &str, body: Value, stale: &dyn Fn() -> bool) -> Result<Value, String> {
     let t = net::text_unless(&format!("https://music.youtube.com/youtubei/v1/{path}?prettyPrint=false"), &[("Content-Type", "application/json"), ("User-Agent", net::UA), ("Origin", "https://music.youtube.com"), ("Referer", "https://music.youtube.com/")], Some(&body.to_string()), stale)?;
-    serde_json::from_str(&t).map_err(|e| e.to_string())
+    serde_json::from_str(&t).map_err(|e| format!("shape: {e}"))
 }
 // (an answer that's an error of its own is an error: read as one with no songs in it, a song it has was "not found",
 // and remembered so)
@@ -846,7 +860,7 @@ fn yt_search_ask(q: &str, stale: &dyn Fn() -> bool) -> Result<Vec<Yt>, String> {
     // (YouTube serves the results in one of two shapes: a JSON data block, or a script variable)
     let block = html.find("id=\"yt-initial-data\"").and_then(|i| { let from = i + html[i..].find('>')? + 1; Some(&html[from..from + html[from..].find("</script>")?]) });
     let var = || html.find("var ytInitialData = ").and_then(|i| { let from = i + "var ytInitialData = ".len(); Some(&html[from..from + html[from..].find(";</script>")?]) });
-    Ok(videos(block.or_else(var).ok_or("YouTube search page changed")?))
+    Ok(videos(block.or_else(var).ok_or("shape: YouTube's search page changed")?))
 }
 
 // the first 12 videos of the page's data, each "videoRenderer" read by itself: the rest of the data (hundreds of KB)
@@ -1605,6 +1619,25 @@ mod tests {
         let known = vec![t("Kesariya", "Arijit Singh", "Brahmastra", 200.)];
         let v = Yt { id: "eeeeeeeeeee".into(), title: "Arijit Singh - Kesariya (Synthwave)".into(), channel: "Some Uploads".into(), dur: 200., ..Default::default() };
         assert_ne!(credit(yt_track(&v), &v.title, &known).title, "Kesariya");
+    }
+
+    // nothing of any kind in either store: what they have for songs alone is still found, and those not used once one has some
+    // (every answer kept beforehand: nothing is asked)
+    #[test]
+    fn songs_alone_are_found_too() {
+        let song = |id: u32| format!(r#"{{"results":[{{"wrapperType":"track","kind":"song","trackId":{id},"trackName":"Zqx {id}","artistName":"Nobody"}}]}}"#);
+        let keep = |q: &str, kinds: &str, store: &str, text: String| drop(APPLES.lock().unwrap().insert(itunes_url("search", &apple_ask(q, kinds, store)), text.into()));
+        let all = stores();
+        for (q, joint) in [("zqxone", false), ("zqxtwo", true)] {
+            for (i, c) in all.iter().enumerate() {
+                keep(q, ALL, c, if joint && i + 1 == all.len() { song(7) } else { r#"{"results":[]}"#.into() });
+                keep(q, "song", c, song(1 + i as u32));
+            }
+        }
+        let failed = AtomicBool::new(false);
+        let found = |q: &str| ask_apple(q, ALL, &failed, &|| false, &|| 0).songs.len();
+        assert_eq!((found("zqxone"), found("zqxtwo")), (all.len(), 1));
+        assert!(!failed.load(Relaxed));
     }
 
     // (typed again, a letter taken back: searched at once only with both answers here — Apple's to the very question asked)

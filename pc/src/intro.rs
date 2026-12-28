@@ -16,12 +16,18 @@
 // graphics, or its program not made in 2 s: not shown. No sound: the app has none of its own. Tests: --intro (now),
 // --intro-at <s> (its clock held, for pictures), --intro-first (a test run as a real start), --intro-day /
 // --intro-night (whatever the clock says), --intro-palette <name> (in another of its palettes).
+use crate::crash::Of;
 use crate::gfx::Globals;
 use eframe::egui;
 use eframe::egui_wgpu::{self, wgpu};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
+
+/// Settings › Opening animation (the user's word, 28 Dec: "give an option to skip the opening animation"), kept under KEY:
+/// Off, the app opens straight on home, a phone's too; About's button and its key play it all the same.
+pub const ROW: &str = "Opening animation";
+pub const KEY: &str = "netherflow.intro";
 
 const LEN: f32 = 7.1; // (wgsl/intro.wgsl: SHIFT, the logo's part longer than the 6.5 s had it)
 const CALM: f32 = 1.5;
@@ -31,8 +37,8 @@ const WORD: &str = "NetherFlow";
 static NOW: AtomicBool = AtomicBool::new(false);
 static FIRST: AtomicBool = AtomicBool::new(false);
 static AT: AtomicU32 = AtomicU32::new(u32::MAX); // (--intro-at's seconds, as bits; MAX: none)
-pub(crate) static RS: OnceLock<egui_wgpu::RenderState> = OnceLock::new(); // (also the Cover background's way to a cover on the card: screen.rs)
-static GPU: OnceLock<Gpu> = OnceLock::new();
+pub(crate) static RS: Of<egui_wgpu::RenderState> = Of::new(); // (also the Cover background's way to a cover on the card: screen.rs)
+static GPU: Of<Gpu> = Of::new();
 static MAKING: AtomicBool = AtomicBool::new(false);
 static SOFT: AtomicBool = AtomicBool::new(false); // (software graphics: never, unless a test asks)
 static DOWN: AtomicBool = AtomicBool::new(false); // (I held down: input())
@@ -104,19 +110,19 @@ fn held() -> Option<f32> {
     (b != u32::MAX).then(|| f32::from_bits(b))
 }
 
-/// As the app starts (App::new): it plays (see `plays`), the app starting behind it.
-pub fn begin(rs: &egui_wgpu::RenderState, test: bool, _software: bool) {
-    let _ = RS.set(rs.clone());
+/// As the app starts (App::new): it plays (see `plays`), the app starting behind it. `off`: Settings' word for it.
+pub fn begin(rs: &egui_wgpu::RenderState, test: bool, off: bool) {
+    RS.set(rs.clone());
     // (software graphics too, as on any graphics card — the user's word, 21 Dec: "Yes, full quality")
-    if plays(NOW.load(Relaxed), test && !FIRST.load(Relaxed), false) {
+    if plays(NOW.load(Relaxed), test && !FIRST.load(Relaxed), off) {
         play_now();
     }
 }
 
-/// Whether the intro plays as the app starts: at every start, a test run's (--offscreen, --demo) only where it asks
-/// (--intro), never on software graphics unless asked.
-fn plays(asked: bool, test: bool, software: bool) -> bool {
-    asked || !(test || software)
+/// Whether the intro plays as the app starts: at every start but with Settings' Off, a test run's (--offscreen, --demo)
+/// only where it asks (--intro).
+fn plays(asked: bool, test: bool, off: bool) -> bool {
+    asked || !(test || off)
 }
 
 /// About's "Play the intro", its key (I: AGAIN) and the start's: from its beginning, where it plays already too.
@@ -124,15 +130,26 @@ pub fn play_now() {
     if SOFT.load(Relaxed) && !NOW.load(Relaxed) {
         return;
     }
+    // (a phone whose graphics are gone for now — main.rs, forget —: nothing to make it on, so none: not the dark in its place)
+    if cfg!(target_os = "android") && RS.get().is_none() {
+        return;
+    }
     let mut s = st();
     *s = fresh();
     if GPU.get().is_none() && !MAKING.swap(true, Relaxed) {
-        if let Some(rs) = RS.get().cloned() {
-            std::thread::spawn(move || {
-                let _ = GPU.set(Gpu::new(&rs.device, &rs.queue, rs.target_format, palette()));
-            });
+        if let Some(rs) = RS.get() {
+            GPU.make(move || Gpu::new(&rs.device, &rs.queue, rs.target_format, palette()));
         }
     }
+}
+
+/// The graphics card gone (main.rs, forget): what was made on it, and the film if it's on.
+#[cfg(target_os = "android")]
+pub fn gone() {
+    RS.clear();
+    GPU.clear();
+    MAKING.store(false, Relaxed);
+    st().asked = None;
 }
 
 fn fresh() -> St {
@@ -539,7 +556,7 @@ pub fn cost() -> Option<f32> {
     let (w, h) = (270u32, 585u32);
     let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
     let view = rs.device.create_texture(&wgpu::TextureDescriptor { label: Some("intro-cost"), size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: rs.target_format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] }).create_view(&Default::default());
-    let run = |act: usize, t: f32, n: u32| {
+    let run = |act: usize, t: f32, n: u32| -> Option<f32> {
         let (fw, fh) = (w as f32, h as f32);
         let g = Globals { res: [fw, fh], bres: [fw * 0.65, fw * 0.25], c0: [fw * 0.5, fh * 0.47, 1., 0.], c1: [fh * 0.30, fh * 0.56, 1., fh * 0.56 / PIC[1]], f: [1., 0., 0., 0.], time: t, oct: 5., ..Default::default() };
         rs.queue.write_buffer(&gpu.buf, 0, bytemuck::bytes_of(&g));
@@ -553,13 +570,13 @@ pub fn cost() -> Option<f32> {
         }
         let at = Instant::now();
         rs.queue.submit([enc.finish()]);
-        let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
-        at.elapsed().as_secs_f32() * 1e3 / n as f32
+        rs.device.poll(crate::android::soon()).ok()?; // (no answer: not known)
+        Some(at.elapsed().as_secs_f32() * 1e3 / n as f32)
     };
-    let n = (80. / run(1, 5.2, 2)).ceil().clamp(2., 60.) as u32;
-    run(1, 5.2, n); // (the graphics at their quickest from here on)
+    let n = (80. / run(1, 5.2, 2)?).ceil().clamp(2., 60.) as u32;
+    run(1, 5.2, n)?; // (the graphics at their quickest from here on)
     // (its dearest moments: the silk, the threads reeled in off the satin, the name)
-    let ms = [(0, 0.3), (0, 1.4), (1, 5.2)].map(|(k, t)| run(k, t, n.div_ceil(3)));
+    let ms = [run(0, 0.3, n.div_ceil(3))?, run(0, 1.4, n.div_ceil(3))?, run(1, 5.2, n.div_ceil(3))?];
     crate::android::log(&format!("the film's moments: {:.1?} ms a million pixels", ms.map(|ms| ms / (w * h) as f32 * 1e6)));
     let ms = ms.into_iter().fold(0., f32::max);
     Some(ms / (w * h) as f32 * 1e6)

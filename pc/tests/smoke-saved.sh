@@ -46,6 +46,19 @@ go "saved,look,saveagain:Crystal Clear,look,look,look,look,look" 5 'said Saving 
 cmp -s "$T/p/saved/$again" tests/tune.webm && ! grep -q '"old"' "$T/p/store.json" || { echo "FAILED: Save again, better quality didn't put the real download in place of the old one"; ls -la "$T/p/saved"; exit 1; }
 ! grep -q '^said Saved for offline' "$T/log" || { echo "FAILED: saved again was said twice"; grep '^said' "$T/log"; exit 1; }
 echo "ok: Save again, better quality"
+# a copy that isn't the whole song (1.6.7 and before took an upload of any length): with no internet it plays; with one the
+# song itself is streamed, and the copy stays in Downloads till Save again, offered for it, puts the song in its place
+python -I - "$T/p/store.json" <<'PY'
+import json, sys
+f = sys.argv[1]; s = json.load(open(f, encoding='utf-8'))
+next(k for k in s['netherflow.saved'] if k['track']['trackName'] == 'Crystal Clear')['dur'] = 29
+json.dump(s, open(f, 'w', encoding='utf-8'))
+PY
+NET=""
+go "saved,look,row:0,look,look,look" 4 'play Crystal Clear' 'status ◆ saved on this device'
+NET="$net_was"
+go "saved,look,row:0,look,look,look,saveagain:Crystal Clear,look,look,look,look,look" 7 'stream Crystal Clear | vid00001001 | ' 'said Saving ' ' whole | downloading 0'
+! grep '^   saved ' "$T/log" | grep -v '^   saved 3 ' || { echo "FAILED: a copy that isn't the whole song didn't stay saved"; exit 1; }
 # with no internet: one removed and Download all again — it waits for the internet, the button counts it as on its
 # way and offers Stop; Stop: not saved after all. (The one removed by its name, not the first in the list: the three
 # finish in any order, and the stand-in finds only Crystal Clear again with no search's results — Crystal Tide's

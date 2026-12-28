@@ -40,6 +40,13 @@ def secs(s):
     return n
 
 
+def refused():  # (the songs it won't take, by their names: in the file tv-refuse beside its port file)
+    try:
+        return open(os.path.join(os.path.dirname(sys.argv[1]), "tv-refuse"), encoding="utf-8").read().splitlines()
+    except OSError:
+        return []
+
+
 class TV:
     def __init__(s, say):
         s.say, s.lock = say, threading.Lock()
@@ -66,6 +73,8 @@ class TV:
                 mime = re.search(r'protocolInfo="http-get:\*:([^:"]*)', meta)
                 dur = re.search(r'duration="([0-9:.]+)"', meta)
                 art = re.search(r"<upnp:albumArtURI>(.*?)</upnp:albumArtURI>", meta, re.S)
+                if title and html.unescape(title.group(1)) in refused():
+                    return None
                 s.uri, s.title = a.get("CurrentURI", ""), html.unescape(title.group(1)) if title else "?"
                 s.dur, s.state, s.pos = secs(dur.group(1)) if dur else 0.0, "STOPPED", 0.0
                 s.say("SetAVTransportURI %s | %s | %s | %s | %.0f s | cover %s | from %s" % (s.title, html.unescape(artist.group(1)) if artist else "?", mime.group(1) if mime else "?", s.uri, s.dur, "yes" if art else "no", sender))

@@ -15,9 +15,9 @@ sp_num() { grep -a '^   setpanel settings ' "$T/log" | sed -n "s/.* | $1 \([0-9]
 # as it came: today's pages and rows; a row pinned goes on a first page, Yours; a row hidden leaves the rows, Show hidden
 # at their foot; a page hidden leaves the pages
 go "settings,look,look,set:Pin=Autoplay,look,look,set:Hide=Lyrics size,look,look,set:Hide=page:Paused,look,look" 7 \
-    'settings 27 rows' \
-    '   setpanel settings | pages Basics, Interface size, Home, Lyrics, Song parts, Player, Paused, Controls, Playback, Library, Updates | mode Classic | pinned - | hidden - | list Pages | strip Names and dots | opens The page you left | notes Shown | spacing Normal | find Clears on close | chips - |' \
-    '| pages Yours, Basics, Interface size, Home, ' '| pinned Autoplay | hidden - |' \
+    'settings 28 rows' \
+    '   setpanel settings | pages Basics, Top buttons, Home, Lyrics, Song parts, Player, Paused, Controls, Playback, Library, Updates | mode Classic | pinned - | hidden - | list Pages | strip Names and dots | opens The page you left | notes Shown | spacing Normal | find Clears on close | chips - |' \
+    '| pages Yours, Basics, Top buttons, Home, ' '| pinned Autoplay | hidden - |' \
     '| pinned Autoplay | hidden Lyrics size |' ', Song parts, Double-click to pause, Autoplay, Smooth mix, Sync, Liked songs offline, Island, Show hidden | unbuilt' \
     '| pinned Autoplay | hidden Lyrics size, page:Paused |'
 grep -a 'plain: .*Lyrics size' "$T/log" | tail -n 1 | grep -q 'Show hidden' && sp_fail "the hidden row still in the rows"
@@ -29,19 +29,19 @@ go "settings,look,set:Show hidden=Paused page,look,look,set:Show hidden=All,look
     '| pinned Autoplay | hidden Lyrics size |' '| pinned Autoplay | hidden - |' \
     '   setpanel settings | pages Yours | mode Yours | pinned Autoplay |' 'plain: Settings, Autoplay | unbuilt' \
     '| mode Classic | pinned - | hidden - |'
-sp_last | grep -qF '| pages Basics, Interface size, Home, Lyrics, Song parts, Player, Paused, Controls, Playback, Library, Updates |' || sp_fail "not today's pages again: $(sp_last)"
+sp_last | grep -qF '| pages Basics, Top buttons, Home, Lyrics, Song parts, Player, Paused, Controls, Playback, Library, Updates |' || sp_fail "not today's pages again: $(sp_last)"
 
 # the pages' order: Home pressed (a place up), then Reset page order
 go "settings,look,tick:Settings page order=Home,look,look,set:Reset page order=Reset,look,look" 5 \
-    '| pages Home, Basics, Interface size, Lyrics, Song parts, Player, Paused, Controls, Playback, Library, Updates |' 'setpanel order reset'
-sp_last | grep -qF '| pages Basics, Interface size, Home, Lyrics, ' || sp_fail "Reset page order didn't: $(sp_last)"
+    '| pages Home, Basics, Top buttons, Lyrics, Song parts, Player, Paused, Controls, Playback, Library, Updates |' 'setpanel order reset'
+sp_last | grep -qF '| pages Basics, Top buttons, Home, Lyrics, ' || sp_fail "Reset page order didn't: $(sp_last)"
 
 # dragged: in Customize › Settings panel, Home's chip dragged onto Basics' takes its place
 go "set:Customize=Open,look,page:Settings panel,look,look" 5 '   setpanel customize | ' '| chips Basics@'
 xy=$(sp_last customize | sed -n 's/.* | chips Basics@\([0-9]*\):\([0-9]*\), Home@\([0-9]*\):\([0-9]*\) | .*/\3:\4:\1:\2/p')
 [ -n "$xy" ] || sp_fail "no chips to drag: $(sp_last customize)"
 go "set:Customize=Open,look,page:Settings panel,look,look,drag:$xy,look,look,look" 6 '| chips Home@' 'changed Settings page order=Home | Basics | Lyrics'
-go "settings,look,look,set:Reset page order=Reset,look" 4 '| pages Home, Basics, Interface size, Lyrics, ' 'setpanel order reset'
+go "settings,look,look,set:Reset page order=Reset,look" 4 '| pages Home, Basics, Top buttons, Lyrics, ' 'setpanel order reset'
 
 # one long list: every page under its name, one page; the wheel scrolls it, a page asked for comes to the top
 go "set:Settings pages=One long list,settings,look,look,hover:1000:450,wheel:-240,look,look,page:Playback,look,look" 7 \

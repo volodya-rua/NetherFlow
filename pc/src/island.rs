@@ -1103,7 +1103,7 @@ impl App {
     fn hide_tick(&mut self, ctx: &egui::Context) {
         let t = self.t;
         let ok = self.hide_ok();
-        let open = self.panel.is_some() || self.page.is_some() || self.menu.is_some() || self.ask.is_some();
+        let open = self.panel.is_some() || self.page.is_some() || self.menu.is_some() || self.sounds.open || self.ask.is_some();
         let last = self.island.hide.at;
         let (stir, at, down, pressed) = ctx.input(|i| {
             use egui::Event as E;

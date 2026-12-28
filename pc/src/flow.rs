@@ -154,7 +154,7 @@ fn ask_as(num: &str, client: &Value, id: &str, again: bool) -> Result<Answer, St
             let mut s = state().lock().unwrap();
             if again && (!net::resting() || s.old) && s.renewed.is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600)) {
                 // (met ahead of a press: what nobody pressed rests from now on, and the new id is left to the press — kept
-                // from it by that rest, the song pressed would play as its preview for ten minutes and more)
+                // from it by that rest, the song pressed would wait for ten minutes and more)
                 if net::unwaited() {
                     s.old = true;
                     drop(s);

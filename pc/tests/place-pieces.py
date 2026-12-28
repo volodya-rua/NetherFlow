@@ -4,7 +4,7 @@
 # first log) and in that design (the second).
 import sys
 
-GROUPS = {"Buttons": ["Skip back", "Previous", "Play", "Next", "Skip forward", "Shuffle", "Repeat"], "Song": ["Cover", "Title", "Artist", "From"], "Actions": ["Like", "Sing", "Queue", "More"], "Time": ["Song time", "Sync"]}
+GROUPS = {"Buttons": ["Skip back", "Previous", "Play", "Next", "Skip forward", "Shuffle", "Repeat"], "Song": ["Cover", "Title", "Artist", "From"], "Actions": ["Like", "Sing", "Queue", "More", "Sound"], "Time": ["Song time", "Sync"]}
 
 
 def frames(log):

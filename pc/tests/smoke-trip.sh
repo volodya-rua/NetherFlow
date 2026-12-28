@@ -51,8 +51,8 @@ NET="$net_was"
 tr_go "explore,look,look,xchart:0,look,look,look,click:878:257,look,click:748:308,look,look,look" 7 \
     'trip menu Top 100 Songs | 31 songs | by 878,257' 'trip said Road trip: 31 songs, 2 h 0 min, downloading. In the car, play "Road trip · Top 100 Songs"' \
     '"Road trip · Top 100 Songs (31)"' 'page Some(Playlist('
-# a song with nowhere to stream from (the stand-in's Paper Moons: its only upload is gone — it plays as its 30-second
-# preview, which isn't saved) liked beside one that streams, in a profile of their own; "Just this list": both in the
+# a song with nowhere to stream from (the stand-in's Paper Moons: its only upload is gone — it neither plays nor is
+# saved) liked beside one that streams, in a profile of their own; "Just this list": both in the
 # road trip's playlist, the one saved and the other not, said once the downloads are over as the page says it, nothing
 # left waiting for it, and the list's button still offering it
 rm -rf "$T/tr"

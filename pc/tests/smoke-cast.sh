@@ -68,6 +68,26 @@ grep -q SetAVTransportURI "$TVL" && { echo "FAILED, run $n: the TV was given a s
 # (what the TV still had from the run before — its own song, its length — isn't taken for this one's)
 grep -E '^do .*-> Crystal clear \|' "$T/log" | grep -v ' / 24.0 |' | grep -q . && { echo "FAILED, run $n: the song's length was the TV's"; exit 1; }
 
+# a song saved here while a TV plays, YouTube limiting the connection (yt-refuse) as its stream for the TV is asked for: it
+# waits, said so, and the TV has it once YouTube answers again (28 Dec: the music ended there). With no internet at all: it
+# waits too, the others saved here not run through one after the other — a TV is given none of those either
+cgo "search,type:crystal,look,look,look,save:0,look,save:1,look,save:2,$W,$W,$W" 11 'saved 3 |'
+echo all > "$T/yt-refuse"
+(for i in $(seq 1 200); do grep -q 'slowing this connection down: trying again in 10 s' "$T/log" 2>/dev/null && break; sleep 0.2; done; sleep 1; rm -f "$T/yt-refuse") &
+cgo "cast,wait:cast found,look,castpick:0,look,look,saved,look,row:0,$(printf 'look,%.0s' $(seq 1 43))look" 22 'status ◌ YouTube is slowing this connection down: trying again in 10 s' -- 'SetAVTransportURI Crystal '
+rm -f "$T/yt-refuse"
+NET_TV=$NET NET=""
+cgo "cast,wait:cast found,look,castpick:0,look,look,saved,look,row:0,$(printf 'look,%.0s' $(seq 1 14))look" 9 "status ◌ waiting for the internet: it carries on when it's back" -- 'described'
+NET=$NET_TV
+[ "$(sed '1,/^do row:0/d' "$T/log" | grep -c '^play ')" -le 1 ] || { echo "FAILED, run $n: with no internet the TV's list ran through"; grep -E "^(do|play|failed|cast|   status)" "$T/log"; exit 1; }
+
+# a song the TV won't take, after one it played (tv-refuse beside its port file): on to the next, as here
+echo 'Crystal Garden' > "$T/tv-refuse"
+cgo "cast,wait:cast found,look,castpick:0,look,look,saved,look,row:0,$W,$W,next,$W,$W,$W,look" 14 "said Crystal Garden wouldn't load: on to the next" -- 'refused /ctl/av SetAVTransportURI'
+rm -f "$T/tv-refuse"
+did=$(sed 's/.*refused .ctl.av.*/x refused | /' "$TVL" | grep -v ' asked ' | cut -d' ' -f2- | sed 's/ |.*//' | grep -E '^(Set|refused)' | tr '\n' ',')
+[[ "$did" =~ ^SetAVTransportURI\ Crystal\ [A-Z][a-z]+,refused,SetAVTransportURI\ Crystal\ [A-Z][a-z]+,$ ]] || { echo "FAILED, run $n: the TV was told \"$did\""; grep -E "^(do|play|failed|cast|   status)" "$T/log"; exit 1; }
+
 # ---------- a Google Cast speaker ----------
 TVP=$T/spport TVL=$T/sp.log
 # found by mDNS, spoken to over TLS: the Default Media Receiver opened on it, the song loaded from where it was, Pause,

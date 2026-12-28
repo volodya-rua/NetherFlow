@@ -100,3 +100,16 @@ both = [(a[2], b[2]) for a, b in zip(steps(sys.argv[1]), steps(sys.argv[2])) if 
 sys.exit(0 if len(both) >= 3 and all(abs(a - b) < 1.5 for a, b in both[-3:]) else "Ana and Ben at: %s" % both)
 EOF
 echo "ok $n: Listen together, three at once"
+# … to a song's end, Smooth mix and Autoplay on, as they come: nothing of Ben's own is mixed in there, and no skip of his
+# reaches Ana (28 Dec: one a frame, songs skipped for both) — her next song starts on both
+n=$((n + 1))
+tgo people-d "tg:name=Ana,search,type:crystal,look,look,look,result:0,look,tg:start=BCDEFGHJK,together,rest:7,seek:0.86,$(looks 48)" 36 &
+A=$!
+sleep 5
+tgo people-e "tg:name=Ben,rest:0.5,tg:join=BCDEFGHJK,together,$(looks 66)" 31 || { echo "FAILED, run $n: Ben's app stopped answering or fell over"; exit 1; }
+wait $A || { echo "FAILED, run $n: Ana's app stopped answering or fell over"; exit 1; }
+tgwant people-e 'said Joined: listening together' '-> Crystal Clear | playing true'
+both=$(for who in d e; do grep '^play ' "$T/log-people-$who" | sed '1,/^play Crystal Clear /d' | head -1; done | sort | uniq -c | sed 's/^ *//')
+[ "${both%% *}" = 2 ] && [ "$(grep -c '^play ' <<< "$both")" = 0 ] && ! grep -q '^said .*skipped' "$T/log-people-d" && ! grep -q '^mix begins' "$T/log-people-e" \
+    || { echo "FAILED, run $n: at the song's end a guest skipped it for everyone, mixed in its own, or didn't follow ($both)"; grep -hE "^(play|mix|ended|said) " "$T/log-people-d"; echo; grep -hE "^(play|mix|ended|said) " "$T/log-people-e"; exit 1; }
+echo "ok $n: Listen together, to a song's end"

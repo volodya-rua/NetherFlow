@@ -47,6 +47,11 @@ static BUSY: Mutex<bool> = Mutex::new(false);
 static IDS: AtomicU64 = AtomicU64::new((7 << 56) + 1);
 /// The last picture the graphics card was given (gfx.rs): ours, once there, is let go here.
 pub(crate) static SENT: AtomicU64 = AtomicU64::new(0);
+/// The graphics card gone (main.rs, forget): the picture on it was the only one there was, drawn again for the next.
+#[cfg(target_os = "android")]
+pub fn gone() {
+    *ST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
 
 /// The songs for the wall, in order: the one playing, then those played (newest first), liked songs, playlists' songs —
 /// each once, MOST at most.

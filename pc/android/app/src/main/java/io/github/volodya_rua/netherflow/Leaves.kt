@@ -168,7 +168,8 @@ fun Slides(p: Page, w: Dp, h: Dp, over: Dp, n: Int, fit: Fit, modifier: Modifier
     val sh = if (strip == "Dots only") 11.dp else STRIP
     val ctx = LocalContext.current
     val kept = remember(ctx) { ctx.getSharedPreferences("setpanel", Context.MODE_PRIVATE) }
-    val fresh = remember { booleanArrayOf(true) }
+    val fresh = remember(p.key) { booleanArrayOf(true) }
+    val told = remember(p.key) { arrayOf(p.at) } // (the page asked for, once it's been gone to)
     val l = remember(p.blocks, w, h, n, t, sh) { with(den) { leaves(p.blocks, (w - side * 2).toPx(), (h - sh - 16.dp).toPx(), n, t, p.key == "settings" || p.key == "moods") } }
     if (l.isEmpty()) return
     val m = l.size
@@ -176,12 +177,13 @@ fun Slides(p: Page, w: Dp, h: Dp, over: Dp, n: Int, fit: Fit, modifier: Modifier
     key(m) {
         // (as it opens: the page left, the first, or the one kept across restarts; after, the one it was on)
         val was = if (!fresh[0]) open[p.key] else when (opens) { "The first page" -> null; "Kept across restarts" -> kept.getString(p.key, null); else -> open[p.key] }
+        val asked = if (fresh[0]) p.at else ""
         fresh[0] = false
-        val at = p.at.ifEmpty { was ?: "" }.let { a -> l.indexOfFirst { it.t == a }.takeIf { it >= 0 } ?: l.indexOfFirst { it.of == a }.coerceAtLeast(0) }
+        val at = asked.ifEmpty { was ?: "" }.let { a -> l.indexOfFirst { it.t == a }.takeIf { it >= 0 } ?: l.indexOfFirst { it.of == a }.coerceAtLeast(0) }
         val pager = rememberPagerState(m * 500 + at) { m * 1000 }
         val now by rememberUpdatedState(l)
         LaunchedEffect(pager.currentPage) { val on = now[pager.currentPage % m].t; open[p.key] = on; if (opens == "Kept across restarts") kept.edit().putString(p.key, on).apply() }
-        LaunchedEffect(p.at) { if (p.at.isNotEmpty()) { val to = now.indexOfFirst { it.of == p.at }; if (to >= 0 && now[pager.currentPage % m].of != p.at) pager.animateScrollToPage(pager.currentPage - pager.currentPage % m + to) } }
+        LaunchedEffect(p.at) { val new = p.at != told[0]; told[0] = p.at; if (new && p.at.isNotEmpty()) { val to = now.indexOfFirst { it.of == p.at }; if (to >= 0 && now[pager.currentPage % m].of != p.at) pager.animateScrollToPage(pager.currentPage - pager.currentPage % m + to) } }
         val rest = with(den) { (over + sh + 16.dp).toPx() }
         DisposableEffect(pager) {
             val f = {

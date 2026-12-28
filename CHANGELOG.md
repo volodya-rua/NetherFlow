@@ -2,6 +2,25 @@
 
 What changed in each NetherFlow release. The builds are on the [releases page](https://github.com/volodya-rua/NetherFlow/releases).
 
+## 1.6.8: No more previews, and the sounds on the player
+
+- **No more 30-second previews:** NetherFlow no longer plays one when it can't get a song. It looks in more places, and
+  takes another upload when the first won't open. When YouTube doesn't answer, or turns your connection away, it says so,
+  keeps trying for up to an hour and carries on by itself. A song it can't get is passed over, and after ten in a row
+  it stops
+- **The music goes on:** pressing Next before Autoplay has found its next song no longer stops the music, and Autoplay
+  keeps looking when it gets no answer. On Android, we've fixed ways the music could stop, while still shown as playing,
+  after you opened another app. A phone call or another player still pauses it
+- **Lyrics tags on Android:** songs in your lists and in Search say whether they have lyrics (Lyrics, Unsynced lyrics or No
+  lyrics), as on a computer
+- **Listen together:** a guest's app no longer skips a song for everyone when the one before it ends
+- **The sounds, on the player:** a headphones button opens 360 sound (Orbit, Wander, Comet, Ping-pong, Around, Wide and
+  Hall), Dream mode and the audio profiles. Before, they were only in the equalizer
+- **Opening animation:** turn it off in Settings to go straight to your music
+- **Tap the cover on Android** to go from the lyrics to the cover to the visualiser, and round again
+- **Neon, Disco, Marquee and Laser** lyrics glow softly again
+- **Timeline:** the look you pick shows on Home too, on Android phones and TVs
+
 ## 1.6.7: Quicker everywhere, Android TV, a better import, and Listen together from Discord
 
 - **Quicker everywhere:** searches, songs, lyrics, music videos, podcasts and radio come up sooner, big imports take less

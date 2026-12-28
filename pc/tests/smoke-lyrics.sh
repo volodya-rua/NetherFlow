@@ -14,3 +14,22 @@ go "find:clear water,look,look,look,result:0,look,look,look,look,look" 5.5 'lyri
 go "set:Lyrics size=Small,set:Lyrics alignment=Center,find:glass harbour,look,look,look,result:0,look,look,look,look,view,look" 6.5 \
     'lyrics Glass Harbour | plain lyrics | lines 6 | words false | from The Testers — Glass Harbour | line - | shows cover | size Small | align Center' 'shows sheet | size Small | align Center'
 go "set:Lyrics size=Normal,set:Lyrics alignment=Left,find:tide and tether,look,look,look,result:0,look,look,look,look,look,view,look" 6.5 'lyrics Tide and Tether | no lyrics found | lines 0' 'shows message | size Normal | align Left'
+# V, the song's cover pressed, round in three: the lyrics, the cover, the Visualiser, the lyrics again; a song with no
+# timed words as long a round, none left out: its cover by itself, why there are none, the Visualiser, its cover again
+round() { # <song> <what it should go through>
+    go "find:$1,look,look,look,result:0,look,look,look,look,look,seek:0.5,look,view,look,view,look,view,look" 9
+    local was; was=$(sed -n '/^do seek/,$p' "$T/log" | grep "^   lyrics .* | view " | sed -E 's/.*shows ([a-z]*) .*view ([A-Za-z]*).*/\2 \1/' | uniq | tr '\n' ',')
+    [ "$was" = "$2" ] || { echo "FAILED, run $n: V went $was not $2"; exit 1; }
+}
+round crystal "Lyrics lines,Cover lines,Visualiser lines,Lyrics lines,"
+round "tide and tether" "Lyrics cover,Lyrics message,Visualiser cover,Lyrics cover,"
+# …and the song left from last time, its words not looked for till Play: its cover and the Visualiser, never a press that
+# does nothing
+for acts in "search,type:crystal,wait:quick false,look,result:0,rest:2,look" "rest:1,stage,look,view,look,view,look"; do
+    n=$((n + 1))
+    rm -f "$T/log"
+    timeout 180 "$EXE" --offscreen --mute --size 1280x800 --profile "$T/left" --log "$T/log" $NET --do "$acts" --quit 7 || { echo "FAILED, run $n: the app stopped answering or fell over ($acts)"; tail -n 20 "$T/log"; exit 1; }
+    echo "ok $n: $acts"
+done
+was=$(sed -n '/^do stage/,$p' "$T/log" | grep -o '| view [A-Za-z]*$' | uniq | tr -d '\n')
+[ "$was" = "| view Lyrics| view Visualiser| view Lyrics" ] || { echo "FAILED, run $n: with the song left from last time V went $was"; exit 1; }

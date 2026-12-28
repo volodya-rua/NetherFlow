@@ -2,6 +2,7 @@
 package io.github.volodya_rua.netherflow
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -343,6 +345,10 @@ fun SongRow(s: Item, go: String, menu: String, modifier: Modifier = Modifier, gr
     val room = LocalRoom.current
     val here by remember(s.id) { derivedStateOf { s.id.isNotEmpty() && Ui.now?.id == s.id } }
     val side = if (room.panel) 40.dp else 48.dp
+    // (whether it has lyrics, before its artist, as the computer's rows — not one saved here, its ↓ there, nor the queue's)
+    val mark by remember(s.id) { derivedStateOf { Ui.marks[s.id] } }
+    val had = remember(s.id) { mark != null }
+    if (!s.off && !room.panel) DisposableEffect(menu) { Core.row(menu, true); onDispose { Core.row(menu, false) } }
     Row(modifier.fillMaxWidth().height(tall(room.panel)).tap(menu.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }, lit = lit, go = go) { Core.press(go) }.drawBehind {
         val y = size.height - 0.5.dp.toPx(); val a = room.side.toPx()
         if (!room.panel) drawLine(pal.ink(0.13f), Offset(a, y), Offset(size.width - a, y), 1.dp.toPx())
@@ -359,6 +365,7 @@ fun SongRow(s: Item, go: String, menu: String, modifier: Modifier = Modifier, gr
             }
             Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (s.off) { Icon("DOWN", 10.dp) { pal.a }; Spacer(Modifier.width(6.dp)) }
+                else if (!room.panel) mark?.let { Mark(it, had) }
                 Caps(s.a, size = 9.5.sp) { pal.ink(0.5f) }
             }
         }
@@ -366,6 +373,24 @@ fun SongRow(s: Item, go: String, menu: String, modifier: Modifier = Modifier, gr
         if (grip != null) grip() else if (menu.isNotEmpty() && s.drop.isEmpty()) Tool("MORE", 16.dp, 42.dp) { Core.press(menu) }
         if (s.drop.isNotEmpty()) Tool("X", 14.dp, 42.dp) { Core.press(s.drop) }
     }
+}
+
+private val MARKS = mapOf("synced" to "Lyrics", "plain" to "Unsynced lyrics", "none" to "No lyrics")
+
+// Whether a song has lyrics (the computer's lyrics_mark, 1.6.5's .lyb): found out while its row shows, it fades in, the
+// artist making room for it; `had`: known before the row came.
+@Composable
+private fun Mark(k: String, had: Boolean) {
+    val t = MARKS[k] ?: return
+    val pal = LocalPal.current
+    val show = remember { Animatable(if (had || !Ui.look.motion) 1f else 0f) }
+    LaunchedEffect(Unit) { show.animateTo(1f, tween(400)) }
+    val col = { (0.55f * show.value).let { if (k == "synced") pal.a(it) else pal.ink(it) } }
+    Caps(t, Modifier.layout { m, c -> val p = m.measure(c); layout((p.width * OUT.transform(show.value)).roundToInt(), p.height) { p.place(0, 0) } }.padding(end = 8.dp).drawBehind {
+        val d = 1.dp.toPx()
+        val m = 1.75f * d // (above and below its line: the row's no higher for it)
+        drawRoundRect(col(), Offset(d / 2, d / 2 - m), Size(size.width - d, size.height - d + 2 * m), CornerRadius(4 * d), Stroke(d, pathEffect = if (k == "none") PathEffect.dashPathEffect(floatArrayOf(3 * d, 3 * d)) else null))
+    }.padding(horizontal = 6.dp), 8.5.sp, ls = 0.1f, color = col)
 }
 
 /** A round button with an icon alone. */

@@ -526,7 +526,7 @@ private fun SheetView(p: Page, fit: Fit, screen: Boolean = false) {
                         if (p.s.isNotEmpty()) Caps(p.s, Modifier.padding(top = 3.dp), 9.sp) { pal.ink(0.55f) }
                     }
                 }
-                if (menu || p.find.isNotEmpty()) Hair(Modifier.padding(horizontal = 12.dp))
+                if ((menu || p.find.isNotEmpty()) && p.blocks.firstOrNull()?.k != "choice") Hair(Modifier.padding(horizontal = 12.dp)) // (a choice brings its own)
             }
         }
         // (its pages' room worked out from the whole screen's: a keyboard up changes nothing in them)

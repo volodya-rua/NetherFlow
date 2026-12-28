@@ -52,6 +52,12 @@ object Core {
     /** Likely pressed next, a finger or the remote on it for a moment now: what it would play or open is made ready (Rust's ahead.rs). */
     fun near(word: String) = nativeSend("near", word)
 
+    // The song rows on the screen, by their ⋯'s words: told once their list has stood still a moment — one flicked past
+    // never is. Rust looks up whether they have lyrics (lyrics.rs) and says so: Ui.marks.
+    private val rows = ArrayList<String>()
+    private val tell = Runnable { nativeSend("rows", rows.distinct().joinToString(" ")) }
+    fun row(menu: String, on: Boolean) { if (on) rows += menu else rows -= menu; main.removeCallbacks(tell); main.postDelayed(tell, 200) }
+
     /** This is a TV (Android TV, Google TV, a TV box, a Fire TV): the one place that says so, told to Rust too. */
     @Volatile var tv = false; private set
     var debug = false; private set
@@ -73,7 +79,7 @@ object Core {
         alive = true
         val c = app ?: return
         when (kind) {
-            "theme", "now", "page", "sheet", "ahead", "lay", "toast" -> reader.execute { Ui.take(kind, data) }
+            "theme", "now", "page", "sheet", "ahead", "lay", "toast", "marks" -> reader.execute { Ui.take(kind, data) }
             "player" -> main.post { Ui.asked++ }
             "low" -> main.post { Ui.low++ }
             "edit" -> main.post { Lay.edit = true }

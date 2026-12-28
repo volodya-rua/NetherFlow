@@ -35,7 +35,7 @@ import org.json.JSONObject
 }
 
 /** `c`: Customize's choices these screens draw, by their keys (phone.rs's look, knobs.rs's knob_look): read once, as the look comes. */
-@Immutable data class Look(val bg: Int = 0x0b0b10, val a: Int = 0xffffff, val b: Int = 0x8a8aff, val ink: Int = 0xffffff, val name: String = "", val motion: Boolean = true, val mood: String = "", val app: String = "NetherFlow", val skin: String = "", val badge: String = "", val mk: Float = 1f, val faces: List<String> = emptyList(), val mic: Boolean = false, val size: Float = 1f, val side: Boolean = false, val plate: Boolean = false, val ruler: Boolean = true, val frosted: Boolean = false, val c: Map<String, String> = emptyMap())
+@Immutable data class Look(val bg: Int = 0x0b0b10, val a: Int = 0xffffff, val b: Int = 0x8a8aff, val ink: Int = 0xffffff, val name: String = "", val motion: Boolean = true, val mood: String = "", val app: String = "NetherFlow", val skin: String = "", val badge: String = "", val mk: Float = 1f, val faces: List<String> = emptyList(), val mic: Boolean = false, val size: Float = 1f, val side: Boolean = false, val plate: Boolean = false, val ruler: Boolean = true, val frosted: Boolean = false, val bar: Boolean = false, val c: Map<String, String> = emptyMap())
 @Immutable data class Toast(val t: String, val n: String)
 
 private fun JSONObject.s(k: String) = if (isNull(k)) "" else optString(k)
@@ -70,6 +70,7 @@ object Ui {
     var sheet by mutableStateOf<Page?>(null)
     private val sheets = java.util.concurrent.ConcurrentHashMap<String, Page>() // (each panel as it last was)
     var toast by mutableStateOf<Toast?>(null)
+    val marks = mutableStateMapOf<String, String>() // (whether songs have lyrics, by their ids: synced, plain, none)
     var asked by mutableIntStateOf(0) // (the player asked up)
     var low by mutableIntStateOf(0) // (… and down: a page a link opened with the app, or shared to it, shows)
     var drawn by mutableStateOf(false) // (the first picture behind the screens is there)
@@ -80,6 +81,7 @@ object Ui {
     var loud by mutableFloatStateOf(1f) // (the volume: 1 is 100 %, up to 3)
     var shuffle by mutableStateOf(false)
     var repeat by mutableStateOf("off")
+    var snd by mutableStateOf("") // (what's on of the sound button's: "Orbit | Focus")
     var cast = false // (the song plays on a TV or a speaker)
     private var sent = 0f to 0L // (the last volume pressed, and when: Rust's late word of one before it isn't taken — it jumped back)
     fun louder(v: Float) { loud = v; sent = v to SystemClock.elapsedRealtime(); Core.press("vol:%.5f".format(java.util.Locale.ROOT, v)) }
@@ -111,14 +113,14 @@ object Ui {
 
     /** A panel asked for: as it was, in the very next picture — Rust's word of it comes a moment later. */
     fun panel(w: String) {
-        if (sheet == null) sheets[w]?.let { sheet = it; val n = said; Core.main.postDelayed({ if (said == n) sheet = null }, 1500) } // (no word of it: nothing was opened)
+        if (sheet == null) sheets[w]?.let { sheet = if (it.at.isEmpty()) it else it.copy(at = ""); val n = said; Core.main.postDelayed({ if (said == n) sheet = null }, 1500) } // (no word of it: nothing was opened)
         Core.press(w)
     }
 
     fun take(kind: String, data: String) {
         val o = if (data == "null") null else try { JSONObject(data) } catch (e: Exception) { android.util.Log.w("NetherFlow", "$kind: $e"); return }
         when (kind) {
-            "theme" -> o?.let { val l = Look(it.optInt("bg"), it.optInt("a"), it.optInt("b"), it.optInt("ink"), it.s("name"), it.optBoolean("motion", true), it.s("mood"), it.s("app"), it.s("skin"), it.s("badge"), it.f("mk"), it.optJSONArray("faces")?.let { l -> List(l.length()) { i -> l.optString(i) } } ?: emptyList(), it.optBoolean("mic"), it.optDouble("size", 1.0).toFloat(), it.optBoolean("side"), it.optBoolean("plate"), it.optBoolean("ruler", true), it.optBoolean("frosted"), it.optJSONObject("c")?.let { m -> m.keys().asSequence().associateWith { k -> m.optString(k) } } ?: emptyMap()); Core.main.post { look = l } }
+            "theme" -> o?.let { val l = Look(it.optInt("bg"), it.optInt("a"), it.optInt("b"), it.optInt("ink"), it.s("name"), it.optBoolean("motion", true), it.s("mood"), it.s("app"), it.s("skin"), it.s("badge"), it.f("mk"), it.optJSONArray("faces")?.let { l -> List(l.length()) { i -> l.optString(i) } } ?: emptyList(), it.optBoolean("mic"), it.optDouble("size", 1.0).toFloat(), it.optBoolean("side"), it.optBoolean("plate"), it.optBoolean("ruler", true), it.optBoolean("frosted"), it.optBoolean("bar"), it.optJSONObject("c")?.let { m -> m.keys().asSequence().associateWith { k -> m.optString(k) } } ?: emptyMap()); Core.main.post { look = l } }
             "now" -> {
                 val when_ = SystemClock.elapsedRealtime()
                 val n = o?.takeIf { it.has("id") }?.let {
@@ -129,7 +131,7 @@ object Ui {
                 val v = o?.takeIf { it.has("vol") }?.f("vol")
                 Core.main.post {
                     at = p to when_; now = n; if (v != null && (kotlin.math.abs(v - sent.first) < 1e-4f || SystemClock.elapsedRealtime() - sent.second > 1000)) loud = v
-                    if (o != null) { shuffle = o.optBoolean("shuffle"); repeat = o.s("repeat"); cast = o.optBoolean("cast") }
+                    if (o != null) { shuffle = o.optBoolean("shuffle"); repeat = o.s("repeat"); cast = o.optBoolean("cast"); snd = o.s("snd") }
                 }
             }
             "page" -> o?.let { val p = page(it); Core.main.post { put(p) } }
@@ -139,6 +141,7 @@ object Ui {
             "lay" -> { val k = o?.let { j -> j.keys().asSequence().associateWith { j.optJSONArray(it).strings() } } ?: emptyMap(); Core.main.post { if (!Lay.edit) Lay.kept = k } }
             "ahead" -> o?.let { val p = page(it); sheets.putIfAbsent(p.key, p) }
             "toast" -> o?.let { val t = Toast(it.s("t"), it.s("n")); Core.main.post { toast = t } }
+            "marks" -> o?.let { val l = it.keys().asSequence().associateWith(it::getString); Core.main.post { for ((k, v) in l) if (marks[k] != v) marks[k] = v } }
         }
     }
 
