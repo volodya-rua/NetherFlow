@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -77,7 +78,7 @@ import kotlin.math.roundToInt
 // The blocks a page or a panel is made of (pc/src/phone.rs says each kind), as pieces of one long list, looking as they do
 // on the computer: words in the mono face's capitals, names in the serif, thin lines between, the mood's colour on what
 // counts.
-class Room(val side: Dp, val panel: Boolean, val menu: Boolean = false) // (a page's sides, or a panel's; a small menu's)
+class Room(val side: Dp, val panel: Boolean, val menu: Boolean = false, val mag: Boolean = false) // (a page's sides, or a panel's; a small menu's; a panel's that is a page: Spread.kt)
 val LocalRoom = staticCompositionLocalOf { Room(16.dp, false) }
 val RED = Color(0xFFFF6B6B)
 
@@ -98,7 +99,7 @@ fun LazyListScope.blocks(l: List<Block>, n: Int, p: String = "") = l.forEachInde
         "grid" -> grid("grid", n, 22.dp, 8.dp) { c, m -> Card(c, m) }
         "tiles" -> grid("tiles", n, 8.dp, 4.dp) { c, m -> Tile(c, m) }
         "moods" -> grid("moods", n, 2.dp, 1.dp) { c, m -> Mood(c, m) }
-        "themes" -> grid("themes", n + 1, 6.dp, 3.dp) { c, m -> Theme(c, m) }
+        "themes" -> grid("themes", n + 1, 6.dp, 3.dp) { c, m -> if (LocalRoom.current.mag) Sight(c, m) else Theme(c, m) }
         else -> item("$p$i ${b.id}", b.k) { Rise { One(b) } }
     }
 }
@@ -119,8 +120,14 @@ private fun One(b: Block) {
     val pal = LocalPal.current
     val side = LocalRoom.current.side
     val panel = LocalRoom.current.panel
+    if (LocalRoom.current.mag && b.k in PIECES) return Piece(b)
     when (b.k) {
         "hero" -> Hero(b)
+        // (somebody's picture, round, and their name beside it as they write it)
+        "me" -> Row(Modifier.padding(horizontal = side, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(100.dp).border(1.5.dp, pal.a, CircleShape).padding(5.dp)) { Face(b.art, emptyList(), "", 90.dp, true, Modifier.size(90.dp)) }
+            BoxWithConstraints(Modifier.padding(start = 18.dp)) { Fit(b.t, ::serif, maxWidth, 12f, 34f) { pal.ink } }
+        }
         "title" -> Row(Modifier.fillMaxWidth().padding(start = side, end = side, top = if (panel || Core.tv) 8.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Caps(b.t, Modifier.weight(1f).padding(vertical = 12.dp), 11.sp) { pal.a }
             if (b.x.isNotEmpty()) Stub(b.x, color = { pal.ink(0.75f) }) { Core.press(b.go) }
@@ -130,7 +137,7 @@ private fun One(b: Block) {
         }
         "top" -> Top(b)
         "terms" -> FlowRow(Modifier.padding(horizontal = side, vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-            for (it in b.items) Box(Modifier.height(40.dp).ring().clip(CircleShape).border(1.dp, pal.ink.copy(alpha = 0.17f), CircleShape).tap(deep = 0.05f) { Core.press(it.go) }.padding(horizontal = 16.dp), Alignment.Center) { Txt(it.t, serif(19.sp)) }
+            for (it in b.items) Box(Modifier.height(40.dp).ring(endsRing).then(if (glassy > 0) Modifier.bead() else Modifier.border(1.dp, pal.ink.copy(alpha = 0.17f), ends)).clip(ends).tap(deep = 0.05f) { Core.press(it.go) }.padding(horizontal = 16.dp), Alignment.Center) { Txt(it.t, serif(19.sp)) }
         }
         // (one with a "menu": held, that's pressed — one of your own presets, removed)
         "chips" -> if (panel) FlowRow(Modifier.padding(horizontal = side, vertical = 6.dp), Arrangement.spacedBy(6.dp)) { for (it in b.items) Chip(it.t, it.on, holdOf(it.menu)) { Core.press(it.go) } }
@@ -156,7 +163,7 @@ private fun One(b: Block) {
         }
         "input" -> Input(b)
         "stats" -> Column { for (l in b.items.chunked(2)) Line(l, 2, 10.dp, 5.dp) { it, m ->
-            Column(m.clip(RoundedCornerShape(12.dp)).drawBehind { drawRect(pal.a(0.12f)) }.border(1.dp, pal.ink.copy(alpha = 0.16f), RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Column((if (glassy > 0) m.bead(12.dp, { pal.a }, { 0.14f }) else m.clip(RoundedCornerShape(12.dp)).drawBehind { drawRect(pal.a(0.12f)) }.border(1.dp, pal.ink.copy(alpha = 0.16f), RoundedCornerShape(12.dp))).padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Txt(it.v.ifEmpty { it.x }, poster(27.sp))
                 Caps(it.t, Modifier.padding(top = 3.dp)) { pal.ink(0.6f) }
             }
@@ -175,7 +182,7 @@ private fun One(b: Block) {
             val k by animateFloatAsState(b.num.coerceIn(0f, 1f), tween(300), label = "meter")
             Spacer(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).drawBehind { drawRect(pal.ink(0.14f)); drawRect(pal.a, size = Size(size.width * k, size.height)) })
         }
-        "code" -> Row(Modifier.padding(horizontal = side, vertical = 8.dp).fillMaxWidth().ring(12.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, pal.ink.copy(alpha = 0.16f), RoundedCornerShape(12.dp)).tap { Core.press(b.go) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        "code" -> Row(Modifier.padding(horizontal = side, vertical = 8.dp).fillMaxWidth().ring(12.dp).then(if (glassy > 0) Modifier.bead(12.dp) else Modifier.border(1.dp, pal.ink.copy(alpha = 0.16f), RoundedCornerShape(12.dp))).clip(RoundedCornerShape(12.dp)).tap { Core.press(b.go) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt(b.t, mono(13.sp, true), Modifier.weight(1f), 6)
             Caps("Copy", Modifier.padding(start = 12.dp), bold = true) { pal.a }
         }
@@ -221,9 +228,9 @@ fun Busy(t: String, modifier: Modifier = Modifier) {
 fun Pill(t: String, icon: String, main: Boolean = false, bad: Boolean = false, on: Boolean = true, go: String = "", f: () -> Unit) {
     val pal = LocalPal.current
     val kind = if (main) Key.PILL else Key.GHOST
-    val ink = { if (skin.isNotEmpty()) keyInk(pal, kind, false, bad) else if (main) pal.bg else if (bad) RED else pal.a }
-    Row(Modifier.graphicsLayer { alpha = if (on) 1f else 0.5f }.height(38.dp).ring(if (skin.isEmpty()) 99.dp else 4.dp).then(if (skin.isNotEmpty()) Modifier.key(pal, kind, false, bad) else Modifier.clip(CircleShape).drawBehind {
-        if (main) drawRect(pal.a) else drawRoundRect(if (bad) RED else pal.a, Offset(0.6.dp.toPx(), 0.6.dp.toPx()), Size(size.width - 1.2.dp.toPx(), size.height - 1.2.dp.toPx()), CornerRadius(size.height / 2), Stroke(1.2.dp.toPx()))
+    val ink = { if (skin.isNotEmpty()) keyInk(pal, kind, false, bad) else if (main) pal.bg else if (bad) RED else if (glassy > 0) pal.ink else pal.a }
+    Row(Modifier.graphicsLayer { alpha = if (on) 1f else 0.5f }.height(38.dp).ring(if (skin.isEmpty()) endsRing else 4.dp).then(if (skin.isNotEmpty()) Modifier.key(pal, kind, false, bad) else if (glassy > 0) Modifier.bead(gem = { pal.a }, lit = { if (main) 1f else 0f }).clip(ends) else Modifier.clip(ends).drawBehind {
+        if (main) drawRect(pal.a) else drawRoundRect(if (bad) RED else pal.a, Offset(0.6.dp.toPx(), 0.6.dp.toPx()), Size(size.width - 1.2.dp.toPx(), size.height - 1.2.dp.toPx()), CornerRadius(ends(size.height)), Stroke(1.2.dp.toPx()))
     }).tap(on = on, deep = 0.05f, first = main && LocalRoom.current.panel, go = go, f = f).padding(horizontal = if (main) 20.dp else 15.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon.isNotEmpty() && icon in ICONS && !main) { Icon(icon, 14.dp, color = ink); Spacer(Modifier.width(9.dp)) }
         Caps(t, bold = true, color = ink)
@@ -247,11 +254,11 @@ fun Chip(t: String, on: Boolean, held: (() -> Unit)? = null, f: () -> Unit) {
     val k by animateFloatAsState(if (on) 1f else 0f, tween(180), label = "chip")
     // (31 high as on the computer, a little more of it for a finger)
     val themed = skin.isNotEmpty()
-    Box(Modifier.height(38.dp).padding(vertical = 3.dp).ring(if (themed) 4.dp else 99.dp).then(if (themed) Modifier.key(pal, Key.SEG, on) else Modifier.clip(CircleShape).drawBehind {
+    Box(Modifier.height(38.dp).padding(vertical = 3.dp).ring(if (themed) 4.dp else endsRing).then(if (themed) Modifier.key(pal, Key.SEG, on) else if (glassy > 0) Modifier.bead(gem = { pal.a }, lit = { k }).clip(ends) else Modifier.clip(ends).drawBehind {
         val w = 1.1.dp.toPx()
-        drawRoundRect(lerp(pal.ink(0.17f), pal.a, k), Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(size.height / 2), Stroke(w))
+        drawRoundRect(lerp(pal.ink(0.17f), pal.a, k), Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(ends(size.height)), Stroke(w))
     }).tap(held, deep = 0.05f, f = f).padding(horizontal = 14.dp), Alignment.Center) {
-        Caps(t, size = 10.5.sp, ls = 0.1f, color = { if (themed) keyInk(pal, Key.SEG, on) else lerp(pal.ink, pal.a, k) })
+        Caps(t, size = 10.5.sp, ls = 0.1f, color = { if (themed) keyInk(pal, Key.SEG, on) else lerp(pal.ink, if (glassy > 0) pal.bg else pal.a, k) })
     }
 }
 
@@ -279,8 +286,8 @@ fun Card(c: Item, modifier: Modifier, small: Boolean = false) {
 @Composable
 private fun Tile(c: Item, modifier: Modifier) {
     val pal = LocalPal.current
-    Row(modifier.height(52.dp).ring(8.dp).clip(RoundedCornerShape(8.dp)).drawBehind {
-        drawRect(pal.ink(0.04f)); drawRoundRect(pal.ink(0.15f), cornerRadius = CornerRadius(8.dp.toPx()), style = Stroke(2.dp.toPx()))
+    Row(modifier.height(52.dp).ring(8.dp).then(if (glassy > 0) Modifier.bead(8.dp) else Modifier).clip(RoundedCornerShape(8.dp)).drawBehind {
+        if (glassy == 0) { drawRect(pal.ink(0.04f)); drawRoundRect(pal.ink(0.15f), cornerRadius = CornerRadius(8.dp.toPx()), style = Stroke(2.dp.toPx())) }
         drawRect(c.c.firstOrNull()?.let(::rgb) ?: pal.a, size = Size(4.dp.toPx(), size.height))
     }.tap(deep = 0.04f) { Core.press(c.go) }, verticalAlignment = Alignment.CenterVertically) {
         if (c.art.isNotEmpty() || c.arts.isNotEmpty()) Face(c.art, c.arts, c.icon, 52.dp, false, Modifier.size(52.dp))
@@ -294,7 +301,7 @@ private fun Tile(c: Item, modifier: Modifier) {
 private fun Top(b: Block) {
     val pal = LocalPal.current
     val r = RoundedCornerShape(16.dp)
-    Column(Modifier.padding(start = LocalRoom.current.side, end = LocalRoom.current.side, top = 2.dp, bottom = 6.dp).fillMaxWidth().ring(16.dp).clip(r).drawBehind { drawRect(pal.a(0.1f)) }.border(1.dp, pal.ink.copy(alpha = 0.17f), r)
+    Column(Modifier.padding(start = LocalRoom.current.side, end = LocalRoom.current.side, top = 2.dp, bottom = 6.dp).fillMaxWidth().ring(16.dp).then(if (glassy > 0) Modifier.bead(16.dp, { pal.a }, { 0.14f }).clip(r) else Modifier.clip(r).drawBehind { drawRect(pal.a(0.1f)) }.border(1.dp, pal.ink.copy(alpha = 0.17f), r))
         .tap(b.say.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }, deep = 0.02f, go = b.go) { Core.press(b.go) }.padding(20.dp)) {
         val s = if (b.round) CircleShape else RoundedCornerShape(8.dp)
         Box(Modifier.size(112.dp).drawBehind { drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent), center + Offset(0f, 16.dp.toPx()), size.width * 0.72f), size.width * 0.72f, center + Offset(0f, 16.dp.toPx())) }) { Face(b.art, emptyList(), b.icon, 112.dp, b.round, Modifier.fillMaxSize().clip(s)) }
@@ -303,7 +310,7 @@ private fun Top(b: Block) {
                 Txt(b.t.uppercase(), poster(30.sp), lines = 3)
                 Caps(b.s, Modifier.padding(top = 9.dp), 10.sp, lines = 2) { pal.ink(0.6f) }
             }
-            Box(Modifier.size(52.dp).drawBehind { drawCircle(pal.a) }, Alignment.Center) { Icon("GO", 22.dp) { pal.bg } }
+            Box(Modifier.size(52.dp).then(if (glassy > 0) Modifier.bead(26.dp, { pal.a }, { 1f }) else Modifier.drawBehind { drawCircle(pal.a) }), Alignment.Center) { Icon("GO", 22.dp) { pal.bg } }
         }
     }
 }
@@ -314,13 +321,13 @@ private fun Mood(c: Item, modifier: Modifier) {
     val pal = LocalPal.current
     val l = remember(c.c) { c.c.map(::rgb) }
     val k by animateFloatAsState(if (c.on) 1f else 0f, tween(180), label = "mood")
-    Row(modifier.heightIn(min = 40.dp).ring(10.dp).clip(RoundedCornerShape(10.dp)).drawBehind { if (k > 0f) drawRect(pal.a(0.18f * k)) }.tap { Core.press(c.go) }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.heightIn(min = 40.dp).ring(10.dp).then(if (glassy > 0 && c.on) Modifier.bead(10.dp, { pal.a }, { 0.26f * k }) else Modifier).clip(RoundedCornerShape(10.dp)).drawBehind { if (k > 0f && glassy == 0) drawRect(pal.a(0.18f * k)) }.tap { Core.press(c.go) }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.size(18.dp).drawBehind { orb(l, center, size.width / 2) })
         Caps(c.t, Modifier.padding(start = 10.dp), lines = 2, ls = 0.1f, color = { lerp(pal.ink, pal.a, k) })
     }
 }
 
-private val THEMES = mapOf("NetherFlow" to R.drawable.theme_netherflow, "Stickman" to R.drawable.theme_stickman, "Spider" to R.drawable.theme_spider, "Blocks" to R.drawable.theme_blocks, "Tactical" to R.drawable.theme_tactical, "Ops" to R.drawable.theme_ops, "Redline" to R.drawable.theme_redline)
+private val THEMES = mapOf("NetherFlow" to R.drawable.theme_netherflow, "Stickman" to R.drawable.theme_stickman, "Spider" to R.drawable.theme_spider, "Blocks" to R.drawable.theme_blocks, "Tactical" to R.drawable.theme_tactical, "Ops" to R.drawable.theme_ops, "Redline" to R.drawable.theme_redline, "Glass" to R.drawable.theme_glass)
 
 // (each opened once, off the screens' own thread, and kept)
 val THEME_PICS by lazy { val r = Core.act?.resources; THEMES.mapNotNull { (k, id) -> r?.let { android.graphics.BitmapFactory.decodeResource(it, id) }?.let { b -> k to b.asImageBitmap() } }.toMap() }
@@ -337,33 +344,32 @@ private fun Theme(c: Item, modifier: Modifier) {
     }
 }
 
-fun tall(panel: Boolean) = if (panel) 55.dp else 72.dp
-
 @Composable
 fun SongRow(s: Item, go: String, menu: String, modifier: Modifier = Modifier, grip: (@Composable () -> Unit)? = null) = Lit { lit ->
     val pal = LocalPal.current
     val room = LocalRoom.current
     val here by remember(s.id) { derivedStateOf { s.id.isNotEmpty() && Ui.now?.id == s.id } }
-    val side = if (room.panel) 40.dp else 48.dp
+    val side = if (room.mag) 44.dp else if (room.panel) 40.dp else 48.dp
+    val round = RoundedCornerShape(if (room.mag) 0.dp else 4.dp)
     // (whether it has lyrics, before its artist, as the computer's rows — not one saved here, its ↓ there, nor the queue's)
     val mark by remember(s.id) { derivedStateOf { Ui.marks[s.id] } }
     val had = remember(s.id) { mark != null }
     if (!s.off && !room.panel) DisposableEffect(menu) { Core.row(menu, true); onDispose { Core.row(menu, false) } }
-    Row(modifier.fillMaxWidth().height(tall(room.panel)).tap(menu.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }, lit = lit, go = go) { Core.press(go) }.drawBehind {
+    Row(modifier.fillMaxWidth().height(tall(room)).tap(menu.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }, lit = lit, go = go) { Core.press(go) }.drawBehind {
         val y = size.height - 0.5.dp.toPx(); val a = room.side.toPx()
         if (!room.panel) drawLine(pal.ink(0.13f), Offset(a, y), Offset(size.width - a, y), 1.dp.toPx())
         if (s.heard > 0f) drawLine(pal.a, Offset(a, y), Offset(a + (size.width - 2 * a) * s.heard.coerceAtMost(1f), y), 1.5.dp.toPx())
     }.padding(start = room.side, end = room.side - 13.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(contentAlignment = Alignment.Center) {
-            Cover(s.art, side, Modifier.size(side).clip(RoundedCornerShape(4.dp)))
-            if (here) Box(Modifier.size(side).clip(RoundedCornerShape(4.dp)).drawBehind { drawRect(Color.Black.copy(alpha = 0.5f)) }, Alignment.Center) { Beats(Ui.now?.playing == true) }
+            Cover(s.art, side, Modifier.size(side).clip(round))
+            if (here) Box(Modifier.size(side).clip(round).drawBehind { drawRect(Color.Black.copy(alpha = 0.5f)) }, Alignment.Center) { Beats(Ui.now?.playing == true) }
         }
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (s.liked) { Icon("HEART_ON", 11.dp) { pal.a }; Spacer(Modifier.width(6.dp)) }
-                Txt(s.t, serif(if (room.panel) 18.sp else 19.5.sp)) { if (here) pal.a else pal.ink }
+                Txt(if (room.mag) named(s.t) else s.t, serif(if (room.mag) 23.sp else if (room.panel) 18.sp else 19.5.sp)) { if (here) pal.a else pal.ink }
             }
-            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(top = if (room.mag) 0.dp else 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (s.off) { Icon("DOWN", 10.dp) { pal.a }; Spacer(Modifier.width(6.dp)) }
                 else if (!room.panel) mark?.let { Mark(it, had) }
                 Caps(s.a, size = 9.5.sp) { pal.ink(0.5f) }
@@ -398,7 +404,7 @@ private fun Mark(k: String, had: Boolean) {
 @Composable
 fun Tool(icon: String, size: Dp = 20.dp, box: Dp = 44.dp, color: (() -> Color)? = null, turn: Float = 0f, f: () -> Unit) {
     val pal = LocalPal.current
-    Box(Modifier.size(box).ring().clip(CircleShape).tap(deep = 0.16f, last = icon == "BACK", f = f), Alignment.Center) { Icon(icon, size, if (turn == 0f) Modifier else Modifier.graphicsLayer { rotationZ = turn }, color ?: { pal.ink(0.8f) }) }
+    Box(Modifier.size(box).ring(endsRing).clip(ends).tap(deep = 0.16f, last = icon == "BACK", f = f), Alignment.Center) { Icon(icon, size, if (turn == 0f) Modifier else Modifier.graphicsLayer { rotationZ = turn }, color ?: { pal.ink(0.8f) }) }
 }
 
 // the song playing: three bars going up and down
@@ -432,14 +438,14 @@ private const val NEAR = 8 // (rows made beyond the screen, each side: there bef
 
 @Composable
 private fun Movable(b: Block) {
-    val high = tall(LocalRoom.current.panel)
+    val high = tall(LocalRoom.current)
     val row = with(LocalDensity.current) { high.roundToPx() }
     val screen = LocalWindowInfo.current.containerSize.height
     val held = remember { mutableIntStateOf(-1) }
     val dy = remember { mutableFloatStateOf(0f) }
     var l by remember(b.items) { mutableStateOf(b.items) }
     var first by remember { mutableIntStateOf(0) }
-    val order = remember(b.items) { { from: Int, at: Int -> l = l.toMutableList().also { m -> m.add(at, m.removeAt(from)) }; Core.press("${b.move}:$from:$at") } }
+    val order = remember(b.items) { { from: Int, at: Int -> l = l.toMutableList().also { m -> val x = m.removeAt(from); if (at >= 0) m.add(at, x) }; Core.press("${b.move}:${b.n + from}:${b.n + at}") } } // (`n`: the queue's first, its cover — Spread.kt)
     Layout({
         val h = held.intValue
         val made = first until minOf(l.size, first + screen / row + 1 + 2 * NEAR)
@@ -453,14 +459,14 @@ private fun Movable(b: Block) {
 @Composable
 private fun MoveRow(b: Block, l: List<Item>, i: Int, held: MutableIntState, dy: MutableFloatState, order: (Int, Int) -> Unit) {
     val pal = LocalPal.current
-    val px = with(LocalDensity.current) { tall(LocalRoom.current.panel).let { if (Core.tv) it.roundToPx().toFloat() else it.toPx() } } // (a TV's step: a whole row, hundreds of them never a bit off)
+    val px = with(LocalDensity.current) { tall(LocalRoom.current).let { if (Core.tv) it.roundToPx().toFloat() else it.toPx() } } // (a TV's step: a whole row, hundreds of them never a bit off)
     val it = l[i]
     val h = held.intValue
     val to = if (h < 0) -1 else (h + (dy.floatValue / px).roundToInt()).coerceIn(0, l.lastIndex)
     val shift = when { h < 0 || i == h -> 0f; i in (h + 1)..to -> -px; i in to until h -> px; else -> 0f }
     val y by animateFloatAsState(shift, tween(if (h < 0) 0 else 180, easing = OUT), label = "make room")
     val put: () -> Unit = {
-        val at = (i + (dy.floatValue / px).roundToInt()).coerceIn(0, l.lastIndex)
+        val at = (i + (dy.floatValue / px).roundToInt()).coerceIn(-b.n, l.lastIndex) // (over the first, onto the queue's cover: that's the next one)
         if (at != i) order(i, at)
         held.intValue = -1; dy.floatValue = 0f
     }
@@ -486,6 +492,7 @@ private fun RowItem(r: Item) = Lit { lit ->
     val pal = LocalPal.current
     val room = LocalRoom.current
     val pic = r.art.isNotEmpty() || r.arts.isNotEmpty() || r.round
+    if (room.mag && !pic) return@Lit Link(r)
     Row(Modifier.fillMaxWidth().heightIn(min = if (pic) 68.dp else if (room.menu) 40.dp else 46.dp).tap(r.menu.takeIf { it.isNotEmpty() }?.let { { Core.press(it) } }, r.go.isNotEmpty(), lit = lit) { Core.press(r.go) }.drawBehind {
         val a = room.side.toPx()
         if (!room.panel) drawLine(pal.ink(0.13f), Offset(a, size.height), Offset(size.width - a, size.height), 1.dp.toPx())
@@ -508,10 +515,12 @@ private fun RowItem(r: Item) = Lit { lit ->
 private fun Switch(on: Boolean) {
     val pal = LocalPal.current
     val k by animateFloatAsState(if (on) 1f else 0f, tween(180, easing = OUT), label = "switch")
-    Spacer(Modifier.size(44.dp, 24.dp).drawBehind {
-        val r = size.height / 2
-        drawRoundRect(lerp(pal.ink(0.16f), pal.a, k), cornerRadius = CornerRadius(r))
-        drawCircle(lerp(pal.ink, pal.bg, k), r - 3.dp.toPx(), Offset(r + (size.width - 2 * r) * k, r))
+    Spacer(Modifier.size(44.dp, 24.dp).then(if (glassy > 0) Modifier.bead(gem = { pal.a }, lit = { k }) else Modifier).drawBehind {
+        val r = size.height / 2; val at = Offset(r + (size.width - 2 * r) * k, r); val c = ends(size.height); val n = r - 3.dp.toPx()
+        if (glassy == 0) drawRoundRect(lerp(pal.ink(0.16f), pal.a, k), cornerRadius = CornerRadius(c))
+        if (boxy) return@drawBehind drawRoundRect(lerp(pal.ink, pal.bg, k), at - Offset(n, n), Size(2 * n, 2 * n), CornerRadius(c * 0.75f))
+        drawCircle(lerp(pal.ink, pal.bg, k), n, at)
+        if (glassy > 0) dome(at, n, pal.a)
     })
 }
 
@@ -523,7 +532,7 @@ private fun Choice(b: Block) {
     Set(b) { FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for (o in b.opts) Chip(o, o == cur) { cur = o; Core.press(b.go, o) } } }
 }
 
-private fun said(b: Block, v: Float) = (if (b.step >= 1f || b.step == 0f && b.to - b.from > 20) v.roundToInt().toString() else ((v * 100).roundToInt() / 100f).toString()) + b.unit
+fun said(b: Block, v: Float) = (if (b.step >= 1f || b.step == 0f && b.to - b.from > 20) v.roundToInt().toString() else ((v * 100).roundToInt() / 100f).toString()) + b.unit
 
 @Composable
 private fun SliderRow(b: Block) {
@@ -541,14 +550,14 @@ private fun SliderRow(b: Block) {
 
 // a number and its − and +: held down, it keeps counting
 @Composable
-private fun Step(b: Block) {
-    val pal = LocalPal.current
+fun Step(b: Block) {
+    val pal = LocalPal.current; val mag = LocalRoom.current.mag
     var v by remember(b.num) { mutableFloatStateOf(b.num) }
     val by = { n: Int -> val to = (v + n * b.step.coerceAtLeast(1f)).coerceIn(b.from, b.to); if (to != v) { v = to; Core.press(b.go, v.roundToInt().toString()) } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         for (d in listOf(-1, 1)) {
-            if (d > 0) Caps(said(b, v), Modifier.widthIn(min = 84.dp).padding(horizontal = 12.dp), 14.sp, true, align = TextAlign.Center) { pal.a }
-            Box(Modifier.size(40.dp).ring().spot(again = true) { by(d) }.pointerInput(b.go, d) {
+            if (d > 0) { if (mag) Txt(said(b, v).uppercase(), poster(28.sp), Modifier.widthIn(min = 96.dp).padding(horizontal = 10.dp), align = TextAlign.Center) else Caps(said(b, v), Modifier.widthIn(min = 84.dp).padding(horizontal = 12.dp), 14.sp, true, align = TextAlign.Center) { pal.a } }
+            Box(Modifier.size(40.dp).ring(endsRing).spot(again = true) { by(d) }.pointerInput(b.go, d) {
                 awaitEachGesture {
                     awaitFirstDown().consume()
                     var n = 0
@@ -558,19 +567,19 @@ private fun Step(b: Block) {
                         if (up == true) break
                     }
                 }
-            }.drawBehind { drawCircle(pal.ink(0.17f), size.width / 2 - 1.dp.toPx(), style = Stroke(1.dp.toPx())) }, Alignment.Center) { Icon(if (d < 0) "MINUS" else "PLUS", 14.dp) { pal.ink } }
+            }.then(if (glassy > 0 && !mag) Modifier.padding(1.dp).bead() else Modifier.drawBehind { val o = 1.dp.toPx(); if (!mag) drawRoundRect(pal.ink(0.17f), Offset(o, o), Size(size.width - 2 * o, size.height - 2 * o), CornerRadius(ends(size.height - 2 * o)), Stroke(o)) }), if (mag && d < 0) Alignment.CenterStart else Alignment.Center) { Icon(if (d < 0) "MINUS" else "PLUS", if (mag) 18.dp else 14.dp) { pal.ink } }
         }
     }
 }
 
 /** A line slid along, 0 … 1: `f(where, let go)`; a finger that goes up or down scrolls what it's in. `by`: a step of a TV's
- *  left and right. */
+ *  left and right; `draw`: how it looks (a line and its dot). */
 @Composable
-fun Slide(k: Float, modifier: Modifier, by: Float = 0.05f, f: (Float, Boolean) -> Unit) {
+fun Slide(k: Float, modifier: Modifier, by: Float = 0.05f, draw: (DrawScope.(Float) -> Unit)? = null, f: (Float, Boolean) -> Unit) {
     val pal = LocalPal.current
     val go by rememberUpdatedState(f)
     Spacer(modifier.ring(8.dp, 2.dp).spot(arrow = { x, _, n -> x != 0 && true.also { go((k + x * by * if (n > 10) 4 else 1).coerceIn(0f, 1f), true) } }) {}.pointerInput(Unit) {
-        val r = 8.dp.toPx()
+        val r = if (draw == null) 8.dp.toPx() else 0f
         awaitEachGesture {
             val d = awaitFirstDown()
             val at = { x: Float -> ((x - r) / (size.width - 2 * r)).coerceIn(0f, 1f) }
@@ -583,10 +592,12 @@ fun Slide(k: Float, modifier: Modifier, by: Float = 0.05f, f: (Float, Boolean) -
             } else if (currentEvent.changes.all { !it.pressed && !it.isConsumed }) go(last, true)
         }
     }.drawBehind {
+        if (draw != null) return@drawBehind draw(k.coerceIn(0f, 1f))
         val r = 8.dp.toPx(); val y = size.height / 2; val w = size.width - 2 * r; val x = r + w * k.coerceIn(0f, 1f)
         drawLine(pal.ink(0.17f), Offset(r, y), Offset(size.width - r, y), 2.dp.toPx(), StrokeCap.Round)
         drawLine(pal.a, Offset(r, y), Offset(x, y), 2.dp.toPx(), StrokeCap.Round)
         drawCircle(pal.ink, r * 0.8f, Offset(x, y))
+        if (glassy > 0) dome(Offset(x, y), r * 0.8f, pal.a)
     })
 }
 
@@ -665,7 +676,7 @@ fun Input(b: Block, modifier: Modifier = Modifier) {
             if (v.text.isNotEmpty() && b.icon == "FIND") Tool("X", 13.dp) { v = TextFieldValue(""); sent = ""; Core.press(b.go, "") }
             if (b.mic.isNotEmpty() && v.text.isEmpty()) Tool("MIC", 18.dp) { Core.press(b.mic) }
         }
-        if (b.say.isNotEmpty()) Box(Modifier.padding(start = 12.dp)) { Pill(b.say, "") { go() } }
+        if (b.say.isNotEmpty()) { if (LocalRoom.current.mag) Box(Modifier.height(48.dp).tap(deep = 0.06f) { go() }.padding(start = 18.dp), Alignment.Center) { Txt(b.say.uppercase(), poster(24.sp)) { pal.acc } } else Box(Modifier.padding(start = 12.dp)) { Pill(b.say, "") { go() } } }
     }
 }
 
@@ -692,6 +703,10 @@ private fun Bars(b: Block) {
     }
 }
 
+/** The equalizer's curve as Customize's Sound page has it (knobs/sound.rs): its colour (`own`: the mood's), its points' size. */
+fun curveColour(pal: Pal, own: Color = pal.a) = when (Ui.look.c["sound.colour"]) { "Secondary" -> pal.b; "Ink" -> pal.ink; "Yours" -> Ui.look.c["sound.colour.rgb"]?.removePrefix("#")?.toIntOrNull(16)?.let(::rgb) ?: own; else -> own }
+fun curveDot() = when (Ui.look.c["sound.points"]) { "Small" -> 4.dp; "Big" -> 8.dp; else -> 6.dp }
+
 // The equalizer: a curve through its ten points, each held and moved up or down.
 @Composable
 private fun Eq(b: Block) {
@@ -708,11 +723,9 @@ private fun Eq(b: Block) {
     var edit by remember { mutableIntStateOf(-1) }
     LaunchedEffect(b.items, held, edit) { if (!held && edit < 0) b.items.forEachIndexed { i, it -> v[i].floatValue = it.num } }
     val now by rememberUpdatedState(b)
-    // (the curve's colour, the shade under it and its points, as Customize's Sound page has them: knobs/sound.rs)
-    val lk = Ui.look.c
-    val col = when (lk["sound.colour"]) { "Secondary" -> pal.b; "Ink" -> pal.ink; "Yours" -> lk["sound.colour.rgb"]?.removePrefix("#")?.toIntOrNull(16)?.let(::rgb) ?: pal.a; else -> pal.a }
-    val shade = when (lk["sound.shade"]) { "Off" -> 0f; "60 %" -> 0.22f * 60 / 35; else -> 0.22f }
-    val dot = when (lk["sound.points"]) { "Small" -> 4.dp; "Big" -> 8.dp; else -> 6.dp }
+    val col = curveColour(pal)
+    val shade = when (Ui.look.c["sound.shade"]) { "Off" -> 0f; "60 %" -> 0.22f * 60 / 35; else -> 0.22f }
+    val dot = curveDot()
     Column(Modifier.fillMaxWidth().padding(horizontal = side - 4.dp).padding(top = 14.dp)) {
         Box {
             Spacer(Modifier.fillMaxWidth().height(if (Core.tv) 150.dp else 190.dp).pointerInput(v) {
@@ -772,12 +785,13 @@ private fun Eq(b: Block) {
 private fun Qr(b: Block) {
     if (b.n <= 0) return
     Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), Alignment.Center) {
-        Spacer(Modifier.size(210.dp).clip(RoundedCornerShape(12.dp)).drawBehind {
-            drawRect(Color.White)
-            val c = size.width / (b.n + 6)
-            for (y in 0 until b.n) for (x in 0 until b.n) if (b.bits.getOrNull(y * b.n + x) == '1') drawRect(Color.Black, Offset((x + 3) * c, (y + 3) * c), Size(c + 0.6f, c + 0.6f))
-        })
+        Spacer(Modifier.size(210.dp).clip(RoundedCornerShape(12.dp)).squares(b))
     }
+}
+fun Modifier.squares(b: Block) = drawBehind {
+    drawRect(Color.White)
+    val c = size.width / (b.n + 6)
+    for (y in 0 until b.n) for (x in 0 until b.n) if (b.bits.getOrNull(y * b.n + x) == '1') drawRect(Color.Black, Offset((x + 3) * c, (y + 3) * c), Size(c + 0.6f, c + 0.6f))
 }
 
 // A colour of your own: its hue, how strong, how bright.

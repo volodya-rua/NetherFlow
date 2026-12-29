@@ -15,8 +15,8 @@ sp_num() { grep -a '^   setpanel settings ' "$T/log" | sed -n "s/.* | $1 \([0-9]
 # as it came: today's pages and rows; a row pinned goes on a first page, Yours; a row hidden leaves the rows, Show hidden
 # at their foot; a page hidden leaves the pages
 go "settings,look,look,set:Pin=Autoplay,look,look,set:Hide=Lyrics size,look,look,set:Hide=page:Paused,look,look" 7 \
-    'settings 28 rows' \
-    '   setpanel settings | pages Basics, Top buttons, Home, Lyrics, Song parts, Player, Paused, Controls, Playback, Library, Updates | mode Classic | pinned - | hidden - | list Pages | strip Names and dots | opens The page you left | notes Shown | spacing Normal | find Clears on close | chips - |' \
+    'settings 32 rows' \
+    '   setpanel settings | pages Basics, Top buttons, Home, Lyrics, Song parts, Player, Quality tag, Paused, Controls, Playback, Library, Updates | mode Classic | pinned - | hidden - | list Pages | strip Names and dots | opens The page you left | notes Shown | spacing Normal | find Clears on close | chips - |' \
     '| pages Yours, Basics, Top buttons, Home, ' '| pinned Autoplay | hidden - |' \
     '| pinned Autoplay | hidden Lyrics size |' ', Song parts, Double-click to pause, Autoplay, Smooth mix, Sync, Liked songs offline, Island, Show hidden | unbuilt' \
     '| pinned Autoplay | hidden Lyrics size, page:Paused |'
@@ -29,11 +29,11 @@ go "settings,look,set:Show hidden=Paused page,look,look,set:Show hidden=All,look
     '| pinned Autoplay | hidden Lyrics size |' '| pinned Autoplay | hidden - |' \
     '   setpanel settings | pages Yours | mode Yours | pinned Autoplay |' 'plain: Settings, Autoplay | unbuilt' \
     '| mode Classic | pinned - | hidden - |'
-sp_last | grep -qF '| pages Basics, Top buttons, Home, Lyrics, Song parts, Player, Paused, Controls, Playback, Library, Updates |' || sp_fail "not today's pages again: $(sp_last)"
+sp_last | grep -qF '| pages Basics, Top buttons, Home, Lyrics, Song parts, Player, Quality tag, Paused, Controls, Playback, Library, Updates |' || sp_fail "not today's pages again: $(sp_last)"
 
 # the pages' order: Home pressed (a place up), then Reset page order
 go "settings,look,tick:Settings page order=Home,look,look,set:Reset page order=Reset,look,look" 5 \
-    '| pages Home, Basics, Top buttons, Lyrics, Song parts, Player, Paused, Controls, Playback, Library, Updates |' 'setpanel order reset'
+    '| pages Home, Basics, Top buttons, Lyrics, Song parts, Player, Quality tag, Paused, Controls, Playback, Library, Updates |' 'setpanel order reset'
 sp_last | grep -qF '| pages Basics, Top buttons, Home, Lyrics, ' || sp_fail "Reset page order didn't: $(sp_last)"
 
 # dragged: in Customize › Settings panel, Home's chip dragged onto Basics' takes its place
@@ -48,7 +48,7 @@ go "set:Settings pages=One long list,settings,look,look,hover:1000:450,wheel:-24
     '| list One long list |' 'swipe settings | page 1/1 All |'
 s=$(sp_num scroll | sort -n | uniq | tr '\n' ' ')
 [ "$(echo $s | wc -w)" -ge 3 ] || sp_fail "the long list didn't scroll: $s"
-go "set:Settings pages=Pages,settings,look" 3 '| list Pages |' 'swipe settings | page 1/11 Basics |'
+go "set:Settings pages=Pages,settings,look" 3 '| list Pages |' 'swipe settings | page 1/12 Basics |'
 
 # notes hidden, the rows closer, roomier: the page shorter, shorter still, taller (Home's: its rows on one page whatever
 # the notes and spacing — Basics' fill a second page with the notes shown); the note only for the row pointed at; the
@@ -63,10 +63,10 @@ grep -a '| notes Only for the row you point at |' "$T/log" | grep -q '| tip [A-Z
 go "settings,set:Settings notes=Shown,set:Settings page strip=Names and dots,look" 3 '| strip Names and dots | opens The page you left | notes Shown |'
 
 # opens on its first page every time; or on the page it was on, kept across a start
-go "set:Settings opens on=The first page,settings,look,page:Updates,look,look,settings,look,settings,look,look" 7 'swipe settings | page 11/11 Updates'
-sp_after settings | grep -a 'swipe settings | page' | tail -n 1 | grep -q 'page 1/11 Basics' || sp_fail "it didn't open on its first page"
-go "set:Settings opens on=Kept across restarts,settings,look,page:Updates,look,look" 5 'swipe settings | page 11/11 Updates'
-go "settings,look,look" 4 'swipe settings | page 11/11 Updates' '| opens Kept across restarts |'
+go "set:Settings opens on=The first page,settings,look,page:Updates,look,look,settings,look,settings,look,look" 7 'swipe settings | page 12/12 Updates'
+sp_after settings | grep -a 'swipe settings | page' | tail -n 1 | grep -q 'page 1/12 Basics' || sp_fail "it didn't open on its first page"
+go "set:Settings opens on=Kept across restarts,settings,look,page:Updates,look,look" 5 'swipe settings | page 12/12 Updates'
+go "settings,look,look" 4 'swipe settings | page 12/12 Updates' '| opens Kept across restarts |'
 go "set:Settings opens on=The page you left,look" 3
 
 # the find box keeps what was typed, Settings closed and opened again

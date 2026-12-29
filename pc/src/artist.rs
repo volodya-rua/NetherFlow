@@ -575,7 +575,9 @@ impl App {
         }
         // the page's own colour over everything
         let p = c.p.clone(); // (it comes in as one layer, settling, as all that opens does: smooth.rs)
-        p.rect_filled(c.s, 0., th.bg);
+        if !crate::themes::look::slab(&p, &th, c.s, 0., 1.) {
+            p.rect_filled(c.s, 0., th.bg);
+        }
 
         // ---------- the top line: back (Esc), the kind of page ----------
         let back = link(ui, &p, "ap-back", pos2(pad, 36.4), "← Back", th.ink);
@@ -766,7 +768,7 @@ impl App {
                     }
                     let hr = ui::hit(ui, &format!("ap-album{i}"), r.intersect(list), &a.name);
                     let over = ctx.animate_bool_with_time_and_easing(egui::Id::unique(("ap-album-h", i)), hr.hovered() || hr.has_focus(), crate::cursor::secs(0.2), crate::pages::ease);
-                    pl.rect_filled(r, 10., fade(th.hair(), over));
+                    crate::themes::look::band(&pl, &th, r, 10., over);
                     let pic = Rect::from_min_size(r.min + vec2(8., 8.), vec2(cw - 16., cw - 16.));
                     let art = cover(&mut self.covers, &ctx, &Track { id: format!("album:{}", a.id), art: a.art.clone(), ..Default::default() }, room);
                     cover_at(&pl, &th, pic, 4., art);
@@ -915,12 +917,15 @@ impl App {
         let words = if has { format!("Take {} out of {name}", t.title) } else { format!("Add {} to {name}", t.title) };
         let (hr, col) = ui::round_in(ui, clip, th, &format!("{key}-add"), c, 36., &words, true); // (pressed, and lit, only where it's seen: not on what's past the list's edge — Tab reaches it there too, with its row)
         if clip.contains(c) {
-            if has {
-                pl.circle_filled(c, 18., th.a);
-            } else {
-                pl.circle_stroke(c, 17.5, Stroke::new(1., th.hair()));
-            }
-            self.icons.paint(pl, if has { &icons::CHECK } else { &icons::PLUS }, c, 16., if has { th.bg } else { col });
+            let ink = crate::themes::look::bead(pl, th, Rect::from_center_size(c, vec2(36., 36.)), has, 0., true).unwrap_or_else(|| {
+                if has {
+                    crate::themes::look::disc(pl, c, 18., th.a, Stroke::NONE);
+                } else {
+                    crate::themes::look::disc(pl, c, 17.5, egui::Color32::TRANSPARENT, Stroke::new(1., th.hair()));
+                }
+                if has { th.bg } else { col }
+            });
+            self.icons.paint(pl, if has { &icons::CHECK } else { &icons::PLUS }, c, 16., ink);
         }
         if hr.clicked() {
             acts.push(crate::Act::Artist(Act::Plus(t.clone())));

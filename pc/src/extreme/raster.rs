@@ -187,6 +187,12 @@ pub fn let_go() {
     SHAPERS.with(|s| *s.borrow_mut() = HashMap::new());
 }
 
+/// `text`'s outline at `fs` in these faces (the magazine's poster words: spread.rs).
+pub fn outline(files: Vec<FontData>, text: &str, fs: f32) -> Run {
+    let faces: Vec<_> = files.into_iter().map(|data| std::sync::Arc::new(Face { vars: data.tweak.coords.as_ref().to_vec(), data })).collect();
+    shape(&faces, text, fs)
+}
+
 // The text in runs of the first face that has their letters (a letter none has: the first face's), each shaped and its
 // glyphs' outlines laid end to end.
 fn shape(faces: &[std::sync::Arc<Face>], text: &str, fs: f32) -> Run {

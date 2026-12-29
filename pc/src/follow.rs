@@ -374,7 +374,8 @@ impl App {
         self.note(format!("follow look at {:.0} s: {} artists", self.t, l.len()));
         let (tx, ctx, day) = (self.tx.clone(), self.ctx.clone(), iso(now));
         std::thread::spawn(move || {
-            let found = l.iter().filter_map(|f| Some((f.id, lookup(f.id).ok()?))).collect();
+            // (Apple says not so fast: the others at the next look — what's new since their last one is found then)
+            let found = l.iter().filter_map(|f| if net::apple_rest() > 0. { None } else { Some((f.id, lookup(f.id).ok()?)) }).collect();
             let _ = tx.send(crate::Msg::Follow(Msg::Looked(day, found)));
             ctx.request_repaint();
         });
@@ -516,8 +517,8 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(self.follow.next - self.t)); // (on time, even with nothing moving)
             return;
         }
-        if !self.about_agreed() {
-            return; // (looked for as the terms are agreed to)
+        if !self.about_agreed() || net::apple_rest() > 0. {
+            return; // (looked for as the terms are agreed to, and as Apple's rest is over)
         }
         self.follow.next = if self.follow.next < 12. * HOUR { 12. * HOUR } else { self.follow.next + 12. * HOUR };
         self.follow_look();
@@ -657,16 +658,15 @@ impl App {
             // (the page's .pill and .pill.ghost: their words 500, the ghost's 14 in — after its icon, 8 on —, and nothing
             // on a hover)
             if i == 0 {
-                p.rect_filled(r, 999., th.a);
-                lbl(words, th.bg).w(500.).paint(&p, r.center(), Align2::CENTER_CENTER);
+                lbl(words, crate::themes::look::pill(&p, &th, r)).w(500.).paint(&p, r.center(), Align2::CENTER_CENTER);
             } else {
-                p.rect_stroke(r, 999., Stroke::new(1., th.a), StrokeKind::Inside);
+                let ink = crate::themes::look::ghost(&p, &th, r);
                 let mut tx = r.left() + 14.;
                 if let Some(ic) = ic {
-                    self.icons.paint(&p, ic, pos2(tx + 7.5, r.center().y), 15., th.a);
+                    self.icons.paint(&p, ic, pos2(tx + 7.5, r.center().y), 15., ink);
                     tx += 23.;
                 }
-                lbl(words, th.a).w(500.).paint(&p, pos2(tx, r.center().y), Align2::LEFT_CENTER);
+                lbl(words, ink).w(500.).paint(&p, pos2(tx, r.center().y), Align2::LEFT_CENTER);
             }
             if hr.clicked() {
                 acts.push(act);

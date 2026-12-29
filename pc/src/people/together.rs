@@ -432,6 +432,19 @@ impl App {
         }
     }
 
+    /// Your name changed in a session: told to everyone (the host's list is theirs; a guest says hello again).
+    pub fn tg_named(&mut self) {
+        let tg = &mut self.people.tg;
+        let (role, name) = (tg.role, tg.name.clone());
+        let Some(m) = tg.members.iter_mut().find(|m| m.id == tg.me && m.name != name) else { return };
+        if role == Role::Host {
+            m.name = name;
+            self.tg_members();
+        } else {
+            self.tg_send(json!({ "k": "hi", "n": name }));
+        }
+    }
+
     fn tg_members(&mut self) {
         let list: Vec<Value> = self.people.tg.members.iter().map(|m| json!({ "id": m.id, "name": m.name })).collect();
         self.tg_send(json!({ "k": "members", "list": list }));
@@ -465,7 +478,9 @@ impl App {
                 if let Some(s) = self.tg_now() {
                     self.tg_send(json!({ "k": "state", "s": s }));
                 }
-                self.say(format!("{name} joined"));
+                if who.is_none() {
+                    self.say(format!("{name} joined")); // (not one there already, saying another name: tg_named)
+                }
             }
             (Role::Host, "ping") => self.tg_send(json!({ "k": "pong", "to": f, "t0": m["t0"], "th": ms() as u64 })),
             (Role::Host, "bye") => {

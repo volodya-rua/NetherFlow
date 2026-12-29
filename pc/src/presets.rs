@@ -33,13 +33,13 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL
 /// No other row is ever read from a code or applied — never Privacy, Update, Sync, Discord, the voice and AI rows,
 /// downloads, imports, Interface size, the Settings mode, Island position, Drive mode, the sound's output or its timers.
 pub const GROUPS: [(&str, &[&str]); 6] = [
-    ("Theme and look", &["Theme", crate::tiles::ROW, "Agent", "Top buttons", "Home", "Daily lines", crate::settings::SEARCH_HOME, "Folders on the home screen", "Cursor"]),
+    ("Theme and look", &["Theme", crate::tiles::ROW, "Agent", "Top buttons", look::SHAPE, crate::spread::ROW, "Home", "Daily lines", crate::settings::SEARCH_HOME, "Folders on the home screen", "Cursor"]),
     ("Mood and background", &["Mood", "Background", crate::settings::COVER_LYRICS, "Background quality", "Background beat", crate::settings::PLATES, crate::settings::FROSTED]),
     (
         "Song page and lyrics",
         &[
             "Lyrics animation", "Extreme lyrics", "Extreme look", "Emoji", "Music video", "Video quality", "Lyrics font", "Lyrics size", "Lyrics alignment", "Song parts", "Romanize lyrics", "Show", "Visualiser",
-            crate::place::ROW, "Hide controls", crate::paused::ROW, crate::paused::SCREEN, "Beat style", "Beat on the screen edges", "Edge look", "Edge size", "Rim motion", "Rim glow", "Rim colours", "Rim mix", "Timeline", "Volume slider",
+            crate::place::ROW, "Hide controls", crate::paused::ROW, crate::paused::SCREEN, "Beat style", "Beat on the screen edges", "Edge look", "Edge size", "Rim motion", "Rim glow", "Rim colours", "Rim mix", "Timeline", "Volume slider", crate::screen::WORDS, crate::plays::TAG,
             "Lyrics overlay", "Overlay place", "Overlay see-through", "Overlay size", "Overlay animation", "Overlay font", "Overlay next line", "Overlay backing", "Overlay colour",
         ],
     ),
@@ -50,7 +50,7 @@ pub const GROUPS: [(&str, &[&str]); 6] = [
 
 /// Each group in a few words, under its name in Share.
 pub(crate) const ABOUT: [&str; 6] = [
-    "The theme, tiles, cursor and home",
+    "The theme, panels, tiles, cursor and home",
     "The mood, your colours and the background",
     "Lyrics, fonts, layout, the paused screen, edges",
     "Its look, glow, size, beat and colour",
@@ -487,7 +487,7 @@ impl App {
         let mut rows = self.setting_rows_in(true);
         rows.extend(self.themes_rows(self.setting_rows_in(true), false).into_iter().filter(|r| r.label == "Agent"));
         rows.extend(self.extreme_rows(self.themes_rows(self.mood_rows(), true), "Background quality")); // (Extreme lyrics' rows: the mood menu's alone)
-        rows.push(seg("Theme", crate::settings::theme_names(), self.theme().map_or("NetherFlow", |s| s.name)));
+        rows.push(seg("Theme", crate::settings::theme_names(), self.theme_name()));
         rows.push(seg("Mood", mood_names(), self.mood_pref()));
         rows.extend(crate::eq::ROWS.iter().map(|r| seg(r.0, r.1, &self.eq_row(r.0).unwrap_or_default())));
         self.knobs_take(&mut rows); // (rows a knob has taken over; Customize's own, shown or not: knobs.rs)
@@ -1141,7 +1141,7 @@ impl App {
                 let over = ui.ctx().animate_bool_with_time(egui::Id::unique(("presets-tick-h", g)), hr.hovered(), crate::cursor::secs(0.2));
                 let kk = crate::screen::css(&c.ctx, egui::Id::unique(("presets-tick-k", g)), on, 0.25, crate::island::EASE);
                 if over > 0. {
-                    p.rect_filled(row.expand2(vec2(10., 0.)), 12., fade(th.hair(), 0.6 * over));
+                    crate::themes::look::band(&p, &th, row.expand2(vec2(10., 0.)), 12., 0.6 * over);
                 }
                 let cy = row.center().y;
                 tick(&p, &th, Rect::from_center_size(pos2(left + 11., cy), vec2(20., 20.)), kk, over);
@@ -1172,8 +1172,10 @@ impl App {
             // (the code in its box, in the app's own mono face whatever the theme — every letter as it is —, broken
             // anywhere, three lines of it, the rest cut with "…": Copy takes all of it)
             let bx = Rect::from_min_size(pos2(left, y), vec2(inner, 3. * 15. + 24.));
-            p.rect_filled(bx, 14., fade(th.ink, 0.05));
-            p.rect_stroke(bx, 14., Stroke::new(1., fade(th.a, 0.45)), StrokeKind::Inside);
+            if !look::piece(&p, bx, 14., Color32::TRANSPARENT, 0., 1.) {
+                p.rect_filled(bx, 14., fade(th.ink, 0.05));
+                p.rect_stroke(bx, 14., Stroke::new(1., fade(th.a, 0.45)), StrokeKind::Inside);
+            }
             let mut job = egui::text::LayoutJob::single_section(code.clone(), egui::TextFormat { font_id: egui::FontId::new(10.5, egui::FontFamily::Proportional), color: th.ink(0.88), line_height: Some(15.), ..Default::default() });
             job.wrap = egui::text::TextWrapping { max_width: inner - 28., max_rows: 3, break_anywhere: true, overflow_character: Some('\u{2026}') };
             p.galley(pos2(left + 14., y + 12.), c.ctx.fonts_mut(|f| f.layout_job(job)), th.ink);
@@ -1230,8 +1232,11 @@ impl App {
         let id = egui::Id::unique("presets-text");
         let focused = c.ctx.memory(|m| m.has_focus(id));
         let lit = crate::screen::css(&c.ctx, egui::Id::unique("presets-text-lit"), focused, 0.25, crate::island::EASE);
-        p.rect_filled(bx, 14., fade(th.ink, 0.05));
-        p.rect_stroke(bx, 14., Stroke::new(1., ui::mix(th.hair(), th.a, lit)), StrokeKind::Inside); // (typed in: its line in the mood's colour, no glow)
+        let glass = look::piece(&p, bx, 14., Color32::TRANSPARENT, 0., 1.);
+        if !glass {
+            p.rect_filled(bx, 14., fade(th.ink, 0.05));
+        }
+        p.rect_stroke(bx, 14., Stroke::new(1., if glass { fade(th.a, lit) } else { ui::mix(th.hair(), th.a, lit) }), StrokeKind::Inside); // (typed in: its line in the mood's colour, no glow)
         if self.presets.fresh {
             c.ctx.memory_mut(|m| m.request_focus(id));
         }
@@ -1365,8 +1370,10 @@ impl App {
 
 // a tick box: filled with the mood's colour as it's ticked (`k` 0…1, no glow), its ring brighter under the pointer
 fn tick(p: &egui::Painter, th: &ui::Th, r: Rect, k: f32, over: f32) {
-    p.rect_filled(r, 6., fade(th.a, k));
-    p.rect_stroke(r, 6., Stroke::new(1.5, ui::mix(ui::mix(th.ink(0.3), th.ink(0.65), over), th.a, k)), StrokeKind::Inside);
+    if !look::piece(p, r, 6., fade(th.a, k), over, 1.) {
+        p.rect_filled(r, 6., fade(th.a, k));
+        p.rect_stroke(r, 6., Stroke::new(1.5, ui::mix(ui::mix(th.ink(0.3), th.ink(0.65), over), th.a, k)), StrokeKind::Inside);
+    }
     if k > 0. {
         let c = r.center();
         p.add(egui::Shape::line(vec![c + vec2(-5., 0.2), c + vec2(-1.6, 3.6), c + vec2(5., -3.8)], Stroke::new(2., fade(th.bg, k))));

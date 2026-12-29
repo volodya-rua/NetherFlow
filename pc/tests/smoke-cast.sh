@@ -48,7 +48,7 @@ TVP=$T/tvport TVL=$T/tv.log
 # computer — the song back here, playing on from where the TV was (the TV in the list the moment it answers, the look for
 # others still going on)
 cgo "search,type:crystal,look,look,look,result:0,look,look,click:1067:40,$W,look,look,click:1000:183,$W,look,toggle,$W,toggle,look,look,look,seek:0.3,look,look,look,look,vol:0.4,look,look,look,seek:0.98,$W,$W,$W,$W,caststop,$W" 29.5 \
-    'cast looking true | found ["Living Room TV (dlna)"] | on - |' 'cast found Living Room TV (dlna)' 'cast on Living Room TV | dlna |' 'said Playing on Living Room TV' 'cast ended' \
+    'cast looking true | found ["Living Room TV (dlna)"] | on - |' 'cast found Living Room TV (dlna)' 'cast on Living Room TV | dlna |' 'said Playing on Living Room TV' 'now from YouTube | tag YouTube |  | here false' 'cast ended' \
     'cast stopped Living Room TV' 'said Playing on this computer again' -- \
     'SetAVTransportURI Crystal Clear | The Testers | audio/mp4 | https://rr1---sn-standin.googlevideo.com/videoplayback?id=vid00001001&itag=140 | 215 s | cover yes | from NetherFlow on a computer' \
     'ended Crystal Clear'
@@ -76,7 +76,7 @@ grep -E '^do .*-> Crystal clear \|' "$T/log" | grep -v ' / 24.0 |' | grep -q . &
 cgo "search,type:crystal,look,look,look,save:0,look,save:1,look,save:2,$W,$W,$W" 11 'saved 3 |'
 echo all > "$T/yt-refuse"
 (for i in $(seq 1 200); do grep -q 'slowing this connection down: trying again in 10 s' "$T/log" 2>/dev/null && break; sleep 0.2; done; sleep 1; rm -f "$T/yt-refuse") &
-cgo "cast,wait:cast found,look,castpick:0,look,look,saved,look,row:0,$(printf 'look,%.0s' $(seq 1 43))look" 22 'status ◌ YouTube is slowing this connection down: trying again in 10 s' -- 'SetAVTransportURI Crystal '
+cgo "cast,wait:cast found,look,castpick:0,look,look,saved,look,row:0,$(printf 'look,%.0s' $(seq 1 43))look" 22 'status ◌ YouTube is slowing this connection down: trying again in 10 s' 'now from YouTube | tag YouTube |  | here false' -- 'SetAVTransportURI Crystal '
 rm -f "$T/yt-refuse"
 NET_TV=$NET NET=""
 cgo "cast,wait:cast found,look,castpick:0,look,look,saved,look,row:0,$(printf 'look,%.0s' $(seq 1 14))look" 9 "status ◌ waiting for the internet: it carries on when it's back" -- 'described'
@@ -105,7 +105,8 @@ back_here "Crystal Clear"
 # ---------- a Fire TV ----------
 TVP=$T/ftport TVL=$T/ft.log
 # found by DIAL, without NetherFlow open on it: its row says so; pressed — NetherFlow opened on it (the origin the TV
-# allows), and once it's in the list the song plays there
-cgo "search,type:crystal,look,look,look,result:0,look,look,cast,$W,look,look,castpick:0,look,$W,$W,$W,$W,caststop,look" 18 \
+# allows), and once it's in the list the song plays there: once, though it was pressed twice (an older press's look is old news)
+cgo "search,type:crystal,look,look,look,result:0,look,look,cast,$W,look,look,castpick:0,look,castpick:0,look,$W,$W,$W,$W,caststop,look" 18.8 \
     'cast found Fire TV Stick (firetv)' 'note Opening NetherFlow on Fire TV Stick…' 'cast on Fire TV Stick | dlna |' 'cast stopped Fire TV Stick' -- \
     'described (DIAL)' 'opened NetherFlow | origin package:io.github.volodya_rua.netherflow' 'SetAVTransportURI Crystal Clear | The Testers | audio/mp4 |'
+[ "$(grep -c 'SetAVTransportURI' "$TVL")" = 1 ] || { echo "FAILED, run $n: the Fire TV pressed twice was given the song more than once"; grep -v asked "$TVL"; exit 1; }

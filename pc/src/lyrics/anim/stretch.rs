@@ -38,7 +38,7 @@ pub fn draw(st: &mut St, fx: &Fx, ink: &mut Ink, said: &mut String) {
     st.lines.step(fx, true, 0.5);
     let Lines { cur, old } = &mut st.lines;
     if let Some(o) = old {
-        one(fx, ink, o, &mut String::new());
+        fx.in_room(o.room, |fx| one(fx, ink, o, &mut String::new()));
     }
     if let Some(c) = cur {
         one(fx, ink, c, said);

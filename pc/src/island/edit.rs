@@ -275,8 +275,11 @@ pub(crate) fn corners(p: &egui::Painter, r: Rect, rad: f32, col: Color32) {
 pub(crate) fn pill(ui: &mut egui::Ui, p: &egui::Painter, th: &Th, r: Rect, say: &str, words: &str, on: bool) -> bool {
     let hr = ui::hit(ui, &format!("island-edit {say}"), r, say);
     let lit = ui.ctx().animate_bool_with_time(egui::Id::unique(("island-edit-h", say)), hr.hovered(), crate::cursor::secs(0.2));
-    p.rect_filled(r, 999., fade(th.a, if on { 0.24 } else { 0.14 * lit }));
-    p.rect_stroke(r, 999., Stroke::new(1., if on { th.a } else { ui::mix(th.hair(), th.a, lit) }), egui::StrokeKind::Inside);
-    txt(words, 11., Fam::Mono, if on { th.a } else { ui::mix(th.ink, th.a, lit) }).paint(p, r.center(), Align2::CENTER_CENTER);
+    let ink = crate::themes::look::bead(p, th, r, on, lit, true).unwrap_or_else(|| {
+        p.rect_filled(r, crate::themes::look::ends(r), fade(th.a, if on { 0.24 } else { 0.14 * lit }));
+        p.rect_stroke(r, crate::themes::look::ends(r), Stroke::new(1., if on { th.a } else { ui::mix(th.hair(), th.a, lit) }), egui::StrokeKind::Inside);
+        if on { th.a } else { ui::mix(th.ink, th.a, lit) }
+    });
+    txt(words, 11., Fam::Mono, ink).paint(p, r.center(), Align2::CENTER_CENTER);
     hr.clicked()
 }

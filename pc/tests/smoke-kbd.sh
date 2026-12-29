@@ -16,10 +16,12 @@ want_keys() { # want_keys <step> <what has the keys after it: its start>
 look_after() { sed -n "/^do $1\( \|\$\)/,\$p" "$T/log" | grep -m1 '^do look ->'; } # (the player's line at the look after it)
 
 # "Before you press play" by keys alone: the keys in it as it opens (its heading); Tab through its links, Count me once
-# and Decline to Agree & continue; Enter agrees
+# and Decline to Agree & continue; Enter agrees; then the maker's Instagram has them, and Esc goes on
 NET="$NET_KBD --agreement --profile $T/kbd-a"
-go "look,key:Tab,key:Tab,key:Tab,key:Tab,key:Tab,look,key:Enter,look" 7 'agreement agreed'
+go "look,key:Tab,key:Tab,key:Tab,key:Tab,key:Tab,look,key:Enter,look,key:Escape,look" 8 'agreement agreed' '| insta up' '| insta -'
 want_keys look 'Before you press play'
+want_keys key:Enter 'volodya.rua'
+sed -n '/^do key:Escape$/,$p' "$T/log" | grep -q '| insta -' || { echo "FAILED, run $n: Esc didn't go on from the maker's Instagram"; exit 1; }
 want_keys key:Tab 'Agree & continue'
 grep -m1 '^   about ' "$T/log" | grep -q 'agreement agreed' && { echo "FAILED, run $n: agreed before Enter"; exit 1; }
 
@@ -195,7 +197,7 @@ NET=$NET_KBD
 NET="$NET_KBD --profile $T/kbd-type"
 go "settings,set:Settings=Advanced,look,press:skip,look,key:Escape,press:mirqflv,look,key:Escape,key:Escape,look,moods,look,press:ember,look,key:Escape,press:mirqflv,look,key:Escape,key:Escape,look,eq,look,press:rock,look,key:Escape,press:mirqflv,look,look" 14 \
     'find settings "skip" | found 2' 'find settings "mirqflv" | found 0' 'find moods "ember" | found 1' 'find moods "mirqflv" | found 0' 'find eq "rock" | found 1' 'find eq "mirqflv" | found 0'
-! grep -a '^   keys focus' "$T/log" | grep -aqv '| mood Auto |' || { echo "FAILED, run $n: a letter typed in a panel changed the mood"; exit 1; }
+! grep -a '^   keys focus' "$T/log" | grep -aqv '| mood Rise |' || { echo "FAILED, run $n: a letter typed in a panel changed the mood"; exit 1; }
 ! grep -aqE '^   full true|glide true' "$T/log" || { echo "FAILED, run $n: a letter typed in a panel went full screen"; exit 1; }
 ! grep -aqE 'said Repeat|^   page Some\(Library\)|panel Some\(Queue\)|^   intro on' "$T/log" || { echo "FAILED, run $n: a letter typed in a panel was the app's key (R, L, Q or I)"; exit 1; }
 [ "$(grep -ao '| show [A-Za-z]*' "$T/log" | sort -u | wc -l)" = 1 ] || { echo "FAILED, run $n: a letter typed in a panel changed the view (V)"; exit 1; }

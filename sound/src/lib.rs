@@ -53,6 +53,8 @@ mod opus;
 mod lin;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use lin::{piece, probe};
+#[cfg(target_os = "linux")]
+pub use lin::Mic; // (voice control's: the app's voice/mic.rs)
 #[cfg(not(target_os = "android"))]
 pub use ai::child as ai_program; // (the engine's "--ai": Sing's AI, a program of its own on computers — ai.rs)
 pub use ai::voice_alone; // (the voice alone of a whole song, for the lyrics' timing — ai.rs)
@@ -82,6 +84,8 @@ const MORE: f64 = 0.5; // … and as many more in one go, the decoder then at re
 // and coming back)
 pub const FADE_OUT: f64 = 0.9;
 pub const FADE_IN: f64 = 1.2;
+/// The same fade out hurried: a microphone's about to listen, the song out of its way.
+pub const HUSH: f64 = 0.25;
 const XF: f64 = 0.09;
 // (a switch crossed over 10 ms, never a jump: the equalizer turned on or off or a style picked, and the song let into 360
 // sound again once what it held of before is let go)
@@ -157,7 +161,7 @@ struct Player {
     old: Mutex<Vec<[f32; 2]>>, // a seek heard: what was about to be heard, to fade out (and from which second of the song)
     old_t: AtomicU64,    // f64
     xf: AtomicBool,      // ... and the sound from there to fade in
-    fade: AtomicU32,     // a fade asked for: 1 out (a pause pressed), 2 in (play pressed), 3 none (any other play or pause)
+    fade: AtomicU32,     // a fade asked for: 1 out (a pause pressed), 2 in (play pressed), 3 none (any other play or pause), 4 out hurried (HUSH)
     fading: AtomicBool,  // fading out to a pause: a seek, a load or a stop meanwhile pauses it at once
 }
 
@@ -1073,7 +1077,7 @@ fn graph(sh: Arc<Shared>, rate: u32, ch: usize) -> impl FnMut(&mut [f32]) + Send
     };
     // (a pause's fade out: frames left of it; play's fade in: frames of it so far — `fin_n` and over, none; heard playing
     // the buffer before)
-    let (fo_n, fi_n) = ((fs * FADE_OUT) as usize, (fs * FADE_IN) as usize);
+    let (mut fo_n, fi_n) = ([(fs * FADE_OUT) as usize; PLAYERS], (fs * FADE_IN) as usize);
     let (mut fo, mut fi, mut was) = ([0usize; PLAYERS], [fi_n; PLAYERS], [false; PLAYERS]);
     let mut held_at: Option<f64> = None; // (the volume when the master's hold began)
     let mut soft = [[[0f32; 2]; 2]; PLAYERS]; // (each one's top softened as it fades: two low-passes, by how far in it is)
@@ -1185,11 +1189,13 @@ fn graph(sh: Arc<Shared>, rate: u32, ch: usize) -> impl FnMut(&mut [f32]) + Send
             scratch[i].clear();
             // (a fade asked for: from where the other one had got to, when one was under way)
             match p.fade.swap(0, Relaxed) {
-                1 => {
-                    fo[i] = if fi[i] < fi_n { fo_n * fi[i] / fi_n.max(1) } else if fo[i] > 0 { fo[i] } else { fo_n };
-                    fi[i] = fi_n;
+                f @ (1 | 4) => {
+                    // (hurried: from the level it's at; and a hurried one isn't slowed by a pause after it)
+                    let n = if f == 4 { (fs * HUSH) as usize } else if fo[i] > 0 { fo_n[i] } else { (fs * FADE_OUT) as usize };
+                    fo[i] = if fi[i] < fi_n { n * fi[i] / fi_n.max(1) } else if fo[i] > 0 { n * fo[i] / fo_n[i].max(1) } else { n };
+                    (fo_n[i], fi[i]) = (n, fi_n);
                 }
-                2 if fo[i] > 0 => (fi[i], fo[i]) = (fi_n * fo[i] / fo_n.max(1), 0),
+                2 if fo[i] > 0 => (fi[i], fo[i]) = (fi_n * fo[i] / fo_n[i].max(1), 0),
                 2 if !was[i] => fi[i] = 0,
                 3 => (fo[i], fi[i]) = (0, fi_n),
                 _ => {}
@@ -1337,7 +1343,7 @@ fn graph(sh: Arc<Shared>, rate: u32, ch: usize) -> impl FnMut(&mut [f32]) + Send
                         if fo[i] == 0 {
                             fi[i] = 0; // (silent now: anything heard after it fades in)
                         }
-                        fo[i] as f32 / fo_n as f32
+                        fo[i] as f32 / fo_n[i] as f32
                     } else if fi[i] < fi_n {
                         fi[i] += 1;
                         fi[i] as f32 / fi_n as f32
@@ -1704,9 +1710,10 @@ fn command(v: &Value, sh: &Arc<Shared>, dec: &[mpsc::Sender<Cmd>], tx: &mpsc::Se
         "pause" => {
             if let Some(p) = p {
                 // (waiting for the song's next part, nothing heard: paused at once — the fade would wait for it)
-                if v["fade"].as_bool() == Some(true) && p.playing.load(Relaxed) && !p.waiting.load(Relaxed) {
+                let hurry = v["fade"] == "quick";
+                if (hurry || v["fade"] == true) && p.playing.load(Relaxed) && !p.waiting.load(Relaxed) {
                     p.fading.store(true, Relaxed); // (the output pauses it at the fade's end)
-                    p.fade.store(1, Relaxed);
+                    p.fade.store(if hurry { 4 } else { 1 }, Relaxed);
                 } else {
                     p.fade.store(3, Relaxed);
                     p.fading.store(false, Relaxed);
@@ -2564,6 +2571,35 @@ mod tests {
         r.say(json!({ "op": "play", "id": 0, "fade": true }));
         let back = run(3);
         assert!(back[1] > mid * 0.8 && back[2] > back[1], "turned round, no dip: {mid} {back:?}");
+    }
+
+    // a microphone's about to listen: the pause's fade hurried from where it is, never a step, gone in a quarter of a
+    // second — not slowed by a pause said after it —, what it faded out given back; play fades in as ever
+    #[test]
+    fn a_pause_hurried() {
+        let r = Rig::new();
+        let p = &r.sh.p[0];
+        r.say(json!({ "op": "vol", "id": 0, "v": 1 }));
+        r.say(json!({ "op": "src", "id": 0, "url": TUNE, "at": 0 }));
+        r.say(json!({ "op": "play", "id": 0 }));
+        p.buf.lock().unwrap().extend(std::iter::repeat_n([0.5f32; 2], 96000));
+        let mut out = graph(r.sh.clone(), 48000, 2);
+        let mut buf = vec![0f32; 960];
+        let mut run = |n: usize| (0..n).flat_map(|_| { out(&mut buf); buf.iter().step_by(2).copied().collect::<Vec<f32>>() }).collect::<Vec<f32>>();
+        run(3);
+        r.say(json!({ "op": "pause", "id": 0, "fade": true }));
+        let mut down = run(10);
+        r.say(json!({ "op": "pause", "id": 0, "fade": "quick" }));
+        down.extend(run(5));
+        r.say(json!({ "op": "pause", "id": 0, "fade": true }));
+        down.extend(run(19));
+        assert!(down.windows(2).all(|w| (-1e-4..1e-3).contains(&(w[0] - w[1]))), "down evenly, never a step");
+        assert!(down[480 * 15] > 0. && down[480 * 34 - 1] == 0. && !p.playing.load(Relaxed), "gone in a quarter of a second");
+        assert_eq!((p.heard.load(Relaxed), p.buf.lock().unwrap().len()), (1440, 96000 - 1440), "where pause was pressed");
+        r.say(json!({ "op": "pause", "id": 0, "fade": "quick" })); // (paused already: nothing)
+        r.say(json!({ "op": "play", "id": 0, "fade": true }));
+        let up = run(122);
+        assert!(up[480] < 0.01 && up[480 * 60] < 0.45 && (up[480 * 122 - 1] - 0.5).abs() < 1e-3, "and in again as ever");
     }
 
     // the fades, frame by frame: never a step (on the loudest steady sound, the change from one frame to the next stays

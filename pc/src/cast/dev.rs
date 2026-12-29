@@ -328,7 +328,7 @@ pub fn xml(s: &str) -> String {
 }
 
 fn unxml(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    crate::shows::entities(s)
 }
 
 // where the name ends, if s holds it at i — after a prefix ("u:", "dlna:") or none
@@ -1195,6 +1195,7 @@ mod tests {
         assert_eq!(read_desc(&based, "http://192.168.1.31:1400/xml/d.xml", "192.168.1.31").unwrap().av, "http://192.168.1.31:1400/ctl/AVTransport");
         assert!(read_desc(&desc.replace("AVTransport:1", "Other:1"), "http://192.168.1.31/d.xml", "192.168.1.31").is_none());
         assert_eq!(tag("<x/><friendlyName>TV</friendlyName>", "friendlyname"), "TV");
+        assert_eq!(tag("<friendlyName>Dad&#39;s &amp;lt; Mum&#x27;s</friendlyName>", "friendlyName"), "Dad's &lt; Mum's");
         assert_eq!(tag("<u:GetPositionInfoResponse><RelTime>0:01:30</RelTime><TrackDuration>NOT_IMPLEMENTED</TrackDuration>", "RelTime"), "0:01:30");
         assert_eq!(tag("<a>no end", "a"), "");
         // a DIAL answer's own header: where a Fire TV's apps are opened

@@ -16,7 +16,7 @@ go "look" 2 'eq on true | preset Flat | g [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] | by st
 # the stand-in's song playing: Loudness's Levelled turns it down by its own level (1.5 dB: 0.841); the rows' first line
 # says what plays; Quality's Normal asks for the song again, at that quality, from where it was
 go "search,type:crystal,look,look,look,result:0,look,look,look,eqset:Loudness=Levelled,look,eq,look,eqset:Quality=Normal,look,look,look,look" 7 \
-    'sound quality Best | loudness Levelled | level 0.841 | now Opus at 96 kbps: the best YouTube has of this song' 'sound quality Normal | loudness Levelled | level 0.841'
+    'sound quality Best | loudness Levelled | level 0.841 | now from YouTube, Opus at 96 kbps | tag YouTube | Opus 96 | here false | lossless false' 'sound quality Normal | loudness Levelled | level 0.841'
 asked=$(grep -c "^stream Crystal Clear" "$T/log")
 [ "$asked" = 2 ] || { echo "FAILED: Quality's Normal asked for the song playing $asked times, not 2"; exit 1; }
 # (started again: kept; a demo song is a file — no stream, no level) both back as they were
@@ -119,3 +119,9 @@ go "look,click:706:732,look,click:424:448,look,key:Escape,look,click:706:732,loo
     'sounds open true | on  | box 314,331 410x377 | button 706,732' 'sounds open true | on Orbit | box' 'sounds open false | on Orbit | box' \
     'sounds open true | on Orbit | Focus | box' 'sounds open false | on Orbit | Focus | box' 'panel Some(Eq)' '"space":"Orbit"' 'sounds open false | on  | box'
 case "$(sed -n '/^do click:480:681/,$p' "$T/log" | grep -m1 '^   sounds ')" in *'open false'*) ;; *) echo "FAILED, run $n: the sound menu stayed over the Equalizer's panel"; exit 1 ;; esac
+# (the Experimental panels: steps over the button instead, each as high as it has choices — spread/quick.rs —,
+# the same presses)
+go "set:Panels=Experimental,look,click:706:732,look,click:677:369,look,key:Escape,look,click:706:732,look,click:825:554,look,click:200:300,look,sound,look,click:1143:574,look,eqset:360 sound=Off,eqset:Audio profile=Off,look,set:Panels=Classic" 9.4 \
+    'sounds open true | on  | box 632,265 579x360 | button 706,732' 'sounds open true | on Orbit | box' 'sounds open false | on Orbit | box' \
+    'sounds open true | on Orbit | Focus | box' 'sounds open false | on Orbit | Focus | box' 'panel Some(Eq)' '"space":"Orbit"' 'sounds open false | on  | box'
+case "$(sed -n '/^do click:1143:574/,$p' "$T/log" | grep -m1 '^   sounds ')" in *'open false'*) ;; *) echo "FAILED, run $n: the sound menu stayed over the Sound page"; exit 1 ;; esac

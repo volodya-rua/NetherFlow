@@ -138,7 +138,7 @@ pub fn first_artist(s: &str) -> String {
 const MODDED: &[&str] = &[
     "remix", "re-mix", "remixes", "re-mixes", "mix", "edit", "live", "acoustic", "unplugged", "cover", "karaoke", "instrumental", "sped up", "sped-up", "spedup", "speed up", "slowed", "reverb",
     "nightcore", "8d", "lofi", "lo-fi", "piano", "orchestral", "symphonic", "acapella", "a cappella", "tribute", "lullaby", "rendition", "bass boosted", "rework", "bootleg", "mashup", "mash-up",
-    "demo", "remake", "extended", "club", "dub", "vip", "chopped", "screwed", "reprise", "rehearsal", "session", "inst", "off vocal", "off-vocal", "offvocal",
+    "phonk", "demo", "remake", "extended", "club", "dub", "vip", "chopped", "screwed", "reprise", "rehearsal", "session", "inst", "off vocal", "off-vocal", "offvocal",
 ];
 // (and Korean, Japanese, Chinese releases' own: "(MR)", accompaniment, karaoke)
 const MODDED_SAID: &[&str] = &["(mr)", "伴奏", "カラオケ", "노래방"];
@@ -159,8 +159,8 @@ fn extra_parts(name: &str) -> Vec<String> {
                 continue;
             }
         }
-        if c[i].is_whitespace() && i + 2 < c.len() && "-–—".contains(c[i + 1]) && c[i + 2].is_whitespace() {
-            out.push(c[i..].iter().collect());
+        if i + 2 < c.len() && !"-–—".contains(c[i]) && "-–—".contains(c[i + 1]) && c[i + 2].is_whitespace() {
+            out.push(c[i + 1..].iter().collect());
             break;
         }
         i += 1;
@@ -231,6 +231,15 @@ fn song_keys(t: &Track) -> Vec<String> {
 fn places(ytm: &[Track]) -> HashMap<String, usize> {
     ytm.iter().enumerate().rev().flat_map(|(i, s)| song_keys(s).into_iter().map(move |k| (k, i))).collect()
 }
+/// … and how often each is played there.
+fn played(ytm: &[Track]) -> HashMap<String, u16> {
+    let mut m = HashMap::new();
+    for (k, n) in ytm.iter().flat_map(|s| song_keys(s).into_iter().map(|k| (k, s.plays))) {
+        let had: &mut u16 = m.entry(k).or_default();
+        *had = n.max(*had);
+    }
+    m
+}
 /// Those of `more` that none of `songs` is.
 fn only(more: &[Track], songs: &[Track]) -> Vec<Track> {
     let have: HashSet<String> = songs.iter().flat_map(song_keys).collect();
@@ -294,30 +303,118 @@ pub fn originals_first(list: Vec<Track>) -> Vec<Track> {
 /// store listed it. Remixes, covers, live takes, sped-up and karaoke versions fall below, unless the search asked for
 /// them; the same title by someone else falls below too, unless that someone was typed. `ytm`: song_key → its place there.
 pub fn order_songs(list: Vec<Track>, term: &str, ytm: &HashMap<String, usize>) -> Vec<Track> {
+    let whose = owners(&list, term, ytm, &HashMap::new(), &HashSet::new());
+    ordered(list, term, ytm, &whose)
+}
+/// Whose a name is, of everyone found with a song called that: the one the most speaks for (Who::owner) — Apple's order,
+/// on how many of its releases they have it, their other takes of it, whom the others name ("tribute to …"), when each
+/// came out; YouTube Music's order and how often each is played there (`played`); the person's library (`mine`: the keys of
+/// its songs called what's typed). (Till 29 Dec YouTube Music's first had it, whatever the rest said: for "One Dance" a
+/// cover few know stood in the box, over Drake's, which Apple has first and on three releases, the oldest of them.)
+fn owners(list: &[Track], term: &str, ytm: &HashMap<String, usize>, played: &HashMap<String, u16>, mine: &HashSet<String>) -> HashMap<String, String> {
+    let want = words(term);
+    let said: Vec<(String, String)> = list.iter().map(|s| (flat(&first_artist(&s.artist)), format!(" {} ", flat(&format!("{} {}", s.title, s.album))))).collect();
+    let mut by: HashMap<String, Vec<Who>> = HashMap::new();
+    // (the plain ones first: "Creep (Acoustic)" is another take by whoever has the plain one; by one who hasn't, a name's
+    // extras are its own: "Single Ladies (Put a Ring on It)")
+    for takes in [false, true] {
+        for (i, s) in list.iter().enumerate() {
+            let (modded, apples) = (is_modded_for(s, term), !s.id.starts_with("yt:"));
+            if takes != (modded || !take(&s.title).iter().all(|w| want.contains(w))) {
+                continue;
+            }
+            let all = by.entry(flat(&clean(&s.title))).or_default();
+            let at = all.iter().position(|x| x.who == said[i].0);
+            let x = match at {
+                Some(at) if takes && all[at].plain => { all[at].takes += apples as usize; continue }
+                Some(at) => &mut all[at],
+                None if modded => continue,
+                None => { all.push(Who { who: said[i].0.clone(), pos: usize::MAX, at: usize::MAX, plain: !takes, ..Default::default() }); all.last_mut().unwrap() }
+            };
+            if apples {
+                (x.on, x.pos) = (x.on + 1, x.pos.min(i));
+                x.out = if x.out == 0 { s.out } else { x.out.min(s.out.max(1)) };
+            }
+            for k in song_keys(s) {
+                x.at = x.at.min(ytm.get(&k).copied().unwrap_or(usize::MAX));
+                x.plays = x.plays.max(played.get(&k).copied().unwrap_or(0));
+                x.mine |= mine.contains(&k);
+            }
+        }
+    }
+    by.into_iter().filter_map(|(name, mut v)| {
+        // (an "artist" called what the song is: every other of that name names them; little known, uploads made to be found
+        // by it — left out)
+        let names = words(&name);
+        let its = |x: &Who| words(&x.who).iter().all(|w| names.contains(w));
+        for x in v.iter_mut().filter(|x| x.who.len() > 2 && !its(x)) {
+            x.named = said.iter().filter(|(who, l)| *who != x.who && l.contains(&format!(" {} ", x.who))).count();
+        }
+        if !v.iter().all(its) {
+            v.retain(|x| !its(x) || x.known() > 2 || x.plays >= 830);
+        }
+        Some((name, Who::owner(v)?))
+    }).collect()
+}
+/// One who has a song of a name, and what speaks for them (owners).
+#[derive(Default)]
+struct Who {
+    who: String,
+    plain: bool,  // (called just that, no extras)
+    pos: usize,   // (Apple's first of theirs, in its order; MAX: not at Apple)
+    on: usize,    // (how many of Apple's releases have it)
+    takes: usize, // (their other takes of it there)
+    named: usize, // (others' songs and albums that name them)
+    out: u16,     // (when it first came out: Track::out)
+    at: usize,    // (its place at YouTube Music; MAX: not there)
+    plays: u16,   // (Track::plays)
+    mine: bool,   // (in the person's library)
+}
+impl Who {
+    fn known(&self) -> usize {
+        self.on.min(6) + self.takes.min(3) + 2 * self.named.min(2)
+    }
+    /// Whose it is. (The weights: fitted on Apple's own answers to 293 well-known songs typed by name alone, with YouTube
+    /// Music's right, silent, or led by covers played up to 250M times: known_songs_are_in_the_box.)
+    fn owner(mut v: Vec<Who>) -> Option<String> {
+        v.sort_by_key(|x| x.pos); // (those only YouTube Music has: last)
+        let apples = v.iter().filter(|x| x.pos < usize::MAX).count();
+        // Apple's own word for it, where it's clear: of its first three the one known best there — or its first of all,
+        // out before every other
+        let best = (0..apples.min(3)).rev().max_by_key(|&i| v[i].known()).filter(|&i| v[i].known() > 1);
+        let sure = best.or((apples > 3 && v[1..apples].iter().all(|x| x.out >= v[0].out)).then_some(0));
+        let told = v.iter().any(|x| x.plays > 0);
+        let mut music: Vec<usize> = v.iter().map(|x| x.at).filter(|at| *at < usize::MAX).collect();
+        music.sort_unstable();
+        let score = |i: usize| {
+            let (x, mut n) = (&v[i], 0.);
+            if i < apples {
+                let late = sure.is_some_and(|s| s != i && v[s].out > 0 && x.out > v[s].out + 1);
+                if late && i > 2 && x.known() < 3 {
+                    return f32::MIN; // (a cover of it: later, little known there and far down)
+                }
+                n += 1. / (1 + i) as f32 + 0.25 * (x.on.clamp(1, 4) - 1) as f32 + 0.17 * x.takes.min(2) as f32 + 0.5 * x.named.min(2) as f32 - if late { 0.3 } else { 0. };
+            } else if sure.is_none() {
+                n += 1.; // (Apple has it by no one it's sure of: covers of one it hasn't got)
+            }
+            n += music.iter().position(|at| *at == x.at).map_or(0., |k| 1. / (1 + k) as f32);
+            // (a hit's plays, 1B: 1; a million: 0. Not on YouTube Music's list: as many as one so well known has)
+            if told {
+                n += 4.5 * match x.plays { 0 => [0.3, 0.55, 0.65][if i < apples.min(3) { x.known().clamp(1, 3) - 1 } else { 0 }], p => ((p as f32 / 100. - 6.) / 3.).clamp(0., 1.) };
+            }
+            n + if x.mine { 2. } else { 0. }
+        };
+        let i = (0..v.len()).max_by(|&a, &b| score(a).total_cmp(&score(b)).then(v[b].at.cmp(&v[a].at)).then(b.cmp(&a)))?;
+        Some(v.swap_remove(i).who)
+    }
+}
+fn ordered(list: Vec<Track>, term: &str, ytm: &HashMap<String, usize>, canon: &HashMap<String, String>) -> Vec<Track> {
     let want = words(term);
     let key = |s: &Track| flat(&clean(&s.title));
     let who = |s: &Track| flat(&first_artist(&s.artist));
     let at = |s: &Track| song_keys(s).iter().filter_map(|k| ytm.get(k)).min().copied();
     // (another take of a song — "(Synthwave)", "(Female Version)" — after the plain one, unless it was typed)
     let plain: HashSet<String> = list.iter().filter(|s| take(&s.title).is_empty() && !is_modded_for(s, term)).map(key).collect();
-    // the artist who has each title: the one YouTube Music puts first, else the one with most releases (2 or more, twice anyone else)
-    let mut by: HashMap<String, Vec<(String, usize, usize)>> = HashMap::new(); // title → (artist, releases, best place there)
-    for s in list.iter().filter(|s| !is_modded_for(s, term)) {
-        let v = by.entry(key(s)).or_default();
-        let at = at(s).unwrap_or(usize::MAX);
-        match v.iter_mut().find(|x| x.0 == who(s)) {
-            Some(x) => (x.1, x.2) = (x.1 + 1, x.2.min(at)),
-            None => v.push((who(s), 1, at)),
-        }
-    }
-    let canon: HashMap<String, String> = by.into_iter().filter_map(|(k, mut v)| {
-        v.sort_by(|a, b| a.2.cmp(&b.2).then(b.1.cmp(&a.1)));
-        if v[0].2 != usize::MAX {
-            return Some((k, v.remove(0).0));
-        }
-        v.sort_by(|a, b| b.1.cmp(&a.1));
-        (v[0].1 >= 2 && v[0].1 >= 2 * v.get(1).map_or(0, |x| x.1)).then(|| (k, v.remove(0).0))
-    }).collect();
     let ytm_artists: HashSet<String> = ytm.keys().filter_map(|k| k.split('|').nth(1).map(str::to_string)).collect();
     let score = |(pos, s): &(usize, Track)| {
         let there = at(s);
@@ -405,8 +502,17 @@ pub fn secs(t: &str) -> f64 {
 
 // ---------- the catalogues ----------
 
-/// The country whose store is searched first (Windows' own setting, Linux's locale), then the US one.
+// the countries whose store Apple's catalogue answers for (it was asked for each, 29 Dec 2026); elsewhere it has nothing
+const STORES: &str = "AD AE AG AI AL AM AO AR AT AU AZ BA BB BE BF BG BH BJ BM BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CL CM CN CO CR CV CY CZ DE DK DM DO DZ EC EE EG ES FI FJ FM FR GA GB GD GE GH GM GN GR GT GW GY HK HN HR HU ID IE IL IN IQ IS IT JM JO JP KE KG KH KN KR KW KY KZ LA LB LC LK LR LT LU LV LY MA MC MD ME MG MK ML MM MN MO MR MS MT MU MV MW MX MY MZ NA NE NG NI NL NO NP NR NZ OM PA PE PG PH PK PL PT PW PY QA RO RS RU RW SA SB SC SE SG SI SK SL SN SR ST SV SZ TC TD TH TJ TM TN TO TR TT TW TZ UA UG US UY UZ VC VE VG VN VU WS XK YE ZA ZM ZW";
+fn store_of(region: &'static str) -> &'static str {
+    if STORES.split(' ').any(|c| c == region) { region } else { "US" }
+}
+/// The country whose store is searched first, then the US one: the person's own, where Apple has one.
 pub fn country() -> &'static str {
+    store_of(region())
+}
+/// The person's own country (Windows' own setting, Linux's locale).
+pub fn region() -> &'static str {
     static C: OnceLock<String> = OnceLock::new();
     C.get_or_init(|| {
         #[cfg(windows)]
@@ -419,7 +525,7 @@ pub fn country() -> &'static str {
             }
         }
         // (Linux: the region in the locale — LC_ALL, else money's, as GNOME's and KDE's Formats set it, else LANG:
-        // en_GB.UTF-8's GB)
+        // en_GB.UTF-8's GB; the phone: LANG, as Core.kt sets it from its own)
         #[cfg(not(windows))]
         {
             let l = ["LC_ALL", "LC_MONETARY", "LANG"].iter().filter_map(|v| std::env::var(v).ok()).find(|l| !l.is_empty()).unwrap_or_default();
@@ -477,6 +583,8 @@ pub struct Yt {
     pub art: String,
     /// Known from a search's own results, not looked for by its name: proven by its length when it plays.
     pub cache: bool,
+    /// How often it's played there, where it's said (plays).
+    pub plays: u16,
 }
 
 // when the app last asked Apple's catalogue for itself (the page's itunesAt): a big list's covers, got in the
@@ -502,7 +610,13 @@ pub fn itunes(path: &str, params: &[(&str, &str)]) -> Result<Vec<Value>, String>
         out = Some(itunes_unless(path, params, &|| false));
         Ok(())
     });
-    out.unwrap_or_else(|| itunes_unless(path, params, &|| false))
+    let out = out.unwrap_or_else(|| itunes_unless(path, params, &|| false));
+    // (an album's or an artist's id is not the same in every store, and the search takes the US store's too: not in the home
+    // one, asked there)
+    if path == "lookup" && out.as_ref().is_ok_and(Vec::is_empty) && country() != "US" && !params.iter().any(|p| p.0 == "country") {
+        return itunes_unless(path, &[params, &[("country", "US")][..]].concat(), &|| false);
+    }
+    out
 }
 
 fn itunes_url(path: &str, params: &[(&str, &str)]) -> String {
@@ -573,6 +687,7 @@ fn song(v: &Value) -> Option<Track> {
         genre: s("primaryGenreName"),
         no: v["trackNumber"].as_u64().unwrap_or(0) as u32,
         disc: v["discNumber"].as_u64().unwrap_or(0) as u32,
+        out: v["releaseDate"].as_str().and_then(|d| Some(d.get(..4)?.parse::<u16>().ok()? * 12 + d.get(5..7)?.parse::<u16>().ok()?)).unwrap_or(0),
         ..Default::default()
     })
 }
@@ -807,7 +922,7 @@ fn yt_music_unless(q: &str, stale: &dyn Fn() -> bool) -> Result<(Vec<Yt>, String
 fn yt_music_ask(q: &str, stale: &dyn Fn() -> bool) -> Result<(Vec<Yt>, String), String> {
     // (its order for the person's own country, as its app's: what's played there first)
     let mut c = web_music();
-    c["client"]["gl"] = country().into();
+    c["client"]["gl"] = region().into();
     let j = answered(ytm_post_unless("search", json!({ "context": c, "query": q, "params": SONGS }), stale)?)?;
     let (mut out, mut corrected) = (Vec::new(), String::new());
     walk(&j, &mut |o| {
@@ -825,7 +940,7 @@ fn yt_music_ask(q: &str, stale: &dyn Fn() -> bool) -> Result<(Vec<Yt>, String), 
         let len = meta.iter().find(|x| x.contains(':') && x.chars().all(|c| c.is_ascii_digit() || c == ':'));
         let art = r["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|t| t["url"].as_str()).map(|u| art_url(u, 544)).unwrap_or_default();
         if let Some(len) = len {
-            out.push(Yt { id: id.into(), title, channel: format!("{} - Topic", meta[0]), artist: meta[0].into(), album: if meta.len() > 2 { meta[1].into() } else { String::new() }, dur: secs(len), art, cache: false });
+            out.push(Yt { id: id.into(), title, channel: format!("{} - Topic", meta[0]), artist: meta[0].into(), album: if meta.len() > 2 { meta[1].into() } else { String::new() }, dur: secs(len), art, cache: false, plays: plays(&col(2)) });
         }
         false
     });
@@ -882,7 +997,7 @@ fn videos(data: &str) -> Vec<Yt> {
 /// What YouTube Music suggests as a search is typed (misspellings mended): up to 8 phrases.
 pub fn suggest(q: &str, stale: &dyn Fn() -> bool) -> Result<Suggested, String> {
     let mut c = web_music();
-    c["client"]["gl"] = country().into(); // (what's played in the person's own country first, as the search has it)
+    c["client"]["gl"] = region().into(); // (what's played in the person's own country first, as the search has it)
     Ok(suggested(&ytm_post_unless("music/get_search_suggestions", json!({ "context": c, "input": q }), stale)?, q))
 }
 
@@ -906,9 +1021,9 @@ fn suggested(j: &Value, q: &str) -> Suggested {
         let (title, by) = (col(0), col(1));
         let id = r["flexColumns"][0]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"][0]["navigationEndpoint"]["watchEndpoint"]["videoId"].as_str().or(r["playlistItemData"]["videoId"].as_str());
         if let (Some(id), Some(("Song", by))) = (id, by.split_once(" • ")) {
-            let artist = by.rsplit_once(" • ").map_or(by, |x| x.0).to_string(); // ("Song • Arijit Singh • 831M plays")
+            let (artist, many) = by.rsplit_once(" • ").map_or((by, 0), |x| (x.0, plays(x.1))); // ("Song • Arijit Singh • 831M plays")
             let art = r["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|t| t["url"].as_str()).map(|u| art_url(u, 544)).unwrap_or_default();
-            out.songs.push(Yt { id: id.into(), title, channel: format!("{artist} - Topic"), artist, album: col(2), art, ..Default::default() });
+            out.songs.push(Yt { id: id.into(), title, channel: format!("{artist} - Topic"), artist: artist.into(), album: col(2), art, plays: many, ..Default::default() });
         }
         false
     });
@@ -921,9 +1036,17 @@ fn suggested(j: &Value, q: &str) -> Suggested {
     out
 }
 
+/// How often a song's been played, as YouTube Music says it ("2.7B plays"): a hundred times its power of ten (943); 0 when
+/// it isn't said.
+fn plays(s: &str) -> u16 {
+    let Some(n) = s.trim().strip_suffix(" plays") else { return 0 };
+    let (n, by) = [("K", 1e3), ("M", 1e6), ("B", 1e9)].into_iter().find_map(|(u, by)| Some((n.strip_suffix(u)?, by))).unwrap_or((n, 1.));
+    n.replace(',', "").parse::<f64>().map_or(0, |x| (100. * (x * by).max(1.).log10()).round() as u16)
+}
+
 /// A YouTube Music song as the catalogue's: its label's upload, with its album and cover.
 pub fn ytm_track(v: &Yt) -> Track {
-    Track { id: format!("yt:{}", v.id), yt: v.id.clone(), title: v.title.clone(), artist: v.artist.clone(), album: if v.album.is_empty() { "YouTube Music".into() } else { v.album.clone() }, art: v.art.clone(), dur: v.dur, ..Default::default() }
+    Track { plays: v.plays, id: format!("yt:{}", v.id), yt: v.id.clone(), title: v.title.clone(), artist: v.artist.clone(), album: if v.album.is_empty() { "YouTube Music".into() } else { v.album.clone() }, art: v.art.clone(), dur: v.dur, ..Default::default() }
 }
 
 /// A YouTube video as a song. Titles come as "Artist - Song (Official Video)" or "Song - Full | Movie | Cast": the part
@@ -1042,7 +1165,21 @@ pub fn search_library(term: &str, lib: &Lib) -> Vec<Track> {
     if want.is_empty() {
         return Vec::new();
     }
-    lib.tracks.iter().zip(lib.keys()).filter(|(_, k)| want.iter().all(|w| k.contains(w.as_str()))).take(5).map(|(t, _)| t.clone()).collect()
+    let begins = want.concat();
+    let mut l: Vec<(u8, &Track)> = lib.tracks.iter().zip(lib.keys()).filter(|(_, k)| want.iter().all(|w| k.contains(w.as_str()))).map(|(t, k)| (if !k.starts_with(&begins) { 2 } else if titled(t, term) { 0 } else { 1 }, t)).collect();
+    l.sort_by_key(|x| x.0); // (the song called just that first, then those whose name goes on; each kept in the library's order)
+    l.into_iter().take(5).map(|x| x.1.clone()).collect()
+}
+/// The library's songs called just what's typed.
+fn mine_named(asked: &str, lib: &Lib) -> Vec<Track> {
+    search_library(asked, lib).into_iter().filter(|t| titled(t, asked)).collect()
+}
+
+/// While Apple has nothing (yet, or at all): a song of the library's (`own`: those called just what's typed) by someone YouTube
+/// Music doesn't list, before its namesakes there.
+fn ours(own: &[Track], songs: &[Track], ytm: &[Track]) -> Option<Track> {
+    let mine: HashSet<String> = own.iter().flat_map(song_keys).collect();
+    own.first().filter(|_| songs.is_empty() && !ytm.is_empty() && !ytm.iter().any(|t| song_keys(t).iter().any(|k| mine.contains(k)))).cloned()
 }
 
 /// The words typed name the song YouTube Music puts first, by someone else, and none of its first five are the artist's:
@@ -1062,8 +1199,9 @@ fn titled(s: &Track, asked: &str) -> bool {
 }
 
 /// Apple's songs and those only YouTube Music has, one list: as the whole search shows them, and the first look at it.
-/// (`lead`: so many of YouTube Music's go first, in its order — the ones suggested for words still being typed, or firm.)
-fn together(songs: &[Track], ytm: &[Track], lead: usize, asked: &str) -> Vec<Track> {
+/// (`lead`: so many of YouTube Music's go first, in its order — the ones suggested for words still being typed, or firm.
+/// `mine`: the library's songs called what's typed, by their keys; none while the words are still being typed.)
+fn together(songs: &[Track], ytm: &[Track], lead: usize, asked: &str, mine: Option<&HashSet<String>>) -> Vec<Track> {
     let (place, mut own, mut had) = (places(ytm), only(ytm, songs), HashSet::new());
     // (two of the first by one name — "Levitating", and with DaBaby — where the stores have one: the other stays)
     for y in ytm.iter().take(lead) {
@@ -1074,10 +1212,16 @@ fn together(songs: &[Track], ytm: &[Track], lead: usize, asked: &str) -> Vec<Tra
             None => {}
         }
     }
-    let mut l = one_each(order_songs([songs, &own].concat(), asked, &place));
-    if lead > 0 {
-        l.sort_by_key(|s| song_keys(s).iter().filter_map(|k| place.get(k)).min().map_or(lead, |i| lead.min(*i)));
-    }
+    let all = [songs, &own].concat();
+    let whose = owners(&all, asked, &place, &played(ytm), mine.unwrap_or(&HashSet::new()));
+    let mut l = one_each(ordered(all, asked, &place, &whose));
+    // (the song called just what's typed, by whose the name is, before all; one whose name is another's keeps no place)
+    let theirs = |s: &Track| mine.and_then(|_| whose.get(&flat(&clean(&s.title)))).map(|w| *w == flat(&first_artist(&s.artist)));
+    l.sort_by_key(|s| match theirs(s) {
+        Some(true) if titled(s, asked) => 0,
+        Some(false) => 1 + lead,
+        _ => 1 + song_keys(s).iter().filter_map(|k| place.get(k)).min().map_or(lead, |i| lead.min(*i)),
+    });
     l
 }
 /// How many of YouTube Music's first songs are surely what's typed — every word of it begins one of their name's, their
@@ -1109,7 +1253,11 @@ fn first_look(term: &str, asked: &str, lib: &Lib, songs: &[Track], ytm: &[Yt], l
     let tracks: Vec<Track> = ytm.iter().map(ytm_track).collect();
     let by = |t: &Track| artists_of(&t.artist, true).into_iter().find(|a| bare(a) == bare(asked));
     let theirs = !guess && tracks.iter().take(5).filter(|t| by(t).is_some()).count() > 2;
-    let mut list = together(songs, &tracks, if theirs { tracks.len() } else { lead }, asked);
+    let own = if guess { Vec::new() } else { mine_named(asked, lib) };
+    let mine: HashSet<String> = own.iter().flat_map(song_keys).collect();
+    let is_mine = |s: &Track| song_keys(s).iter().any(|k| mine.contains(k));
+    let mut list = together(songs, &tracks, if theirs { tracks.len() } else { lead }, asked, (!guess).then_some(&mine));
+    list.splice(0..0, ours(&own, songs, &tracks).filter(|_| !theirs));
     if theirs {
         let mut one = HashSet::new(); // (one of each title, as an artist's page has them)
         list.retain(|t| by(t).is_some() && one.insert(flat(&clean(&t.title))));
@@ -1119,7 +1267,9 @@ fn first_look(term: &str, asked: &str, lib: &Lib, songs: &[Track], ytm: &[Yt], l
         Some(a) => Top::Artist(a, first.art.clone()),
         None => Top::Song(list.iter().find(|s| !guess && titled(s, asked)).unwrap_or(first).clone(), list.clone()),
     };
-    Some(Results { term: term.into(), quick: true, sure: !guess && lead > 0, mine: search_library(term, lib), songs_all: songs.to_vec(), uploads: uploads_of(songs.iter(), ytm), label: "Songs".into(), top: Some(top), list, stat, ..Default::default() })
+    // (not sure of one the library has by another: Apple's word is waited for before its sound is looked for)
+    let sure = !guess && lead > 0 && (own.is_empty() || matches!(&top, Top::Song(s, _) if is_mine(s)));
+    Some(Results { term: term.into(), quick: true, sure, mine: search_library(term, lib), songs_all: songs.to_vec(), uploads: uploads_of(songs.iter(), ytm), label: "Songs".into(), top: Some(top), list, stat, ..Default::default() })
 }
 
 /// A search, start to end: `send` is given the results as they come (what answers first alone, then the whole);
@@ -1252,11 +1402,17 @@ fn run_once(term: &str, lib: &Lib, hints: &[Yt], hold: (&AtomicBool, Duration), 
         // and found only covers named as typed. YouTube Music knows the song meant: its first, looked up at Apple by that
         // name, goes first, and is the top result.
         let top = ytm_tracks.iter().find(|t| !is_modded(t)).cloned(); // (its first song that is no remix or the like)
+        let own = if hints.is_empty() { mine_named(asked, lib) } else { Vec::new() };
+        let mine: HashSet<String> = own.iter().flat_map(song_keys).collect();
+        let theirs = ytm_tracks.iter().take(5).filter(|t| artists_of(&t.artist, true).iter().any(|a| is_typed(a))).count() > 2; // (as first_look)
+        let ours = ours(&own, &songs, &ytm_tracks).filter(|_| !theirs);
         let is_meant = |s: &Track| top.as_ref().is_some_and(|t| !is_modded(s) && same_words(&clean(&s.title), &clean(&t.title)) && flat(&s.artist).contains(&flat(&first_artist(&t.artist))));
         let mut meant: Option<Track> = None;
         // (or in Latin, when YouTube Music's first song is named just as typed and Apple has it by no one of that name — "4 raws":
-        // Apple lists a dozen covers with the title, the real song, EsDeeKid's, only here: that one first)
-        if let Some(t) = top.as_ref().filter(|t| !is_modded(t) && (other_script(term) || bare(&clean(&t.title)) == bare(asked) && !songs.iter().any(|s| is_meant(s)))) {
+        // Apple lists a dozen covers with the title, the real song, EsDeeKid's, only here: that one first — unless the name is
+        // clearly someone else's: owners)
+        let whose = |t: &Track| owners(&[&songs[..], &ytm_tracks].concat(), asked, &places(&ytm_tracks), &played(&ytm_tracks), &mine).get(&flat(&clean(&t.title))).is_none_or(|w| *w == flat(&first_artist(&t.artist)));
+        if let Some(t) = top.as_ref().filter(|t| ours.is_none() && !is_modded(t) && (other_script(term) || bare(&clean(&t.title)) == bare(asked) && !songs.iter().any(|s| is_meant(s)) && whose(t))) {
             let mut orig: Vec<Track> = songs.iter().filter(|s| is_meant(s)).cloned().collect();
             if orig.is_empty() {
                 orig = search_songs(&format!("{} {}", clean(&t.title), t.artist), failed).0.into_iter().filter(|s| is_meant(s)).collect();
@@ -1302,7 +1458,8 @@ fn run_once(term: &str, lib: &Lib, hints: &[Yt], hold: (&AtomicBool, Duration), 
             // artists: the one named, or ones whose songs came up — not just any whose name has the word in it
             let arts: Vec<Artist> = artists.iter().filter(|a| Some(*a) == ex.as_ref() || first25(a.id)).cloned().collect();
             // (YouTube Music's own order counts: its search knows what's played; the song meant, typed in another script, first)
-            let mut list = together(&songs, &ytm_tracks, lead, asked);
+            let mut list = together(&songs, &ytm_tracks, lead, asked, hints.is_empty().then_some(&mine));
+            list.splice(0..0, ours.clone());
             if let Some(m) = &meant {
                 if !list.iter().any(|s| is_meant(s)) {
                     list.insert(0, m.clone()); // (the song meant, found only on YouTube Music: first in Songs, not under Apple's covers)
@@ -1429,7 +1586,10 @@ mod tests {
                 return Vec::new();
             }
             let mut seen = HashSet::new();
-            lib.iter().filter(|t| seen.insert(t.id.clone())).filter(|t| { let have = words(&format!("{} {} {}", t.title, t.artist, t.album)); want.iter().all(|w| have.iter().any(|x| x.starts_with(w.as_str()))) }).take(5).cloned().collect()
+            let mut l: Vec<&Track> = lib.iter().filter(|t| seen.insert(t.id.clone())).filter(|t| { let have = words(&format!("{} {} {}", t.title, t.artist, t.album)); want.iter().all(|w| have.iter().any(|x| x.starts_with(w.as_str()))) }).collect();
+            // (the song called just that first, then those that begin with it)
+            l.sort_by_key(|t| if titled(t, term) { 0 } else if words(&format!("{} {} {}", t.title, t.artist, t.album)).join(" ").starts_with(&want.join(" ")) { 1 } else { 2 });
+            l.into_iter().take(5).cloned().collect()
         }
         const W: [&str; 12] = ["Night", "Drive", "Éclair", "ΟΔΟΣ", "Tum", "Hi", "Ho", "4", "Raws", "(Live)", "ＷＩＤＥ", "don't"];
         for n in [5000usize, 23000] {
@@ -1483,19 +1643,20 @@ mod tests {
                 item("e", "Channa Mereya (Slowed)", "Song • Someone • 6.6M plays", "Channa Mereya (Slowed)")] } }] });
         let s = suggested(&j, "chan");
         assert_eq!(s.words, ["channa mereya", "chandigarh waliye"]);
-        assert_eq!(s.songs.iter().map(|y| (y.id.as_str(), y.artist.as_str())).collect::<Vec<_>>(), [("a", "Arijit Singh"), ("c", "Shaan & Kailash Kher")]);
+        assert_eq!(s.songs.iter().map(|y| (y.id.as_str(), y.artist.as_str(), y.plays)).collect::<Vec<_>>(), [("a", "Arijit Singh", 892), ("c", "Shaan & Kailash Kher", 908)]);
+        assert_eq!(["2.7B plays", "47K plays", "857 plays", "3:24", ""].map(plays), [943, 467, 293, 0, 0]);
         assert!(suggested(&j, "Channa Mereya").songs.is_empty());
         let found = [Yt { id: "x".into(), title: "Chan".into(), artist: "Who".into(), dur: 200., ..Default::default() }, Yt { dur: 215., ..s.songs[1].clone() }];
         let ytm = led(&s.songs, &found);
         assert_eq!(ytm.iter().map(|y| (y.id.as_str(), y.dur)).collect::<Vec<_>>(), [("a", 0.), ("c", 215.), ("x", 200.)]);
         let tracks: Vec<Track> = ytm.iter().map(ytm_track).collect();
         let apples = [t("Chan", "Another", "Chan", 180.), t("Channa Mereya", "Pritam & Arijit Singh", "Ae Dil Hai Mushkil", 289.)];
-        let l = together(&apples, &tracks, 2, "chan");
+        let l = together(&apples, &tracks, 2, "chan", None);
         assert_eq!(l.iter().take(2).map(|t| (t.title.as_str(), t.dur)).collect::<Vec<_>>(), [("Channa Mereya", 289.), ("Chand Sifarish", 215.)]);
         assert_eq!(l.len(), 4);
         // (two of them by one name, one of the two at Apple's: both stay, in their places)
         let two = [t("Levitating", "Dua Lipa", "", 0.), t("Levitating (feat. DaBaby)", "Dua Lipa", "", 0.), t("Levi", "Who", "", 200.)];
-        let names = |apples: &[Track]| together(apples, &two, 2, "levi").iter().take(2).map(|t| t.title.clone()).collect::<Vec<_>>();
+        let names = |apples: &[Track]| together(apples, &two, 2, "levi", None).iter().take(2).map(|t| t.title.clone()).collect::<Vec<_>>();
         assert_eq!(names(&[]), ["Levitating", "Levitating (feat. DaBaby)"]);
         assert_eq!(names(&[t("Jump", "Levi", "", 100.), t("Levitating", "Dua Lipa", "Future Nostalgia", 203.)]), ["Levitating", "Levitating (feat. DaBaby)"]);
     }
@@ -1539,9 +1700,97 @@ mod tests {
         // (asked for: the remix first)
         let l = names(order_songs(vec![t("Blinding Lights", "The Weeknd", "After Hours", 200.), t("Blinding Lights", "The Weeknd", "Single", 200.), t("Blinding Lights - Remix", "The Weeknd", "Remixes", 210.)], "blinding lights remix", &none));
         assert_eq!(l[0], "The Weeknd - Blinding Lights - Remix");
-        // (the same title by two artists, a store's order alone: the one on more releases)
-        let l = names(order_songs(vec![t("Stay", "Someone", "S", 1.), t("Stay", "Rihanna", "Unapologetic", 1.), t("Stay", "Rihanna", "Stay - Single", 1.)], "stay", &none));
+        // (the same title by two artists, a store's order alone: the one on many more releases)
+        let l = names(order_songs([vec![t("Stay", "Someone", "S", 1.)], ["Unapologetic", "Unapologetic (Deluxe)", "Stay - Single", "The Hits"].map(|al| t("Stay", "Rihanna", al, 1.)).to_vec()].concat(), "stay", &none));
         assert_eq!(l[0], "Rihanna - Stay");
+    }
+
+    // a name typed alone (the user's word, 29 Dec: "One Dance" showed a cover few know): Apple's first, on three releases,
+    // over the cover YouTube Music lists first; the library's own while Apple's aren't in; a song only YouTube Music has
+    // over Apple's covers of it
+    #[test]
+    fn a_name_is_the_song_of_whom_the_most_speaks_for() {
+        let yt = |id: &str, title: &str, by: &str| Track { id: format!("yt:{id}"), yt: id.into(), ..t(title, by, "YouTube Music", 147.) };
+        let drake = |al: &str| t("One Dance (feat. Wizkid & Kyla)", "Drake", al, 173.);
+        let apples = [drake("Views"), drake("Views (Deluxe)"), t("One Dance - Slowed + Reverb", "Slo", "S", 174.), drake("One Dance - Single"), t("One Dance", "Emie", "One Dance - Single", 221.), t("One Dance", "SHRK & Shiloh Dynasty", "Sad Hours - EP", 147.)];
+        let ytm = [yt("a", "One Dance", "SHRK & Shiloh Dynasty"), yt("b", "ONE DANCE- PHONK", "Driftmane, Phxntom & Tazzy"), yt("c", "Just One Dance", "Caro Emerald"), yt("d", "One Dance", "LRN Slime & Shiloh Dynasty")];
+        let none = HashSet::new();
+        let by = |l: &[Track]| l.iter().map(|s| s.artist.clone()).collect::<Vec<_>>();
+        for lead in [0, 1, 4] {
+            let l = together(&apples, &ytm, lead, "one dance", Some(&none));
+            assert_eq!(l[0].artist, "Drake", "{:?}", by(&l));
+            assert_eq!(l.last().map(|s| is_modded(s)), Some(true));
+        }
+        // (while only YouTube Music has answered, the library has Drake's: that one)
+        let raw: Vec<Yt> = ytm.iter().map(|s| Yt { id: s.yt.clone(), title: s.title.clone(), artist: s.artist.clone(), dur: s.dur, ..Default::default() }).collect();
+        let lib = Lib::new(vec![t("One Dance - Nightcore", "Someone", "", 100.), t("One Two Three Four (Get On The Dance Floor)", "Vishal", "", 200.), t("One Dance", "Drake", "", 173.)]);
+        let look = |songs: &[Track], lib: &Lib| match first_look("one dance", "one dance", lib, songs, &raw, 4, false, String::new()) { Some(Results { top: Some(Top::Song(s, _)), sure, mine, .. }) => (s.artist, sure, mine.first().map_or(String::new(), |m| m.artist.clone())), _ => panic!() };
+        assert_eq!(look(&[], &lib), ("Drake".into(), true, "Drake".into()));
+        assert_eq!(look(&apples, &lib).0, "Drake");
+        // (nobody has answered: nothing to look at yet, not the library's song alone)
+        assert!(first_look("one dance", "one dance", &lib, &[], &[], 0, false, String::new()).is_none());
+        assert_eq!(look(&[], &Lib::new(Vec::new())).0, "SHRK & Shiloh Dynasty");
+        // (Apple has covers of it alone, each by someone else: YouTube Music's first is the song)
+        let covers: Vec<Track> = ["A", "B", "C", "D"].iter().map(|a| t("4 Raws", a, a, 150.)).collect();
+        let whose = |mine: &HashSet<String>, n: u16| owners(&[&covers[..], &[yt("e", "4 Raws", "EsDeeKid")]].concat(), "4 raws", &HashMap::from([("4 raws|esdeekid".to_string(), 0)]), &HashMap::from([("4 raws|esdeekid".to_string(), n)]), mine)["4 raws"].clone();
+        assert_eq!((whose(&none, 0), whose(&none, 810)), ("esdeekid".into(), "esdeekid".into()));
+        let b = HashSet::from(["4 raws|b".to_string()]);
+        assert_eq!((whose(&b, 0), whose(&b, 810)), ("b".into(), "esdeekid".into())); // (the library's own before it — not before a hit)
+        // (its covers played a hundred million times, Drake's not on YouTube Music's list: still Drake's; and the most played
+        // of two known songs of one name)
+        let dated = |s: &Track, out: u16| Track { out, ..s.clone() };
+        let apples: Vec<Track> = apples.iter().map(|s| dated(s, if s.artist == "Drake" { 2016 * 12 + 4 } else { 2022 * 12 })).collect();
+        let covers: Vec<Track> = ytm.iter().map(|s| Track { plays: 800, ..s.clone() }).collect();
+        assert_eq!(together(&apples, &covers, 4, "one dance", Some(&none))[0].artist, "Drake");
+        let two = [t("Vampire", "Dominic Fike", "A", 186.), t("Vampire", "Dominic Fike", "B", 186.), t("vampire", "Olivia Rodrigo", "GUTS", 220.)];
+        let heard = [Track { plays: 760, ..yt("f", "Vampire", "Dominic Fike") }, Track { plays: 890, ..yt("g", "vampire", "Olivia Rodrigo") }];
+        assert_eq!(together(&two, &heard, 2, "vampire", Some(&none))[0].artist, "Olivia Rodrigo");
+    }
+
+    // well-known songs typed by name alone, on Apple's own answers (NETHERFLOW_HITS: a folder of them, never in the repo), with
+    // YouTube Music right, silent, or led by a cover: how many are in the box
+    #[test]
+    #[ignore]
+    fn known_songs_are_in_the_box() {
+        let Ok(dir) = std::env::var("NETHERFLOW_HITS") else { return };
+        let list = std::fs::read_to_string(format!("{dir}/list.txt")).unwrap();
+        let (mut n, mut good) = (0, [[0; 2]; 7]);
+        for (i, line) in list.lines().filter(|l| l.contains('|')).enumerate() {
+            let (name, by) = line.split_once('|').unwrap();
+            let Ok(text) = std::fs::read_to_string(format!("{dir}/in/{i:03}.json")) else { continue };
+            let v: Value = serde_json::from_str(&text).unwrap();
+            let mut seen = HashSet::new();
+            let raw: Vec<Track> = v["results"].as_array().unwrap().iter().filter(|x| x["wrapperType"] == "track").filter_map(song).filter(|s| seen.insert(s.id.clone())).collect();
+            let songs = rank_songs(raw, name).0;
+            let right = |s: &Track| artists_of(&s.artist, true).iter().any(|a| bare(a) == bare(by));
+            let exact: Vec<&Track> = songs.iter().filter(|s| titled(s, name)).collect();
+            let Some(&theirs) = exact.iter().find(|s| right(s)) else { continue };
+            // (covers of it: later than it, on two releases at most; each played 100M times, itself 500M, a new upload 60M)
+            let on = |s: &Track| exact.iter().filter(|x| flat(&first_artist(&x.artist)) == flat(&first_artist(&s.artist))).count();
+            let first_out = exact.iter().filter(|s| right(s)).map(|s| s.out).min().unwrap_or(0);
+            let covers: Vec<&Track> = exact.iter().copied().filter(|s| !right(s) && s.out > first_out + 1 && on(s) < 3).collect();
+            let others: Vec<&Track> = exact.iter().copied().filter(|s| !right(s)).take(3).collect();
+            let up = |s: &Track, plays: u16| Track { id: format!("yt:{}", s.id), yt: s.id.clone(), plays, ..s.clone() };
+            let new = Track { artist: "A New Upload".into(), ..up(theirs, 778) };
+            let none = HashSet::new();
+            let first = |ytm: &[Track]| together(&songs, ytm, ytm.len().min(5), name, Some(&none)).first().is_some_and(|s| right(s));
+            let led = |l: &[Track], plays: u16| first(&l.iter().map(|s| Track { plays: if plays == 0 { 0 } else { s.plays }, ..s.clone() }).collect::<Vec<_>>());
+            let (song, by_all) = (up(theirs, 870), others.iter().map(|s| up(s, if on(s) > 2 { 820 } else { 780 })));
+            let (far, near) = (covers.last().map(|s| up(s, 800)), covers.first().map(|s| up(s, 800)));
+            let l = [
+                std::iter::once(song.clone()).chain(by_all).collect::<Vec<_>>(), Vec::new(), far.into_iter().collect(), near.clone().into_iter().collect(),
+                near.iter().cloned().chain([song.clone()]).collect(), near.into_iter().chain([new.clone(), song]).collect(), vec![new],
+            ];
+            let ok = l.each_ref().map(|l| [led(l, 1), led(l, 0)]);
+            n += 1;
+            for (g, o) in good.iter_mut().zip(ok) {
+                (g[0], g[1]) = (g[0] + o[0] as usize, g[1] + o[1] as usize);
+            }
+            if !ok.iter().all(|o| o[0]) {
+                println!("{:?} {name} | {by} | Apple: {}", ok.map(|o| o[0]), exact.iter().take(6).map(|s| s.artist.as_str()).collect::<Vec<_>>().join(" ; "));
+            }
+        }
+        println!("{n} names, with plays and without | YouTube Music right {:?} | silent {:?} | only a far cover {:?} | only Apple's next cover {:?} | a cover, then the song {:?} | a cover, an upload, then the song {:?} | only a new upload {:?}", good[0], good[1], good[2], good[3], good[4], good[5], good[6]);
     }
 
     // another take of a song after the plain one, and YouTube Music's place found whatever order the credits are in (a real
@@ -1647,6 +1896,7 @@ mod tests {
         assert!(!known(q));
         MUSIC.lock().unwrap().insert(flat(q), (Instant::now(), Default::default()));
         assert!(!known(q));
+        assert_eq!((store_of("BD"), store_of("IN"), store_of("US")), ("US", "IN", "US"));
         let ask = apple_ask("zz known zz", ALL, stores()[0]);
         APPLES.lock().unwrap().insert(itunes_url("search", &ask), r#"{"results":[{"trackName":"here"}]}"#.into());
         assert!(known(q) && itunes_unless("search", &ask, &|| false).unwrap().len() == 1);

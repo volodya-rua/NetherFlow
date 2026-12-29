@@ -158,7 +158,7 @@ impl App {
             t.id.hash(&mut h);
         }
         for t in &all {
-            (self.saved.has(&t.id), crate::uploads::known_for(t, &[])).hash(&mut h);
+            (self.saved.has(&t.id), crate::uploads::known_for(t, &[]), crate::screen::is_bare(&t.id)).hash(&mut h);
         }
         if *v == View::Saved {
             self.saved_mb().hash(&mut h);
@@ -277,9 +277,10 @@ impl App {
     }
 }
 
-/// Up to four different covers of a list's songs, for its picture.
+/// Up to four different covers of a list's songs, for its picture: of its first twelve, as on the computer (covers4), those
+/// known not to be there left out (cover_file).
 pub(crate) fn faces(l: &[Track]) -> Value {
     let mut seen = std::collections::HashSet::new();
-    let a: Vec<String> = l.iter().filter(|t| (!t.art.is_empty() || !t.src.is_empty()) && seen.insert(if t.art.is_empty() { t.id.as_str() } else { t.art.as_str() })).take(4).map(art).collect();
+    let a: Vec<String> = l.iter().filter(|t| (!t.art.is_empty() || !t.src.is_empty()) && seen.insert(if t.art.is_empty() { t.id.as_str() } else { t.art.as_str() })).take(12).filter(|t| !crate::screen::is_bare(&t.id)).take(4).map(|t| art(t) + "\nface").collect();
     a.into()
 }

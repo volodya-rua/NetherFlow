@@ -11,11 +11,13 @@ go "click:120:40,look,about:privacy,look,aboutlink:licenses/NetherFlow-NOTICE.tx
     'about open https://www.youtube.com/t/terms' 'tab credits | text -' 'page None'
 grep -q "scroll [1-9][0-9]* | tab privacy | text -" "$T/log" || { echo "FAILED: About opened at Privacy isn't scrolled to it"; grep "   about" "$T/log"; exit 1; }
 # "Before you press play" (--agreement: as at a first start, a profile of its own): over everything, and a found song's
-# sound not asked for till it's agreed to — the agreement is there again at the next start
+# sound not asked for till it's agreed to, nor a picture — the agreement is there again at the next start
 NET="$NET0 --agreement --profile $T/pa"
 LYR='lrclib\.net|music\.163\.com|lyrics\.kugou\.com|raw\.githubusercontent\.com'
+PICS='mzstatic\.com|googleusercontent\.com|ytimg\.com'
 go "look,find:crystal,look,look,look,result:0,look,look,look" 4 'agreement up | box on | counted - | waiting true'
 ! grep -q "^stream " "$T/log" && ! grep -qE "/player|$LYR" "$T/net.log" || { echo "FAILED: a found song's sound or lyrics were asked for before the agreement"; cat "$T/net.log"; exit 1; }
+! grep -qE "$PICS" "$T/net.log" || { echo "FAILED, run $n: a picture was asked for before the agreement"; cat "$T/net.log"; exit 1; }
 # a live station's neither: its directory isn't told it plays, nor its host asked
 go "stations,look,look,look,showtop:0,look,look,showep:0,look,look,look" 6 'agreement up | box on | counted - | waiting true'
 ! grep -qE '/json/url/|/live/' "$T/net.log" || { echo "FAILED: a station was asked for before the agreement"; cat "$T/net.log"; exit 1; }
@@ -23,7 +25,11 @@ go "stations,look,look,look,showtop:0,look,look,showep:0,look,look,look" 6 'agre
 # start doesn't ask again
 go "look,find:crystal,look,look,look,result:0,look,look,countbox,agree,look,look,look,look,look,look" 6.5 'agreement up | box on' \
     'agreement agreed | box off | counted no | waiting false' 'stream Crystal Clear' 'lyrics Crystal Clear | word-synced lyrics'
+grep -qE "$PICS" "$T/net.log" || { echo "FAILED, run $n: the pictures weren't asked for once it was agreed to"; cat "$T/net.log"; exit 1; }
+# (the maker's Instagram over the app since it was agreed to, there again at a next start till it's gone on from; then not)
+go "look,insta,look" 2.3 'agreement agreed | box off | counted no | waiting false | insta up' '| insta -'
 go "look" 1.5 'agreement agreed | box off | counted no'
+! grep -q '| insta up' "$T/log" || { echo "FAILED, run $n: the maker's Instagram came again"; exit 1; }
 # newer terms: songs saved here play at a media key under their sheet, one after the other, and nobody's asked for a thing
 # meanwhile (GitHub, for the app's own new version, aside): not the next one's lyrics, a pasted list's links left, the artists
 # followed (30 s in), the music video behind Extreme lyrics, Autoplay's next — once they're agreed to, it all comes
@@ -54,6 +60,9 @@ NET="$NET0 --agreement --profile $T/pb"
 go "agree,look,look,look,look" 3 'about counted true' 'agreement agreed | box on | counted 1'
 posts=$(grep -c "^POST netherflow-relay.netherflow.workers.dev/c" "$T/net.log")
 [ "$posts" = 1 ] || { echo "FAILED: the count was sent $posts times, not once"; cat "$T/net.log"; exit 1; }
+# (its page opened only as Open Instagram is pressed; nothing's asked of Instagram for the panel itself)
+go "look,insta:open,look" 2.3 '| insta up' 'about open https://www.instagram.com/volodya.rua/' '| insta -'
+! grep -qi instagram "$T/net.log" || { echo "FAILED, run $n: Instagram was asked for something"; exit 1; }
 # Settings › Privacy: Count me once pressed twice — one count on its way, never two; pressed again once it's counted
 # (and at a next start): nothing sent
 NET="$NET0 --profile $T/pc"

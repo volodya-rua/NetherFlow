@@ -117,7 +117,7 @@ object Phone {
     fun tell(added: String = "") = aside.execute {
         val bt = c.getSystemService(AudioManager::class.java)?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.lastOrNull { kind(it) == "bt" }?.productName?.toString().orEmpty()
         val auto = try { c.contentResolver.query(CAR, arrayOf("CarConnectionState"), null, null, null)?.use { it.moveToNext() && it.getInt(0) != 0 } ?: false } catch (e: Exception) { false }
-        val s = JSONObject().put("auto", auto).put("bt", bt).put("alone", Settings.canDrawOverlays(c)).put("notes", c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()).put("added", added).toString()
+        val s = JSONObject().put("auto", auto).put("bt", bt).put("alone", Settings.canDrawOverlays(c)).put("notes", c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()).put("isle", Isle.way).put("vivo", Isle.vivo).put("added", added).toString()
         if (s != said || added.isNotEmpty()) { said = s; Core.nativeSend("route", s) }
     }
 
@@ -130,8 +130,10 @@ object Phone {
                 if (!(isRequestPinAppWidgetSupported && requestPinAppWidget(ComponentName(a, NowPlayingWidget::class.java), null, null))) Ui.toast = Toast("Hold your home screen, then Widgets › NetherFlow", "${System.nanoTime()}")
             }
             // (Update notifications turned on: Android asks once; said no to before, its own page for it)
-            "notes" -> { aside.execute { said = "" }; asked = System.nanoTime(); if (Build.VERSION.SDK_INT >= 33) a.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), NOTES) else notes(a) }
+            "notes" -> { aside.execute { said = "" }; asks = again(a); if (Build.VERSION.SDK_INT >= 33) a.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), NOTES) else notes(a) }
             "alone" -> open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, app), Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app))
+            // (vivo's own settings of its island, where the phone's owner lets an app in)
+            "isle" -> if (!open(Intent("vivo.settings.MUSIC_WIDGET_MIX_SETTINGS"))) Ui.toast = Toast("Hold the music card in Control centre, then its settings", "${System.nanoTime()}")
             "auto" -> {
                 val here = try { a.packageManager.getPackageInfo(AUTO, 0); true } catch (e: Exception) { false }
                 if (!here || !open(Intent(Intent.ACTION_APPLICATION_PREFERENCES).setPackage(AUTO), a.packageManager.getLaunchIntentForPackage(AUTO), Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", AUTO, null))))
@@ -141,10 +143,20 @@ object Phone {
     }
 
     const val NOTES = 7
-    private var asked = 0L
+    const val PLAYER = 8
+    private var asks = false // (said no to once, Android still shows its question)
+    private var once = false
+    /** The first song of a start: from Android 13 on an app's notifications stay off till it has asked, and some phones
+     *  hide the player with them. Said no to twice, Android asks no more; Settings › Player has the way back (own.rs). */
+    fun player(a: MainActivity) {
+        if (once || Core.tv || Build.VERSION.SDK_INT < 33 || !a.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
+        once = true
+        if (!a.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) a.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), PLAYER)
+    }
     private fun notes(a: MainActivity) = try { a.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, a.packageName)) } catch (e: Exception) { Log.w("NetherFlow", "notifications: $e") }
-    /** Android's answer; one that came at once was never asked: its page. */
-    fun answered(a: MainActivity, ok: Boolean) { if (!ok && System.nanoTime() - asked < 400_000_000) notes(a); tell() }
+    private fun again(a: MainActivity) = Build.VERSION.SDK_INT >= 33 && a.shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS)
+    /** Android's answer; a no it gave without asking (said no to twice): its page. */
+    fun answered(a: MainActivity, ok: Boolean, page: Boolean) { if (ok) PlaybackService.allowed(a) else if (page && !asks && !again(a)) notes(a); tell() }
 
     /** MobiVib: a kick of the song, as strong as it is — as music's, so the phone's own Media vibration has the last word. */
     fun kick(k: Float) {

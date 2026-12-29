@@ -1470,20 +1470,20 @@ impl Ui {
         let base = mx(sc, sc, cx - cx * sc, cy - cy * sc);
         rt.SetTransform(&base);
         // its shadow (0 4px 12px, 45% black), then the glow (the mood's colour, swelling with the bass)
-        let ring = |inflate: f32, dy: f32, c: D2D1_COLOR_F| {
+        let ring = |inflate: f32, up: f32, dy: f32, c: D2D1_COLOR_F| {
             br.SetColor(&c);
-            rt.FillRoundedRectangle(&rr(l.x0 - inflate, l.y0 + dy - inflate, l.w + 2. * inflate, l.h + 2. * inflate, rad + inflate), br);
+            rt.FillRoundedRectangle(&rr(l.x0 - inflate, l.y0 + dy - up, l.w + 2. * inflate, l.h + up + inflate, rad + inflate), br);
         };
         for i in (1..=6).rev() {
             let f = i as f32 / 6.;
-            ring(f * 9., 4., rgba(0., 0., 0., 0.075 * (1. - f).powf(1.3) * vis));
+            ring(f * 9., f * 9., 4., rgba(0., 0., 0., 0.075 * (1. - f).powf(1.3) * vis));
         }
         if s.glow && !self.moving {
             let kick = (self.lv[0] * 0.6 + self.lv[1] * 0.4).min(1.);
             let (reach, alpha) = (7. + kick * 9., 0.28 + kick * 0.47);
             for i in (1..=8).rev() {
                 let f = i as f32 / 8.;
-                ring(f * reach, 0., rgba(a[0], a[1], a[2], alpha * 0.16 * (1. - f).powf(1.6) * vis));
+                ring(f * reach, f * reach.min(TOP), 0., rgba(a[0], a[1], a[2], alpha * 0.16 * (1. - f).powf(1.6) * vis));
             }
         }
         // the island, and everything in it clipped to it: to its rounded shape (a layer) while it changes size or fades,

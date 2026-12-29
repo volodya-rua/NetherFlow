@@ -146,8 +146,8 @@ material in this repository keeps its own license and is not covered by it:
                                          to ONNX: MIT. Neither is in this repository
                                          or built into the program: it uses them from
                                          its ai folder
-  Voice pack (Windows, on request)       the Moonshine Tiny and Base models, by
-                                         Useful Sensors, Inc. (dba Moonshine AI), as
+  Voice pack (Windows and Linux,         the Moonshine Tiny and Base models, by
+    on request)                          Useful Sensors, Inc. (dba Moonshine AI), as
                                          converted to ONNX by onnx-community: MIT
                                          (Moonshine-MIT.txt)
   Lyrics timing (Windows, on request)    the Whisper base.en model, by OpenAI: MIT

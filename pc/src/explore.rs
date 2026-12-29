@@ -221,7 +221,7 @@ pub(crate) fn local_now() -> (i64, u32) {
 // (the web client's own words, for this country: its charts, its new music)
 fn context() -> Value {
     let mut c = search::web_music();
-    c["client"]["gl"] = json!(search::country());
+    c["client"]["gl"] = json!(search::region());
     c
 }
 
@@ -661,7 +661,7 @@ impl Job {
     fn run(self) -> Result<Data, String> {
         match self {
             Job::Explore => explore_from(&browse(json!({ "context": context(), "browseId": "FEmusic_explore" }))?),
-            Job::Charts => charts_from(&browse(json!({ "context": context(), "browseId": "FEmusic_charts", "formData": { "selectedValues": [search::country()] } }))?),
+            Job::Charts => charts_from(&browse(json!({ "context": context(), "browseId": "FEmusic_charts", "formData": { "selectedValues": [search::region()] } }))?),
             Job::Fresh(names) => Ok(Data::Fresh(fresh(&names, &iso(crate::epoch_ms() - 120 * DAY)))),
             Job::Mood(p) if mood_ok(&p) => mood_from(&browse(json!({ "context": context(), "browseId": "FEmusic_moods_and_genres_category", "params": p }))?),
             Job::Mood(_) => Err("not a mood".into()),
@@ -1547,7 +1547,7 @@ impl App {
 
     // a chart's group (the page's .x-group: smaller, quieter)
     fn x_group(&self, l: &mut L, th: &Th, words: &str) {
-        lbl(words, th.ink(0.6)).size(10.).paint(&l.pl, pos2(l.list.left(), l.y + 14. + 8.), Align2::LEFT_CENTER);
+        lbl(words, th.ink(0.6)).size(10.).paint(&l.pl, pos2(l.list.left() + 12., l.y + 14. + 8.), Align2::LEFT_CENTER);
         l.y += 14. + 16. + 2.;
     }
 
@@ -1656,7 +1656,7 @@ impl App {
                 self.explore.slid.insert(id.to_string(), (at + side).clamp(0., most));
             }
             let on = ctx.animate_bool_with_time_and_easing(egui::Id::unique((&key, "h")), hr.hovered(), crate::cursor::secs(0.2), crate::pages::ease);
-            pc.rect_filled(r, 10., fade(th.hair(), on));
+            crate::themes::look::band(&pc, &th, r, 10., on);
             let pic = Rect::from_min_size(r.min + vec2(8., 8.), vec2(pw, pw));
             match &card.pic {
                 Pic::Tile(ic, ring) => {
@@ -1712,8 +1712,10 @@ impl App {
                 let (at, r) = (r, r.translate(vec2(0., -on)));
                 let pl = ui::whole(&l.pl, at, r); // (lifted: whole, never cut at the list's top — ui.rs)
                 let col = m.color.unwrap_or(th.a);
-                mood_fill(&pl, r, col);
-                pl.rect_stroke(r, 10., Stroke::new(1., ui::mix(th.hair(), col, on)), StrokeKind::Inside);
+                if !crate::themes::look::piece(&pl, r, 10., fade(col, 0.45), on, 1.) {
+                    mood_fill(&pl, r, col);
+                    pl.rect_stroke(r, 10., Stroke::new(1., ui::mix(th.hair(), col, on)), StrokeKind::Inside);
+                }
                 pl.galley(pos2(r.left() + 19., r.top() + 17.), g, th.ink);
                 if hr.clicked() {
                     acts.push(crate::Act::Explore(Act::Go(Sub::Mood { params: m.params.clone(), title: m.title.clone() })));

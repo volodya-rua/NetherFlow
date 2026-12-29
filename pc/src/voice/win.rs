@@ -5,15 +5,14 @@
 // what's said is most likely one of them) and the app's commands, with plain dictation for anything else. Nothing's kept:
 // the sound goes to the recognizer, the words come back. `wav`: a recording in place of the mic (the tests', never the
 // app's: then never online).
-use super::{Msg, Say};
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use super::{mic, Msg, Say};
 use std::time::{Duration, Instant};
-use windows::core::{w, IUnknown, Interface, HSTRING, PCWSTR, PWSTR};
+use windows::core::{w, IUnknown, Interface, GUID, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::LPARAM;
+use windows::Win32::Media::Audio::WAVEFORMATEX;
 use windows::Win32::Media::Speech::*;
 use windows::Win32::System::Com::*;
-
-static TURN: AtomicU64 = AtomicU64::new(0); // (the listening now: a newer one, or a stop, ends it)
+use windows::Win32::UI::Shell::SHCreateMemStream;
 
 const CMDS: &[&str] = &[
     "next", "next song", "skip", "previous", "previous song", "go back", "pause", "stop", "play", "resume", "carry on", "louder", "quieter",
@@ -22,24 +21,26 @@ const CMDS: &[&str] = &[
 ];
 
 pub fn listen(id: u64, words: Vec<String>, wav: String, say: Say) {
-    let me = TURN.fetch_add(1, SeqCst) + 1;
+    let me = mic::begin();
     std::thread::spawn(move || {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
+        mic::dev::thread();
         // (online only where Windows' own setting allows it, and never for a test's recording)
         let (text, why) = (wav.is_empty() && online_allowed()).then(|| online(me, id, &say)).flatten().unwrap_or_else(|| {
-            if TURN.load(SeqCst) != me {
-                return nothing();
+            // (no recognizer here for any language: said before anyone speaks for nothing)
+            let Some(engine) = unsafe { recognizer() }.ok().flatten() else { return (String::new(), "language".into()) };
+            match mic::take(me, id, &wav, &say) {
+                Ok(pcm) => {
+                    say(Msg::Heard(id));
+                    unsafe { offline(&engine, &words, &pcm) }.unwrap_or_else(|e| {
+                        eprintln!("speech: {e}");
+                        nothing()
+                    })
+                }
+                Err(why) => (String::new(), why.into()),
             }
-            unsafe { offline(me, id, &words, &wav, &say) }.unwrap_or_else(|_| (String::new(), "no microphone".into()))
         });
         say(Msg::Done(id, text, why));
     });
-}
-
-pub fn stop() {
-    TURN.fetch_add(1, SeqCst);
 }
 
 fn nothing() -> (String, String) {
@@ -65,18 +66,31 @@ fn online(me: u64, id: u64, say: &Say) -> Option<(String, String)> {
         let t = sr.Timeouts()?;
         t.SetInitialSilenceTimeout(TimeSpan { Duration: 60_000_000 })?; // (6 s, in 100 ns)
         t.SetEndSilenceTimeout(TimeSpan { Duration: 12_000_000 })?;
+        if !mic::on(me) {
+            return Ok(Some((String::new(), "stopped".into()))); // (tapped again meanwhile: never begun)
+        }
         say(Msg::Listening(id));
         let op = sr.RecognizeAsync()?;
+        let mut off: Option<std::time::Instant> = None;
         while op.Status()?.0 == 0 {
-            // (Started: still listening)
-            if TURN.load(SeqCst) != me {
+            // (Started: still listening. Tapped again: the mic let go, what's been said so far worked out — 3 s for it at most)
+            if !mic::on(me) && off.is_none() {
+                let _ = sr.StopRecognitionAsync();
+                say(Msg::Heard(id));
+                off = Some(std::time::Instant::now());
+            }
+            if off.is_some_and(|t| t.elapsed() > Duration::from_secs(3)) {
                 let _ = op.Cancel();
-                return Ok(Some(nothing()));
+                return Ok(Some((String::new(), "stopped".into())));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         let r = op.join()?;
-        Ok((r.Status()? == SpeechRecognitionResultStatus::Success).then(|| (r.Text().map(|t| t.to_string()).unwrap_or_default(), String::new())))
+        let text = if r.Status()? == SpeechRecognitionResultStatus::Success { Some(r.Text().map(|t| t.to_string()).unwrap_or_default()) } else { None };
+        if off.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) {
+            return Ok(Some((String::new(), "stopped".into())));
+        }
+        Ok(text.map(|t| (t, String::new())))
     };
     go().ok().flatten()
 }
@@ -85,49 +99,45 @@ fn online(me: u64, id: u64, say: &Say) -> Option<(String, String)> {
 // without "play" before them), plain dictation for anything else. A near miss of a command that it turns down is heard
 // again as plain words — the same sound, kept for it (with them all at once it settles on the near miss: "what is the
 // weather like today" was "what song is this", turned down, and nothing)
-unsafe fn offline(me: u64, id: u64, words: &[String], wav: &str, say: &Say) -> windows::core::Result<(String, String)> {
-    let Some(engine) = recognizer()? else { return Ok((String::new(), "language".into())) };
-    let input: windows::core::Result<IUnknown> = if wav.is_empty() {
-        CoCreateInstance(&SpMMAudioIn, None, CLSCTX_ALL) // (the default microphone)
-    } else {
-        CoCreateInstance::<_, ISpStream>(&SpStream, None, CLSCTX_ALL).and_then(|s| {
-            s.BindToFile(&HSTRING::from(wav), SPFM_OPEN_READONLY, None, None, 0)?;
-            s.cast()
-        })
+unsafe fn offline(engine: &ISpObjectToken, words: &[String], pcm: &[f32]) -> windows::core::Result<(String, String)> {
+    // (the sentence as a recording: 16-bit, 16 kHz, one channel, half a second's quiet after it)
+    let b: Vec<u8> = pcm.iter().chain(&[0.; 8000]).flat_map(|v| ((v.clamp(-1., 1.) * 32767.) as i16).to_le_bytes()).collect();
+    let f = WAVEFORMATEX { wFormatTag: 1, nChannels: 1, nSamplesPerSec: 16000, nAvgBytesPerSec: 32000, nBlockAlign: 2, wBitsPerSample: 16, cbSize: 0 };
+    let sound = || -> windows::core::Result<IUnknown> {
+        let s: ISpStream = CoCreateInstance(&SpStream, None, CLSCTX_ALL)?;
+        s.SetBaseStream(SHCreateMemStream(Some(&b)).as_ref(), &WAVE, &f)?;
+        s.cast()
     };
-    let Ok(input) = input else { return Ok((String::new(), "no microphone".into())) };
-    Ok(match pass(me, id, &engine, &input, Some(words), say)? {
+    Ok(match pass(engine, &sound()?, Some(words))? {
         Heard::Words(v) => v,
-        Heard::Missed(sound) => match pass(me, id, &engine, &sound, None, say)? {
+        Heard::Missed => match pass(engine, &sound()?, None)? {
             Heard::Words(v) => v,
             _ => nothing(),
         },
         Heard::Nothing => nothing(),
     })
 }
+const WAVE: GUID = GUID::from_u128(0xc31adbae_527f_4ff5_a230_f62bb61ff70c); // (SPDFID_WaveFormatEx)
 
 enum Heard {
     Words((String, String)),
-    Missed(IUnknown), // (turned down: its sound, to be heard again as plain words)
+    Missed, // (turned down: to be heard again as plain words)
     Nothing,
 }
 
 // one go of the recognizer on a sound: with the commands and names (words), or (None) as plain words alone
-unsafe fn pass(me: u64, id: u64, engine: &ISpObjectToken, input: &IUnknown, words: Option<&[String]>, say: &Say) -> windows::core::Result<Heard> {
+unsafe fn pass(engine: &ISpObjectToken, input: &IUnknown, words: Option<&[String]>) -> windows::core::Result<Heard> {
     let reco: ISpRecognizer = CoCreateInstance(&SpInprocRecognizer, None, CLSCTX_ALL)?;
     reco.SetRecognizer(engine)?;
-    if reco.SetInput(input, true).is_err() {
-        return Ok(Heard::Words((String::new(), "no microphone".into())));
-    }
+    reco.SetInput(input, true)?;
     let ctx = reco.CreateRecoContext()?;
     ctx.SetNotifyWin32Event()?;
     let on = |e: SPEVENTENUM| 1u64 << e.0;
-    let want = (1u64 << 30) | (1u64 << 33) | on(SPEI_RECOGNITION) | on(SPEI_FALSE_RECOGNITION) | on(SPEI_END_SR_STREAM) | on(SPEI_SOUND_START); // (30, 33: SAPI's own check bits)
+    let want = (1u64 << 30) | (1u64 << 33) | on(SPEI_RECOGNITION) | on(SPEI_FALSE_RECOGNITION) | on(SPEI_END_SR_STREAM); // (30, 33: SAPI's own check bits)
     ctx.SetInterest(want, want)?;
     let _ = ctx.SetMaxAlternates(10);
     let mut grammars = Vec::new(); // (kept till the go's over)
     if let Some(words) = words {
-        ctx.SetAudioOptions(SPAO_RETAIN_AUDIO, std::ptr::null(), std::ptr::null())?;
         grammars.push(commands(&ctx, words)?);
     }
     let d = ctx.CreateGrammar(2)?;
@@ -140,13 +150,9 @@ unsafe fn pass(me: u64, id: u64, engine: &ISpObjectToken, input: &IUnknown, word
     let _ = reco.SetPropertyNum(w!("ResponseSpeed"), 1200); // (1.2 s of quiet: the sentence's end)
     let _ = reco.SetPropertyNum(w!("ComplexResponseSpeed"), 1200);
     reco.SetRecoState(SPRST_ACTIVE)?;
-    if words.is_some() {
-        say(Msg::Listening(id));
-    }
-    let (t0, mut talking) = (Instant::now(), false);
+    let t0 = Instant::now();
     loop {
-        // (6 s for someone to start talking, 12 in all)
-        if TURN.load(SeqCst) != me || t0.elapsed() > Duration::from_secs(if talking { 12 } else { 6 }) {
+        if t0.elapsed() > Duration::from_secs(12) {
             return Ok(Heard::Nothing);
         }
         let _ = ctx.WaitForNotifyEvent(100);
@@ -161,16 +167,11 @@ unsafe fn pass(me: u64, id: u64, engine: &ISpObjectToken, input: &IUnknown, word
                 if what == SPEI_RECOGNITION {
                     return Ok(Heard::Words(said(&r)));
                 }
-                return Ok(match (words.is_some(), r.GetAudio(0, 0)) {
-                    (true, Ok(sound)) => Heard::Missed(sound.cast()?),
-                    _ => Heard::Nothing,
-                });
+                return Ok(if words.is_some() { Heard::Missed } else { Heard::Nothing });
             }
             free(kind, e.lParam);
-            match what {
-                SPEI_SOUND_START => talking = true,
-                SPEI_FALSE_RECOGNITION | SPEI_END_SR_STREAM => return Ok(Heard::Nothing),
-                _ => {}
+            if what == SPEI_FALSE_RECOGNITION || what == SPEI_END_SR_STREAM {
+                return Ok(Heard::Nothing);
             }
         }
     }

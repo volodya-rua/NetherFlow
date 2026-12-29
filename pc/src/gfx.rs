@@ -9,12 +9,15 @@ use eframe::egui_wgpu::{self, wgpu};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-pub const MAX_PANES: usize = 64;
+pub const MAX_PANES: usize = 256;
 const OFF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+// (Glass's light: finer steps, for the darks it's lit up from — glass.wgsl)
+const LIT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
 
 pub(crate) use crate::programs::HEAD;
 use crate::programs::{more, TAIL, VIS};
 const POST: &str = include_str!("wgsl/post.wgsl");
+const GLASS: &str = include_str!("wgsl/glass.wgsl");
 const PHONE: &str = include_str!("wgsl/phone.wgsl");
 /// The Visualiser's looks (fs_v0 … in vis.wgsl), and how many bands of the music they're given.
 pub use crate::programs::{LOOKS, SCENES};
@@ -72,6 +75,12 @@ pub fn scene(name: &str) -> Option<usize> {
     NAMES.get_or_init(|| SCENES.iter().map(|s| s.0).chain(more().map(|s| s.0)).collect()).iter().position(|n| *n == name)
 }
 
+/// Glass's program (glass.wgsl, after what it reads of post.wgsl); the tests', as it is now (NETHERFLOW_WGSL).
+fn glass_now() -> String {
+    let now = std::env::var("NETHERFLOW_WGSL").ok().and_then(|d| std::fs::read_to_string(std::path::Path::new(&d).join("glass.wgsl")).ok());
+    format!("{HEAD}{POST}{}", now.as_deref().unwrap_or(GLASS))
+}
+
 fn name(k: usize) -> String {
     SCENES.iter().map(|s| s.0).chain(more().map(|s| s.0)).nth(k).unwrap_or_default().to_string()
 }
@@ -94,7 +103,7 @@ pub struct Globals {
     pub dither: f32,
     pub oct: f32,
     pub qf: f32,
-    pub light: f32, // (read by none since Glass was taken out, 14 Dec: kept, the numbers laid out as the shaders have them)
+    pub light: f32, // (the Cover background alone: how much of the sharp cover shows)
     pub calm: f32,
     pub grain: f32,
     pub gy: f32,
@@ -117,7 +126,7 @@ pub struct Globals {
     /// the folder tiles, the setup (Soul fits between them only there).
     pub win: f32,
     /// A phone's backdrop (phone.wgsl): 1 where the scene's own pass ends it, straight on the screen; how far it's toned
-    /// towards the page's colour (0 … 1); a number not read.
+    /// towards the page's colour (0 … 1). Glass (glass.wgsl): 1 over Extreme lyrics or a music video, eased.
     pub end: [f32; 3],
 }
 
@@ -130,6 +139,9 @@ pub struct Pane {
     pub rect: [f32; 4],
     pub prm: [f32; 4],
     pub tint: [f32; 4],
+    /// The four boxes nearest it that it runs into (place.rs, place_grounds): their rects (none: 0 wide); then how softly (px) it
+    /// runs into each of them, and they into one another (0-1 0-2 0-3 1-2, 1-3 2-3), and which of them are drawn before it (1 2 4 8).
+    pub near: [[f32; 4]; 7],
 }
 
 /// What's drawn over the backdrop and under the panels — the music video, Extreme lyrics (extreme/mv.rs, gpu.rs) —:
@@ -145,20 +157,31 @@ pub struct Under {
 
 /// A phone's frost (android.rs): while Kotlin has something frosted on screen — Settings › Frosted background, Frosted
 /// panels — the blurred copy (what a panel frosts: the backdrop and what's Under) read back each time it's made again,
-/// for Kotlin's panels to draw at their own place, glued to them as they move (Frost.kt).
-pub static FROST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// for Kotlin's panels to draw at their own place, glued to them as they move (Frost.kt). 0 nothing, 1 a panel or a plate,
+/// 2 a page's sheet alone (Glass: its soft picture is all that's asked for).
+pub static FROST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// … made from the screen's own picture as it's drawn (android.rs, where it can be read: frost_screen), not from the
 /// backdrop's (frost).
 pub static SCREEN_READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The Glass theme on a phone (screen.rs's draw), its panels drawn by Kotlin (Glass.kt): 1 Frost, 2 Clear, 3 Smoke, 0 off —
+/// they show the screen's picture clear at their edges and deep in their bodies, as the computer's do (frost_screen).
+pub static SHEET: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 /// (the blurred copy on its way to Kotlin: two buffers copied into in turn — each free 0, copied into 1, being read 2,
-/// read 3, failed 4 — with the page's tone it was made under; its size, a row's bytes as copied, the pixels handed over)
+/// read 3, failed 4 — with the page's tone it was made under; its size and that of Glass's softer one after it, 0 for one
+/// that isn't there; the pixels handed over)
 #[cfg_attr(not(target_os = "android"), allow(dead_code))] // (android.rs alone makes and reads it)
 struct Frost {
-    size: [u32; 2],
-    row: u32,
+    size: [[u32; 2]; 2],
     slots: Vec<(wgpu::Buffer, std::sync::Arc<std::sync::atomic::AtomicU8>, [f32; 4])>,
     px: Vec<u8>,
+}
+
+// (a row's bytes as copied)
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn row(w: u32) -> u32 {
+    (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
 }
 
 /// (from its prepare, each frame it's drawn: the panels' blurred copy made again, with it)
@@ -179,6 +202,44 @@ struct Frosting {
     r: crate::smooth::Redraw,
     first: bool,
     keep: bool,
+}
+
+/// The Glass theme on (themes/look.rs), where the graphics card draws: its panes drawn by glass.wgsl, each layer of them
+/// over its own sharp picture of what's under it (Frosting), as well as the soft one.
+pub static LENS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// … wanted, and its programs made (lens_ready): it's on with both (screen.rs, each frame) — till they are, and where a card
+/// can't make them, the app looks as without the theme.
+pub static LENS_WANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static LENS_THERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Three of Glass's programs, made on a thread of their own once it's on: none till they are, nor where a card can't make them.
+#[derive(Default)]
+struct Three {
+    made: Option<Option<[wgpu::RenderPipeline; 3]>>,
+    coming: Option<std::thread::JoinHandle<Option<[wgpu::RenderPipeline; 3]>>>,
+}
+
+impl Three {
+    // (`want`ed: begun, taken once they're made; whether a frame more is to come for them)
+    fn ready(&mut self, device: &wgpu::Device, want: bool, make: impl FnOnce(&wgpu::Device, &wgpu::ShaderModule) -> [wgpu::RenderPipeline; 3] + Send + 'static) -> bool {
+        if want && self.made.is_none() && self.coming.is_none() {
+            let device = device.clone();
+            self.coming = Some(std::thread::spawn(move || {
+                let all = || make(&device, &device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("glass"), source: wgpu::ShaderSource::Wgsl(glass_now().into()) }));
+                let made = crate::crash::caught(&device, all).map_err(|e| crate::crash::write(&format!("graphics error, Glass not made: {e}"))).ok();
+                save(&device);
+                made
+            }));
+        }
+        let more = self.coming.is_some();
+        if self.coming.as_ref().is_some_and(|j| j.is_finished()) {
+            self.made = self.coming.take().map(|j| j.join().ok().flatten());
+        }
+        more
+    }
+    fn get(&self) -> Option<&[wgpu::RenderPipeline; 3]> {
+        self.made.as_ref()?.as_ref()
+    }
 }
 
 impl egui_wgpu::CallbackTrait for Frosting {
@@ -202,7 +263,11 @@ impl egui_wgpu::CallbackTrait for Frosting {
         self.r.draw(&view, size, self.first.then_some(wgpu::Color::BLACK), device, queue, enc, res);
         if let Some(g) = res.get_mut::<Gfx>() {
             let from = g.src.as_ref().unwrap().2.clone();
-            g.soften(device, enc, g.made, small, &from);
+            g.soften(device, enc, g.made, small, &from, 0);
+            if LENS.load(Relaxed) {
+                g.deepen(device, enc, g.made, small);
+                g.light(device, enc, Some(g.made));
+            }
             g.softened();
         }
         Vec::new()
@@ -224,10 +289,11 @@ pub static VEIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(
 
 // (`s` without the dims in it: the screen darkened under a dialog — a see-through rect over the whole window —, left out
 // of the panels' frost, in groups too: a box over the dim frosts what's behind it as it is (the lead's word, 22 Dec: the
-// Gallery's frost went from 60 to 16 with the dim in it). The veil isn't one: VEIL)
+// Gallery's frost went from 60 to 16 with the dim in it) — but half of it for Glass: clear, it's seen in it. The veil
+// isn't one: VEIL)
 fn undimmed(s: &egui::Shape, win: egui::Rect, veil: u8) -> Option<egui::Shape> {
     match s {
-        egui::Shape::Rect(r) if (1..255).contains(&r.fill.a()) && r.fill != egui::Color32::from_black_alpha(veil) && r.blur_width == 0. && r.stroke.is_empty() && r.brush.is_none() && r.rect.expand(0.5).contains_rect(win) => None,
+        egui::Shape::Rect(r) if (1..255).contains(&r.fill.a()) && r.fill != egui::Color32::from_black_alpha(veil) && r.blur_width == 0. && r.stroke.is_empty() && r.brush.is_none() && r.rect.expand(0.5).contains_rect(win) => LENS.load(Relaxed).then(|| egui::Shape::rect_filled(r.rect, 0., r.fill.gamma_multiply(0.55))),
         egui::Shape::Vec(v) => Some(egui::Shape::Vec(v.iter().filter_map(|x| undimmed(x, win, veil)).collect())),
         s => Some(s.clone()),
     }
@@ -288,6 +354,16 @@ impl egui::Plugin for Frosted {
         out.shapes = shapes;
     }
 }
+
+/// When a place to pick a background was last open; none once what was made for it is let go (let_go).
+static PICKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// Whether it's been shut long enough for that.
+fn picked_long_ago() -> bool {
+    PICKED.lock().unwrap().is_some_and(|t| t.elapsed() >= *PICK_REST)
+}
+/// How long that is (the tests': NETHERFLOW_PICK_REST).
+static PICK_REST: std::sync::LazyLock<std::time::Duration> =
+    std::sync::LazyLock::new(|| std::time::Duration::from_secs(std::env::var("NETHERFLOW_PICK_REST").ok().and_then(|v| v.parse().ok()).unwrap_or(30)));
 
 /// A scene's program; that of its points, drawn over it, where it has any (vs_dots: Soul's dust, the Galaxy's stars)
 /// and how many (its POINTS); and whether it reads the tile of numbers its noise comes from (head.wgsl's gnoise), or — with
@@ -386,12 +462,22 @@ pub struct Gfx {
     // and the last frame's; the Gaussian's halfway picture, at their size
     target: wgpu::TextureFormat,
     gauss: [wgpu::RenderPipeline; 3],
+    phone: Three, // (a phone's Glass: its lights' programs — SHEET, glass.wgsl)
     src: Option<([u32; 2], wgpu::TextureView, wgpu::BindGroup)>,
     src_used: bool,
     copies: Vec<([u32; 2], wgpu::TextureView, wgpu::BindGroup)>,
     made: usize,
     last_made: usize,
-    half: Option<([u32; 2], wgpu::TextureView, wgpu::BindGroup)>,
+    half: [Option<([u32; 2], wgpu::TextureView, wgpu::BindGroup)>; 2], // (… and the deep one's)
+    // Glass (LENS): its programs, the panes' and its light's two (light); and what its panes read, a layer each: the light
+    // under them; the backdrop's own softened one is old (a panel's frost came before it was made: softened)
+    lens: Three,
+    stale: bool,
+    seen: Vec<Option<[wgpu::BindGroup; 2]>>, // (0 the backdrop's alone, then a layer each)
+    lights: Vec<Option<([u32; 2], [wgpu::TextureView; 2])>>, // (… the light it's made from, soft and deep)
+    back_lit: bool,                                          // (the backdrop's made this frame)
+    deep: Vec<([u32; 2], wgpu::TextureView, wgpu::BindGroup)>, // (… and deep: each layer's soft copy softened again — deepen)
+    mid: Vec<([u32; 2], wgpu::TextureView, wgpu::BindGroup)>, // (… and hardly soft: its small picture before it's softened)
     cells: Option<Cells>,
 }
 
@@ -413,6 +499,8 @@ struct Swap {
 /// graphics (android.rs); and the scene the last picture had, drawn straight on the screen (its place, from 1; 0: none).
 pub static TIMES: AtomicU32 = AtomicU32::new(1);
 pub static DREW: AtomicU32 = AtomicU32::new(0);
+/// How many scenes' programs are held (the tests' log).
+pub static HELD: AtomicU32 = AtomicU32::new(0);
 /// A background still to come (its program being made, or it melting in): a phone's core draws on till it's there (android.rs).
 pub static COMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -440,7 +528,7 @@ struct Targets {
     g_comp: wgpu::BindGroup,
 }
 
-const PANE_ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
+const PANE_ATTRS: [wgpu::VertexAttribute; 10] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4];
 
 // (scene k's program, made on a thread of its own)
 fn make(device: &wgpu::Device, pl: &wgpu::PipelineLayout, k: usize) -> std::thread::JoinHandle<Option<Made>> {
@@ -487,12 +575,28 @@ impl Cells {
     }
 }
 
+// (a scene's tables — "const PIC = array<u32, 176>(" — as the program's own, once: Linux's software graphics copied the whole
+// of one at each look into it, and took minutes over Tide's, the app standing still meanwhile. The same numbers)
+#[cfg(any(target_os = "linux", test))]
+fn one_table(src: &str) -> String {
+    let line = |l: &str| {
+        let (name, rest) = l.strip_prefix("const ")?.split_once(" = array<")?;
+        let (of, rest) = rest.split_once('(')?;
+        Some(format!("var<private> {name}: array<{of} = array<{of}({rest}"))
+    };
+    src.lines().map(|l| line(l).unwrap_or_else(|| l.to_string()) + "\n").collect()
+}
+
 // (scene k's program: how long it took, with the tests' frame costs — NETHERFLOW_PERF. None where the card couldn't make it)
 fn build(device: &wgpu::Device, pl: &wgpu::PipelineLayout, k: usize) -> Option<Made> {
     let at = std::time::Instant::now();
     let (name, mut src) = source(k);
     if k > 0 && BREAK.load(Relaxed) {
         src = src.replace("fn fs_bg(", "fn fs_broken(");
+    }
+    #[cfg(target_os = "linux")]
+    if device.adapter_info().device_type == wgpu::DeviceType::Cpu {
+        src = one_table(&src);
     }
     let (points, grain) = asks(&src);
     let of = |m: &[wgpu::ShaderModule]| {
@@ -806,10 +910,13 @@ impl Gfx {
         });
         let tile = screen.is_some().then(|| grain_tex(device));
         save(device);
-        Self { layout, pl, scenes: (0..SCENES.len() + more().count()).map(|_| None).collect(), bad, fell, making, owed: false, late: false, souls: None, figures: None, grain: None, came: 0., claimed, ahead: None, ctx, down, blur_h, blur_v, blit, plain, glass, globals, panes, sampler, t: None, used: 0, looks: None, vis_made: None, spec, feed: None, pic: None, pid: None, last: None, swap: None, mix, mixg, still, screen, straight: target == OFF, direct: None, kept: Globals::default(), blur_owed: false, under: Vec::new(), under_was: false, tile_owed: tile.is_some(), tile, frost: None, frost_was: false, fresh: false, tone: [0.; 4], target, gauss, src: None, src_used: false, copies: Vec::new(), made: 0, last_made: 0, half: None, cells: None }
+        Self { layout, pl, scenes: (0..SCENES.len() + more().count()).map(|_| None).collect(), bad, fell, making, owed: false, late: false, souls: None, figures: None, grain: None, came: 0., claimed, ahead: None, ctx, down, blur_h, blur_v, blit, plain, glass, globals, panes, sampler, t: None, used: 0, looks: None, vis_made: None, spec, feed: None, pic: None, pid: None, last: None, swap: None, mix, mixg, still, screen, straight: target == OFF, direct: None, kept: Globals::default(), blur_owed: false, under: Vec::new(), under_was: false, tile_owed: tile.is_some(), tile, frost: None, frost_was: false, fresh: false, tone: [0.; 4], target, gauss, phone: Three::default(), src: None, src_used: false, lens: Three::default(), stale: false, seen: Vec::new(), lights: Vec::new(), back_lit: false, deep: Vec::new(), mid: Vec::new(), copies: Vec::new(), made: 0, last_made: 0, half: [None, None], cells: None }
     }
 
     fn texture(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
+        Self::texture_of(device, w, h, OFF)
+    }
+    fn texture_of(device: &wgpu::Device, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::TextureView {
         device
             .create_texture(&wgpu::TextureDescriptor {
                 label: None,
@@ -817,7 +924,7 @@ impl Gfx {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: OFF,
+                format,
                 // (a phone's blurred copy is read back: frost)
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | if cfg!(target_os = "android") { wgpu::TextureUsages::COPY_SRC } else { wgpu::TextureUsages::empty() },
                 view_formats: &[],
@@ -1028,11 +1135,25 @@ impl Gfx {
         self.ahead = Some(std::sync::Mutex::new(rx));
     }
 
+    /// A place to pick a background shut a while: every program but the one on screen (`k`'s) let go, some 13 MB of a PC's
+    /// memory. The next time one opens they're made again as the first — from what the card's driver kept of them.
+    fn let_go(&mut self, k: usize) {
+        self.ahead = None; // (the thread still making them ends with the one it's on)
+        for j in (0..self.scenes.len()).filter(|j| *j != k && (*j > 0 || !self.bad[k])) {
+            self.scenes[j] = None;
+        }
+        if self.scenes.iter().flatten().all(|m| m.dots.is_none()) {
+            self.souls = None;
+        }
+        let taken = |j: usize| self.scenes[j].is_some() || self.making[j].is_some() || self.bad[j];
+        self.claimed = std::sync::Arc::new((0..self.scenes.len()).map(|j| taken(j).into()).collect());
+    }
+
     /// A phone's frost (FROST) where the screen's own picture can't be read (frost_screen, else), once the frame's all
     /// prepared — what's under the panels known (Under) —: the blurred copy made if it's owed, and a new one copied out to
     /// be read back (frost_out). Off: its buffers let go.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub fn frost(device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, res: &mut egui_wgpu::CallbackResources) {
+    pub fn frost(device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, res: &mut egui_wgpu::CallbackResources, ppp: f32) {
         let Some(g) = res.get_mut::<Gfx>() else { return };
         if !g.frosting() {
             return;
@@ -1040,65 +1161,98 @@ impl Gfx {
         if g.blur_owed {
             g.blur(enc);
         }
-        let Some((a, size)) = g.t.as_ref().map(|t| (t.a.clone(), t.size.map(|v| (v / 4).max(1)))) else { return };
         let tone = g.tone;
-        g.send(device, enc, &a, size, tone);
+        if let (true, Some(t)) = (SHEET.load(Relaxed) > 0, &g.t) {
+            let (a, size) = (t.a.clone(), t.size);
+            return Self::frost_screen(device, enc, res, &a, size, ppp, tone); // (Glass: its lights, from the backdrop alone)
+        }
+        let Some((a, size)) = g.t.as_ref().map(|t| (t.a.clone(), t.size.map(|v| (v / 4).max(1)))) else { return };
+        g.send(device, enc, [(a.clone(), size), (a, [0; 2])], tone);
     }
 
     /// A phone's frost from the screen's own picture, once the frame's drawn on it (android.rs: SCREEN_READ) — all Rust
     /// draws behind Kotlin's screens: the backdrop as it's toned, the lyrics and their looks, the music video, Extreme
     /// lyrics (the user's word, 22 Dec: the frost "only working for the background but not for the lyrics") —: made a
     /// quarter of its size and softened by the computer's true Gaussian (soften: never blocky), copied out to be read back
-    /// (frost_out) each frame it's drawn; the page's tone in it already.
+    /// (frost_out) each frame it's drawn. `ppp`: the picture's own pixels a point; `tone`: the page's, where it isn't in it
+    /// already (frost).
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub fn frost_screen(device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, res: &mut egui_wgpu::CallbackResources, screen: &wgpu::TextureView, size: [u32; 2]) {
+    pub fn frost_screen(device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, res: &mut egui_wgpu::CallbackResources, screen: &wgpu::TextureView, size: [u32; 2], ppp: f32, tone: [f32; 4]) {
         let Some(g) = res.get_mut::<Gfx>() else { return };
         if !g.frosting() {
             return;
         }
-        let (small, from) = (size.map(|v| (v / 4).max(1)), g.group(device, screen, screen));
-        g.soften(device, enc, 0, small, &from);
+        let from = g.group(device, screen, screen);
         g.fresh = true;
-        let c = g.copies[0].1.clone();
-        g.send(device, enc, &c, small, [0.; 4]);
+        let Some([rim, all, through]) = g.phone.get().filter(|_| SHEET.load(Relaxed) > 0).cloned() else {
+            let small = size.map(|v| (v / 4).max(1));
+            g.soften(device, enc, 0, small, &from, 0);
+            let a = g.copies[0].1.clone();
+            return g.send(device, enc, [(a.clone(), small), (a, [0; 2])], tone);
+        };
+        // (Glass (SHEET): the two pictures its panes there are painted with, their colours in them already (glass.wgsl): the
+        // light at their sides, and their body's — Clear's what's behind, as good as clear —; a page alone: its body's alone)
+        let points = size.map(|v| v as f32 / ppp);
+        let [clear, soft, deep] = [0.5, 0.37, 0.25].map(|k| [0, 1].map(|i| ((points[i] * k).round() as u32).clamp(1, size[i])));
+        g.soften(device, enc, 0, soft, &from, 0);
+        g.deepen(device, enc, 0, soft);
+        let see = SHEET.load(Relaxed) == 2;
+        let body = if see { clear } else { deep };
+        g.copy(device, 1, soft);
+        g.copy(device, 2, body);
+        if see {
+            g.copy(device, 3, clear);
+            pass(enc, &g.copies[3].1, &g.gauss[2], &from);
+        }
+        let by = |k: usize| g.group(device, &g.copies[k].1, &g.deep[0].1);
+        pass(enc, &g.copies[1].1, &rim, &by(0));
+        pass(enc, &g.copies[2].1, if see { &through } else { &all }, &by(if see { 3 } else { 0 }));
+        let [a, b] = [1, 2].map(|k| g.copies[k].1.clone());
+        g.send(device, enc, [(a, if FROST.load(Relaxed) == 2 { [0; 2] } else { soft }), (b, body)], tone);
     }
 
     // (a phone's frost wanted: else its buffers let go)
     fn frosting(&mut self) -> bool {
-        let on = FROST.load(Relaxed);
+        let on = FROST.load(Relaxed) > 0;
         if !on {
             self.frost = None;
         }
         on
     }
 
-    // (… `from`'s first `size` copied out to a buffer of its own, to be read back, when it's new — and the page's tone to go
-    // over it)
-    fn send(&mut self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, from: &wgpu::TextureView, size: [u32; 2], tone: [f32; 4]) {
+    // (… each of `from`'s first so many pixels copied out, one after the other, to a buffer of its own, to be read back, when
+    // it's new — and the page's tone to go over it)
+    fn send(&mut self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, from: [(wgpu::TextureView, [u32; 2]); 2], tone: [f32; 4]) {
+        let size = [from[0].1, from[1].1];
         if self.frost.as_ref().is_none_or(|f| f.size != size) {
-            let row = (size[0] * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-            let slot = || (device.create_buffer(&wgpu::BufferDescriptor { label: Some("frost"), size: (row * size[1]) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false }), Default::default(), [0.; 4]);
-            self.frost = Some(Frost { size, row, slots: vec![slot(), slot()], px: Vec::new() });
+            let all: u64 = size.iter().map(|s| (row(s[0]) * s[1]) as u64).sum();
+            let slot = || (device.create_buffer(&wgpu::BufferDescriptor { label: Some("frost"), size: all, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false }), Default::default(), [0.; 4]);
+            self.frost = Some(Frost { size, slots: vec![slot(), slot()], px: Vec::new() });
             self.fresh = true;
         }
         let Some(f) = self.frost.as_mut() else { return };
         // (both still on their way: this one at the next frame)
         let Some(s) = f.slots.iter_mut().find(|s| s.1.load(Relaxed) == 0).filter(|_| self.fresh) else { return };
         self.fresh = false;
-        enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: from.texture(), mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            wgpu::TexelCopyBufferInfo { buffer: &s.0, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(f.row), rows_per_image: Some(size[1]) } },
-            wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-        );
+        let mut at = 0;
+        for (t, [w, h]) in from.iter().filter(|f| f.1[0] > 0) {
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo { texture: t.texture(), mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyBufferInfo { buffer: &s.0, layout: wgpu::TexelCopyBufferLayout { offset: at, bytes_per_row: Some(row(*w)), rows_per_image: Some(*h) } },
+                wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 },
+            );
+            at += (row(*w) * h) as u64;
+        }
         s.1.store(1, Relaxed);
         s.2 = tone;
     }
 
     /// A phone's frost read back (frost), after the frame's handed over: each copy the card has finished given to `send`
-    /// (its size, its pixels as RGBA, the page's tone over it); true while one's still on its way, for a pass to come.
+    /// (their sizes, their pixels as RGBA, one after the other, the page's tone over them); true while one's still on its way,
+    /// for a pass to come.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub fn frost_out(device: &wgpu::Device, res: &mut egui_wgpu::CallbackResources, send: impl Fn([u32; 2], &mut Vec<u8>, [f32; 4])) -> bool { // (send may keep the pixels, leaving another picture's to be written over)
-        let Some(Frost { size, row, slots, px }) = res.get_mut::<Gfx>().and_then(|g| g.frost.as_mut()) else { return false };
+    pub fn frost_out(device: &wgpu::Device, res: &mut egui_wgpu::CallbackResources, send: impl Fn([[u32; 2]; 2], &mut Vec<u8>, [f32; 4])) -> bool { // (send may keep the pixels, leaving another picture's to be written over)
+        let Some(Frost { size, slots, px }) = res.get_mut::<Gfx>().and_then(|g| g.frost.as_mut()) else { return false };
         for s in slots.iter() {
             if s.1.compare_exchange(1, 2, Relaxed, Relaxed).is_ok() {
                 let st = s.1.clone();
@@ -1106,16 +1260,19 @@ impl Gfx {
             }
         }
         let _ = device.poll(wgpu::PollType::Poll);
-        let (w, h, row) = (size[0] as usize * 4, size[1] as usize, *row as usize);
         let mut owed = false;
         for s in slots.iter() {
             match s.1.load(Relaxed) {
                 2 => owed = true,
                 3 => {
                     let read = s.0.slice(..).get_mapped_range().map(|m| {
-                        px.resize(w * h, 0);
-                        for y in 0..h {
-                            px[y * w..(y + 1) * w].copy_from_slice(&m[y * row..y * row + w]);
+                        px.clear();
+                        let mut at = 0;
+                        for [w, h] in *size {
+                            for _ in 0..h {
+                                px.extend_from_slice(&m[at..at + w as usize * 4]);
+                                at += row(w) as usize;
+                            }
                         }
                     });
                     s.0.unmap();
@@ -1142,7 +1299,7 @@ impl Gfx {
     // (the backdrop's quarter-size copy, what's over it and under the panels drawn over that (Under), softened: what a
     // panel frosts)
     fn blur(&mut self, enc: &mut wgpu::CommandEncoder) {
-        self.blur_owed = false;
+        (self.blur_owed, self.stale) = (false, false);
         let Some(t) = &self.t else { return };
         pass(enc, &t.a, &self.down, &t.g_down);
         self.under_was = !self.under.is_empty();
@@ -1173,33 +1330,95 @@ impl Gfx {
 
     // (the panels' frost, once what's under a layer of them is drawn into the window's own picture (src: Frosting) — a
     // phone's, once the frame's on the screen (frost_screen) —: what `from` reads made `size` into copy `k` — that
-    // layer's, kept till the frame's drawn — and softened by a true Gaussian)
-    fn soften(&mut self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, k: usize, size: [u32; 2], from: &wgpu::BindGroup) {
-        let mk = |g: &Self| {
-            let a = Self::texture(device, size[0], size[1]);
-            (size, a.clone(), g.group(device, &a, &a))
-        };
-        if self.copies.get(k).is_none_or(|c| c.0 != size) {
-            let c = mk(self);
+    // layer's, kept till the frame's drawn — and softened by a true Gaussian; `i`: which halfway picture (1: deepen's))
+    fn soften(&mut self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, k: usize, size: [u32; 2], from: &wgpu::BindGroup, i: usize) {
+        self.copy(device, k, size);
+        if self.half[i].as_ref().is_none_or(|c| c.0 != size) {
+            self.half[i] = Some(self.sized(device, size));
+        }
+        if i == 0 && LENS.load(Relaxed) {
+            std::mem::swap(&mut self.copies, &mut self.mid);
+            self.copy(device, k, size);
+            std::mem::swap(&mut self.copies, &mut self.mid);
+        }
+        let ([h, v, shrink], Some(half), c) = (&self.gauss, &self.half[i], &self.copies[k]) else { return };
+        // (Glass sees it before it's softened too, for its edges: kept)
+        let small = if i == 0 && LENS.load(Relaxed) { &self.mid[k] } else { c };
+        pass(enc, &small.1, shrink, from);
+        pass(enc, &half.1, h, &small.2);
+        pass(enc, &c.1, v, &half.2);
+    }
+
+    // (a picture of that size, and what reads it; copy `k` made anew where it isn't of it)
+    fn sized(&self, device: &wgpu::Device, size: [u32; 2]) -> ([u32; 2], wgpu::TextureView, wgpu::BindGroup) {
+        let a = Self::texture(device, size[0], size[1]);
+        (size, a.clone(), self.group(device, &a, &a))
+    }
+    fn copy(&mut self, device: &wgpu::Device, k: usize, size: [u32; 2]) {
+        while self.copies.len() <= k || self.copies[k].0 != size {
+            let c = self.sized(device, size);
             match self.copies.get_mut(k) {
                 Some(x) => *x = c,
                 None => self.copies.push(c),
             }
         }
-        if self.half.as_ref().is_none_or(|c| c.0 != size) {
-            self.half = Some(mk(self));
-        }
-        let ([h, v, shrink], Some(half), c) = (&self.gauss, &self.half, &self.copies[k]) else { return };
-        pass(enc, &c.1, shrink, from);
-        pass(enc, &half.1, h, &c.2);
-        pass(enc, &c.1, v, &half.2);
+    }
+
+    // (… and that layer's soft copy made smaller and softened once more, 36 px of the window's in all: what's left of a
+    // thing's light well behind a frosted pane, no edge of it seen — Glass's body, glass.wgsl's td)
+    fn deepen(&mut self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, k: usize, size: [u32; 2]) {
+        let from = self.copies[k].2.clone();
+        std::mem::swap(&mut self.copies, &mut self.deep);
+        self.soften(device, enc, k, size.map(|v| (v * 2 / 7).max(1)), &from, 1);
+        std::mem::swap(&mut self.copies, &mut self.deep);
+    }
+
+    // (Glass's light behind layer `k` — none: the backdrop's alone —, soft and deep: glass.wgsl's fs_near and fs_far, once a
+    // frame, so its panes read each once or twice)
+    fn light(&mut self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, k: Option<usize>) {
+        let (Some([_, near, far]), Some(t)) = (self.lens.get().cloned(), &self.t) else { return };
+        let back = || (t.a.clone(), self.group(device, &t.a, &t.a));
+        let (soft, deep, mid, size) = match k {
+            Some(k) => (self.copies[k].1.clone(), self.deep[k].2.clone(), self.mid[k].1.clone(), self.copies[k].0),
+            None => (back().0, back().1, back().0, t.size.map(|v| (v / 4).max(1))),
+        };
+        let from = self.group(device, &soft, &soft);
+        let i = k.map_or(0, |k| k + 1);
+        self.lights.resize_with(self.lights.len().max(i + 1), || None);
+        self.seen.resize_with(self.seen.len().max(i + 1), || None);
+        let l = self.lights[i].take().filter(|l| l.0 == size).unwrap_or_else(|| (size, [(); 2].map(|_| Self::texture_of(device, size[0], size[1], LIT))));
+        pass(enc, &l.1[0], &near, &from);
+        pass(enc, &l.1[1], &far, &deep);
+        self.seen[i] = Some([self.group(device, &l.1[0], &soft), self.group(device, &l.1[1], &mid)]);
+        self.lights[i] = Some(l);
+    }
+    // (what layer `k`'s panes read; none made: the backdrop's own)
+    fn lit(&self, k: u32) -> Option<&[wgpu::BindGroup; 2]> {
+        self.seen.get(k.checked_add(1)? as usize)?.as_ref()
     }
 
     // (a layer's frost made — or, the letters' atlas made anew, the frame before's kept: Frosting)
     fn softened(&mut self) {
         self.made += 1;
-        self.blur_owed = false; // (made, with what's under: the old one isn't — blur)
+        self.stale |= std::mem::take(&mut self.blur_owed); // (made, with what's under: the old one isn't — blur)
         self.under.clear();
+    }
+
+    // (Glass's programs: begun once it's on, or could be picked — then a pick is glass at once —; a phone's own: frost_screen)
+    fn lens_ready(&mut self, device: &wgpu::Device, pick: bool) {
+        let (target, one, two) = (self.target, self.pl.clone(), self.layout.clone());
+        let more = if crate::settings::phone_card() {
+            self.phone.ready(device, SHEET.load(Relaxed) > 0, move |d, m| ["fs_rim", "fs_body", "fs_clear"].map(|fs| pipe(d, &one, m, "vs_full", fs, OFF, false)))
+        } else {
+            self.lens.ready(device, LENS_WANT.load(Relaxed) || pick, move |d, m| {
+                let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("glass"), bind_group_layouts: &[Some(&two); 2], immediate_size: 0 });
+                [pipe(d, &pl, m, "vs_lens", "fs_lens", target, true), pipe(d, &one, m, "vs_full", "fs_near", LIT, false), pipe(d, &one, m, "vs_full", "fs_far", LIT, false)]
+            })
+        };
+        if more {
+            self.ctx.request_repaint();
+        }
+        LENS_THERE.store(self.lens.get().is_some(), Relaxed);
     }
 
     // (the textures follow the window's size, the backdrop's its own)
@@ -1449,7 +1668,7 @@ impl Layer {
         if backdrop.as_ref().is_some_and(|b| b.draw) {
             crate::perf::moved(); // (the card's clock read for this frame: perf.rs, the Background quality's own pick)
         }
-        crate::layout::panes(|| panes.iter().filter(|p| p.prm[3] == 2. && p.tint[3] >= 0.6).map(|p| p.rect).collect()); // (the tests' layout sweep: what a panel covers — layout.rs)
+        crate::layout::panes(|| panes.iter().filter(|p| p.prm[3] == 2. && p.tint[3] >= 0.6 && p.prm[1] < 4.).map(|p| p.rect).collect()); // (the tests' layout sweep: what a panel covers — layout.rs)
         Self { backdrop, panes, at: AtomicU32::new(0), copy: AtomicU32::new(u32::MAX) }
     }
     pub fn callback(self, rect: egui::Rect) -> egui::PaintCallback {
@@ -1457,10 +1676,11 @@ impl Layer {
         // they cover and their corners: smooth.rs)
         let r = self.panes.iter().map(|p| egui::Rect::from_min_size(egui::pos2(p.rect[0], p.rect[1]), egui::vec2(p.rect[2], p.rect[3]))).reduce(egui::Rect::union);
         let rad = self.panes.iter().max_by(|a, b| (a.rect[2] * a.rect[3]).total_cmp(&(b.rect[2] * b.rect[3]))).map(|p| p.prm[0]); // (the biggest's)
-        let panes = r.zip(rad).filter(|_| self.backdrop.is_none()).map(|(r, rad)| ([r.min.x, r.min.y, r.width(), r.height()], rad));
+        let panes = r.zip(rad).filter(|_| self.backdrop.is_none() && self.panes.iter().any(|p| p.prm[1] < 4.)).map(|(r, rad)| ([r.min.x, r.min.y, r.width(), r.height()], rad));
         // (what it draws as a number — the same picture, the same number: Windows' own frame draws nothing again while
-        // nothing changes, frame.rs. None for a backdrop drawn afresh — it moves, or its colours do —, the Visualiser)
-        let look = self.backdrop.as_ref().is_none_or(|b| !b.draw && b.vis.is_none()).then(|| {
+        // nothing changes, frame.rs. None for a backdrop drawn afresh — it moves, or its colours do —, the Visualiser, and once
+        // for what's to be let go: let_go)
+        let look = self.backdrop.as_ref().is_none_or(|b| !b.draw && b.vis.is_none() && !picked_long_ago()).then(|| {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             bytemuck::cast_slice::<Pane, u8>(&self.panes).hash(&mut h);
             if let Some(b) = &self.backdrop {
@@ -1482,9 +1702,24 @@ impl egui_wgpu::CallbackTrait for Layer {
             gfx.used = 0;
             gfx.under.clear(); // (this frame's come after it: Under)
             gfx.last_made = std::mem::take(&mut gfx.made); // (the panels' frost: this frame's copies come after it — Frosting)
+            let lit = std::mem::take(&mut gfx.back_lit);
             if !std::mem::take(&mut gfx.src_used) {
                 gfx.src = None; // (nothing frosted last frame: the window's own picture let go till something is)
+                if !lit {
+                    gfx.seen.clear();
+                    gfx.lights.clear();
+                }
             }
+            if !LENS.load(Relaxed) {
+                gfx.seen.clear(); // (the theme's card alone is glass then, over the backdrop; the rest of what Glass keeps let go)
+                gfx.lights.truncate(1);
+                gfx.mid.clear();
+                if SHEET.load(Relaxed) == 0 {
+                    gfx.deep.clear();
+                    gfx.half[1] = None;
+                }
+            }
+            gfx.lens_ready(device, b.pick);
             if std::mem::take(&mut gfx.under_was) {
                 gfx.blur_owed = true; // (what was over the backdrop may be gone: frosted again, without it)
             }
@@ -1504,6 +1739,13 @@ impl egui_wgpu::CallbackTrait for Layer {
             if b.pick && !cfg!(target_os = "android") {
                 gfx.warm_all(device); // (a pick then melts in on its next frame: f5a5937)
             }
+            if b.pick {
+                *PICKED.lock().unwrap() = Some(std::time::Instant::now());
+            } else if picked_long_ago() && gfx.last == Some(b.scene) && gfx.swap.is_none() && !gfx.owed && (gfx.scene(device, b.scene, false).is_some() || gfx.bad[b.scene] && gfx.bad[0]) {
+                *PICKED.lock().unwrap() = None;
+                gfx.let_go(b.scene);
+            }
+            HELD.store(gfx.scenes.iter().flatten().count() as u32, Relaxed);
             let [w, h] = sd.size_in_pixels;
             // (the quality's share of the window, no more pixels than its cap — but a background never fewer than the window's
             // own: a smaller copy stretched over it was blurred on a big, sharp or scaled screen, and at Balanced and Low —
@@ -1560,7 +1802,7 @@ impl egui_wgpu::CallbackTrait for Layer {
             gl.res = [w as f32, h as f32];
             gl.bres = [bsize[0] as f32, bsize[1] as f32];
             // (a phone's frost come on: its blurred copy made at once, whatever was made before)
-            let frost = FROST.load(Relaxed);
+            let frost = FROST.load(Relaxed) > 0;
             if frost && !gfx.frost_was {
                 gfx.blur_owed = true;
             }
@@ -1618,7 +1860,7 @@ impl egui_wgpu::CallbackTrait for Layer {
                         if straight {
                             (gfx.direct, gfx.kept) = (Some((i, pic)), gl); // (in the screen's own pass: paint, below)
                             DREW.store(i as u32 + 1, Relaxed);
-                            queue.write_buffer(&gfx.globals, 0, bytemuck::bytes_of(&Globals { end: [1., gl.end[1], 0.], ..gl }));
+                            queue.write_buffer(&gfx.globals, 0, bytemuck::bytes_of(&Globals { end: [1., gl.end[1], gl.end[2]], ..gl }));
                         }
                         gfx.warm_vis(device); // (the Visualiser's programs, begun now the start's own is made)
                         if let Some(s) = gfx.swap.as_mut() {
@@ -1651,13 +1893,19 @@ impl egui_wgpu::CallbackTrait for Layer {
                     gfx.blur_owed = true; // (made for the first panel to frost, once what's under it is drawn too: Under)
                 }
             }
-            COMING.store(now != b.scene || gfx.owed || gfx.swap.is_some(), Relaxed);
+            COMING.store(now != b.scene || gfx.owed || gfx.swap.is_some() || gfx.phone.coming.is_some(), Relaxed);
         }
         let n = self.panes.len().min(MAX_PANES - gfx.used as usize);
         self.at.store(gfx.used, Relaxed);
         self.copy.store(gfx.made.checked_sub(1).map_or(u32::MAX, |k| k as u32), Relaxed);
         if n > 0 && gfx.blur_owed {
             gfx.blur(enc); // (only for a panel to frost, the first of the frame: then what's under it is known — Under)
+        }
+        if n > 0 && self.panes[0].prm[1] >= 3. && gfx.lit(self.copy.load(Relaxed)).is_none() && !std::mem::replace(&mut gfx.back_lit, true) {
+            if gfx.stale {
+                gfx.blur(enc);
+            }
+            gfx.light(device, enc, None); // (glass over no panel, or the theme's card: over the backdrop's own light)
         }
         if n > 0 {
             queue.write_buffer(&gfx.panes, gfx.used as u64 * std::mem::size_of::<Pane>() as u64, bytemuck::cast_slice(&self.panes[..n]));
@@ -1685,8 +1933,21 @@ impl egui_wgpu::CallbackTrait for Layer {
         let at = self.at.load(Relaxed);
         let n = (self.panes.len() as u32).min(MAX_PANES as u32 - at);
         if n > 0 {
-            rp.set_bind_group(0, gfx.copies.get(self.copy.load(Relaxed) as usize).map_or(&t.g_comp, |c| &c.2), &[]);
-            rp.set_pipeline(&gfx.glass);
+            let k = self.copy.load(Relaxed) as usize;
+            let of = self.panes[0].prm[1]; // (3 and over: Glass's — glass.wgsl; 4 and 5, a button's and a dome, drawn by it alone)
+            match gfx.lens.get().filter(|_| of >= 3.) {
+                Some([lens, ..]) => {
+                    let Some(seen) = gfx.lit(k as u32).or_else(|| gfx.seen.first()?.as_ref()) else { return };
+                    rp.set_bind_group(0, &seen[0], &[]);
+                    rp.set_bind_group(1, &seen[1], &[]);
+                    rp.set_pipeline(lens);
+                }
+                None if (4. ..6.).contains(&of) => return,
+                None => {
+                    rp.set_bind_group(0, gfx.copies.get(k).map_or(&t.g_comp, |c| &c.2), &[]);
+                    rp.set_pipeline(&gfx.glass);
+                }
+            }
             rp.set_vertex_buffer(0, gfx.panes.slice(..));
             rp.draw(0..6, at..at + n);
         }
@@ -1788,6 +2049,10 @@ mod tests {
         for k in 0..n {
             let (name, src) = source(k);
             sound(name, &src);
+            let one = one_table(&src);
+            assert!(!one.contains("\nconst PIC = array<"), "{name}: its table, once");
+            assert!(name != "Tide" || one.contains("\nvar<private> PIC: array<u32, 176> = array<u32, 176>(\n"));
+            sound(name, &one);
             assert_eq!(scene(name), Some(k), "{name}: no name twice");
             let (points, grain) = asks(&src);
             assert_eq!(points.is_some(), src.contains("fn vs_dots("), "{name}: points, and how many");
@@ -1804,6 +2069,7 @@ mod tests {
         assert!([0, 2].iter().all(|&x| (i.get_pixel(x, 1440)[0] as i32 - 128).abs() < 12));
         sound("the Visualiser", &format!("{HEAD}{VIS}"));
         sound("the panes", &format!("{HEAD}{POST}")); // (made as the app starts: a fault there would stop it)
+        sound("Glass", &glass_now());
         sound("a phone's", &(tiled(HEAD) + PHONE));
         assert!(TAIL.contains("return vec4f(col, 1.);"), "where a phone's ends: source");
     }

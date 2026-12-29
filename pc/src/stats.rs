@@ -719,11 +719,9 @@ impl App {
             } else {
                 let hr = ui::hit(ui, &id, r, words);
                 if kind == 0 {
-                    p.rect_filled(r, 999., th.a);
-                    lbl(words, th.bg).w(500.).paint(&p, pos2(r.left() + 20., r.center().y), Align2::LEFT_CENTER);
+                    lbl(words, crate::themes::look::pill(&p, &th, r)).w(500.).paint(&p, pos2(r.left() + 20., r.center().y), Align2::LEFT_CENTER);
                 } else {
-                    p.rect_stroke(r, 999., Stroke::new(1., th.a), StrokeKind::Inside);
-                    lbl(words, th.a).w(500.).paint(&p, pos2(r.left() + 14., r.center().y), Align2::LEFT_CENTER);
+                    lbl(words, crate::themes::look::ghost(&p, &th, r)).w(500.).paint(&p, pos2(r.left() + 14., r.center().y), Align2::LEFT_CENTER);
                 }
                 hr
             };
@@ -767,8 +765,10 @@ impl App {
             y += 8.;
             for (i, (n, l)) in nums.iter().enumerate() {
                 let r = Rect::from_min_size(pos2(left + (i % cols) as f32 * (bw + 10.), y + (i / cols) as f32 * (bh + 10.)), vec2(bw, bh));
-                pl.rect_filled(r, 14., fade(th.a, 0.09));
-                pl.rect_stroke(r, 14., Stroke::new(1., th.hair()), StrokeKind::Inside);
+                if !crate::themes::look::piece(&pl, r, 14., fade(th.a, 0.09), 0., 1.) {
+                    pl.rect_filled(r, 14., fade(th.a, 0.09));
+                    pl.rect_stroke(r, 14., Stroke::new(1., th.hair()), StrokeKind::Inside);
+                }
                 txt(n, nf, Fam::Poster, th.ink).paint(&pl, pos2(r.left() + 15., r.top() + 15. + nf * 0.5), Align2::LEFT_CENTER);
                 lbl(unit(n, l), th.ink(0.6)).size(10.).paint(&pl, pos2(r.left() + 15., r.top() + 15. + nf + 8.8), Align2::LEFT_CENTER);
             }

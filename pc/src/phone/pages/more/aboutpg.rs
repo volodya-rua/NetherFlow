@@ -51,6 +51,22 @@ impl App {
         Some(json!({ "key": "agree", "t": say("h2"), "s": say("div"), "must": true, "blocks": b }))
     }
 
+    /// … and after it, once: the maker's Instagram (about.rs: insta_over). A TV has no browser of its own: its address alone.
+    pub(in crate::phone) fn insta_sheet(&mut self) -> Option<Value> {
+        if !self.insta_due() {
+            return None;
+        }
+        let act = |a: &mut App, open| a.tap(Act::About(AAct::Insta(open)));
+        let mut b = vec![json!({ "k": "me", "t": about::INSTA_NAME, "art": "\npfp:" }), text(about::INSTA_SAY, "body")];
+        if crate::phone::tv() {
+            b.push(text(&format!("instagram.com/{}", about::INSTA_NAME), "body"));
+            b.push(btns(vec![json!({ "t": "Continue", "main": true, "do": act(self, false) })]));
+        } else {
+            b.push(btns(vec![json!({ "t": "Open Instagram", "main": true, "do": act(self, true) }), link("Continue", act(self, false))]));
+        }
+        Some(json!({ "key": "insta", "t": "Instagram", "s": "For further updates", "blocks": b }))
+    }
+
     pub(super) fn about_phone(&mut self) -> Value {
         let _k = crate::q::AsIs::new();
         let (tab, text_i) = (self.about.tab.clone(), self.about.text);

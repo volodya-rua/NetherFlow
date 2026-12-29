@@ -58,7 +58,12 @@ impl App {
             b.push(json!({ "k": "hero", "t": c.title, "s": c.artist, "art": art(c), "round": false }));
         }
         let line = self.lyrics_line();
-        if !line.is_empty() {
+        if let Some((said, hint)) = self.voice_phone().0 {
+            b.push(text(&said, "big")); // (what voice control hears, in the lyrics' place)
+            if !hint.is_empty() {
+                b.push(text(&hint, "note"));
+            }
+        } else if !line.is_empty() {
             b.push(text(&line, "big"));
         }
         if d > 0. {
@@ -75,7 +80,7 @@ impl App {
             small.push(btn(if liked { "Liked" } else { "Like" }, if liked { "HEART_ON" } else { "HEART" }, self.tap(Act::Like)));
         }
         if !crate::phone::DEAF.load(std::sync::atomic::Ordering::Relaxed) {
-            small.push(btn("Speak", "MIC", self.tap(Act::Voice(crate::voice::Act::Mic))));
+            small.push(btn(if self.voice_busy() { "Stop" } else { "Speak" }, "MIC", self.tap(Act::Voice(crate::voice::Act::Mic))));
         }
         small.push(btn(&format!("Forward {jump} s"), "NEXT", self.tap(Act::Skip(jump as f64))));
         b.push(btns(small));

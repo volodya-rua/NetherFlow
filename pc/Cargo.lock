@@ -1882,7 +1882,7 @@ dependencies = [
 
 [[package]]
 name = "netherflow"
-version = "1.6.10"
+version = "1.6.11"
 dependencies = [
  "base64",
  "brotli-decompressor",

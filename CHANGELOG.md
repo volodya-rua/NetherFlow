@@ -2,6 +2,59 @@
 
 What changed in each NetherFlow release. The builds are on the [releases page](https://github.com/volodya-rua/NetherFlow/releases).
 
+## 1.6.11: A Glass theme, new panels to pick, and the song you meant
+
+- **Glass, a new theme:** panels, bars and buttons turn to frosted glass over your own background, in the colours behind
+  them. Your background, mood and fonts stay as you picked them. It's in the mood menu with the other themes, as Frost,
+  Clear or Smoke. On a computer, if you bring your 1.6.5 settings over and Glass was your pick, this one shows in its
+  place. A computer without a graphics card keeps the plain look until you turn Background quality On
+- **New panels to pick:** Settings has a choice called Panels. Experimental turns the queue, Settings, the mood menu, the
+  sound and the other panels into full pages, each with its subject in letters as large as the page. Classic is the look
+  they've always had, and the one NetherFlow starts with. Small windows and TVs keep Classic
+- **Box buttons:** Settings has a choice called Button shape. Box gives the buttons smooth, rounded corners. Capsule, with
+  its round ends, is the one NetherFlow starts with. Some themes have buttons of their own and keep them
+- **The words round the play button:** Play button words, in Settings, turns them off. The button then keeps its size under
+  the pointer too
+- **Where a song plays from:** a small tag on the player says where the sound comes from (YouTube, your own file, a saved
+  song, Audius, a podcast, a radio station) and what it is, for example Opus 141 or FLAC 24/96. On phones it's under the
+  time. Quality tag, in Settings, turns it off
+- **Double tap, on phones:** two quick taps on the song's page skipped ten seconds, or paused it. They now do that only
+  with Double tap, in Settings, turned on
+- **Boxes that fit** (Frosted background): the boxes behind the player's controls are sized to what's in them, and follow the
+  parts you move, size or hide in Layout. Two that come near each other run into one, and part again
+- **Lyrics that keep their lines:** on phones, the line being sung keeps its line breaks while the controls hide or come
+  back. The next line uses the room there is
+- **The song in your phone's island:** on vivo and iQOO phones sold outside China (Android 16 and newer), and on some other
+  phones with Android 16's Live Updates, Settings has a choice called Song in the island. Where the phone allows it, it shows
+  the song beside the clock or round the camera while other apps are open. On vivo phones sold in China (Android 17 and
+  newer) a row in Settings opens vivo's own page, where you let NetherFlow in. We haven't tried it on a vivo or iQOO phone
+- **Android, a privacy fix:** in versions before this one, another app on your phone could ask NetherFlow for your liked
+  songs, recently played and playlists. Now only Android Auto, Google's assistant and your phone's own system can
+- **The player in your phone's notifications:** on Android 13 and newer a new app's notifications stay off until you allow
+  them, which can hide the music player too. NetherFlow now asks when the first song starts. If you said no, Settings has
+  the way back, on its Player page. Allowing them also lets NetherFlow tell you when a new version is out
+- **Voice control:** on phones the mic turns off with Back, a second tap or Stop, and it says what's wrong when it can't hear
+  you. On Windows it also picks up a quiet microphone, and if your usual one gives nothing, the one set for calls listens
+  too (not when Microsoft's online recognition does the listening). New on Linux, in English, with the voice pack you
+  choose to download: in Settings pick Advanced, then get the Voice pack and turn on Mic button
+- **Search:** type a well-known song's name alone and the top result is much more often the song itself, with covers and
+  remixes under it. A phone starts with its own country's charts and catalogue, as a computer does
+- **Covers:** more songs get their cover. A song with no cover found gets a drawn one that says so, in place of an empty
+  square
+- **Lighter:** a music video behind the lyrics takes less memory on Windows, and what Settings and the mood menu load to
+  show the backgrounds is let go once they're closed
+- **A new first look:** NetherFlow now starts with the Tide background and the Rise mood. If you liked Smoke or Auto, pick
+  it again; other picks stay
+- **Tactical and Ops:** pick Pictures under Background to have your own pictures behind these themes. The Ops theme now
+  has the day's last light
+- **Linux without a graphics card:** the Tide, Glyph and Folds backgrounds draw within seconds. They could stop the app
+  for minutes
+- **Privacy policy:** it now says that a story picture or clip you make with the Pictures background shows your picture,
+  that a Mix with a friend link is usually kept, encrypted, on NetherFlow's relay, that voice control is on Linux too, with
+  the voice pack, and that on Windows the microphone set for calls can listen as well. The app asks you to agree once more
+- **Follow along:** after the terms, NetherFlow shows its maker's Instagram once. Continue closes it
+- **Opening animation:** on computers, the I key doesn't play it any more. About there still has it
+
 ## 1.6.10: The classic sideways view, and small fixes
 
 - **Your phone sideways, the classic way (Android):** Settings › Player › Horizontal layout brings back the view of 1.6.5,

@@ -301,7 +301,8 @@ pub fn start() -> std::io::Result<u16> {
     let port = l.local_addr()?.port();
     std::thread::Builder::new().name("stream door".into()).spawn(move || {
         for s in l.incoming().flatten() {
-            std::thread::spawn(move || {
+            // (no thread to be had at the moment: this one goes without its answer, and the door stays open)
+            let _ = std::thread::Builder::new().spawn(move || {
                 let _ = handle(s);
             });
         }

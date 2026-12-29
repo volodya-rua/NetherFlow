@@ -282,19 +282,14 @@ pub(crate) fn grouped(n: usize) -> String {
 }
 
 // the page's star (.hp-star), drawn round and filled when it's starred
-static STAR: crate::icons::Icon = crate::icons::Icon { w: 24., h: 24., sw: 1.7, round: true, parts: &[crate::icons::P::S("M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z")] };
-static STARRED: crate::icons::Icon = crate::icons::Icon {
+pub(crate) static STAR: crate::icons::Icon = crate::icons::Icon { w: 24., h: 24., sw: 1.7, round: true, parts: &[crate::icons::P::S("M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z")] };
+pub(crate) static STARRED: crate::icons::Icon = crate::icons::Icon {
     w: 24.,
     h: 24.,
     sw: 1.7,
     round: true,
     parts: &[crate::icons::P::F("M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"), crate::icons::P::S("M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z")],
 };
-
-/// A stream's usual bitrate by its itag, when YouTube doesn't say its own (the page's KBPS).
-fn kbps(itag: u64) -> Option<u64> {
-    [(251, 160), (250, 70), (249, 50), (140, 128), (139, 48)].iter().find(|x| x.0 == itag).map(|x| x.1)
-}
 
 // ---------- the curve: the page's own sums, in the graph's own units (600 across, 210 down) ----------
 
@@ -386,7 +381,7 @@ fn keep_song(songs: &mut serde_json::Map<String, Value>, id: &str, mut v: Value)
 }
 
 /// A band's name as the search reads it: its label and its frequency in words ("1K 1 kHz").
-fn band_name(i: usize) -> String {
+pub(crate) fn band_name(i: usize) -> String {
     let l = LABELS[i];
     format!("{l} {}", l.strip_suffix('K').map_or(format!("{l} Hz"), |n| format!("{n} kHz")))
 }
@@ -458,14 +453,14 @@ pub struct State {
     styles: serde_json::Map<String, Value>, // (By style: the styles looked up for songs that came with none, by their ids)
     asking: String,                        // (the song whose style is being looked up)
     ask_n: std::sync::Arc<std::sync::atomic::AtomicU64>, // (songs started so far: a lookup for one that's gone isn't made)
-    drag: Option<usize>,                   // (the band held)
+    pub(crate) drag: Option<usize>,                   // (the band held)
     sent: String,                          // (what the engine was last told)
     eq_line: String,                       // (its equalizer's line, its tools' and the headphones', for the tests' log)
     fx_line: String,
     hp_line: String,
     pub(crate) outputs: Vec<String>, // (looked up as the panel opens, as the page does: none till then)
-    looked: f64,          // (when they were last looked up)
-    drawn: u64,           // (the pass after the one the panel was last drawn in, 0 never: a pass without it, and it's just been opened — by passes, never by time: a slow frame isn't an opening)
+    pub(crate) looked: f64,          // (when they were last looked up)
+    pub(crate) drawn: u64,           // (the pass after the one the panel was last drawn in, 0 never: a pass without it, and it's just been opened — by passes, never by time: a slow frame isn't an opening)
     // the headphones' list: shown or not, what's typed in its box, AutoEq's index (asked for when it's first shown;
     // Some(Err): why it didn't come), what was found for the words typed, how it's going with one picked
     pub(crate) hp_open: bool,
@@ -474,8 +469,8 @@ pub struct State {
     hp_asking: bool,
     hp_found: Option<(String, Vec<Model>)>,
     pub(crate) hp_note: Option<String>,
-    hp_scroll: f32,
-    hp_focus: bool,
+    pub(crate) hp_scroll: f32,
+    pub(crate) hp_focus: bool,
     playon_h: f32, // (Play on's row's height when last drawn: see the panel's scroll)
     pages: Vec<Vec<&'static str>>, // (the rows on each of its Sound pages when last drawn, and the row last picked or
     asked: String,                 // asked for: packed anew, the page in sight goes along with it)
@@ -483,10 +478,10 @@ pub struct State {
     scrolls: bool, // (whether it scrolled when last drawn: its bar's 10 px then off its width, as the page's)
     pub(crate) naming: Option<String>, // (Add pressed: the name typed for your new preset)
     own_hold: Option<(u8, f64, u32)>,  // (Drift off's or Wake up's own − or + held down: which, when it counts next, how often)
-    name_focus: bool,
+    pub(crate) name_focus: bool,
     pub(crate) menu: Option<String>,     // (a preset's own menu open: its name)
     pub(crate) renaming: Option<String>, // (Rename pressed: which of yours the name box renames)
-    graph: Option<Rect>,                 // (where the graph was last drawn in place: the tests' pictures of it)
+    pub(crate) graph: Option<Rect>,                 // (where the graph was last drawn in place: the tests' pictures of it)
 }
 
 impl App {
@@ -916,7 +911,7 @@ impl App {
     }
 
     // the computer's speakers and headphones, looked up on a thread of their own (a few ms of the system's time)
-    fn eq_look_up_outputs(&self) {
+    pub(crate) fn eq_look_up_outputs(&self) {
         self.note("speakers looked up".into()); // (the tests' log: how often)
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         // (a test run, off screen or with its pretend songs: none — the panel laid out alike on every computer, Play on's
@@ -1047,32 +1042,6 @@ impl App {
     /// The level of a song coming in by a Smooth mix, by its stream's loudness (radio.rs — the page's mixLevel).
     pub fn eq_level_of(&self, loud: f64) -> f32 {
         if self.store.get("netherflow.loud") == "Levelled" && loud > 0. { 10f32.powf(-loud as f32 / 20.) } else { 1. }
-    }
-
-    // what's playing now, and at what quality (the page's qualityNow: the rows' first line); "" for a file
-    pub(crate) fn quality_now(&self) -> String {
-        let Some(c) = &self.pl.current else { return String::new() };
-        if self.saved_file(c).is_some() {
-            return "saved on this device, at its saved quality".into();
-        }
-        let Some(f) = &self.fs else { return String::new() };
-        if f.url.contains("audius.co") {
-            return "MP3 at 320 kbps: the artist's own upload, on Audius".into(); // (ahead.rs: its address, through the app's door)
-        }
-        // (its own average bitrate, as YouTube reports it — Opus 251 runs ~125–150 kbps, not the 160 it peaks at)
-        let m = f.mime.to_lowercase();
-        let has = |ws: &[&str]| ws.iter().any(|w| m.contains(w));
-        let codec = if has(&["opus", "webm"]) || [249, 250, 251].contains(&f.itag) {
-            "Opus"
-        } else if has(&["mp4a", "aac", "audio/mp4"]) || [139, 140, 141].contains(&f.itag) {
-            "AAC"
-        } else {
-            "audio"
-        };
-        let real = if f.bitrate > 8000 { (f.bitrate as f64 / 1000.).round() as u64 } else { 0 };
-        let rate = if real > 0 { real } else { kbps(f.itag).unwrap_or(if codec == "Opus" { 160 } else { 128 }) };
-        let best = f.itag == 251 || (f.itag == 0 && codec == "Opus");
-        format!("{codec} at {}{rate} kbps{}", if real > 0 { "" } else { "up to " }, if best { ": the best YouTube has of this song" } else { "" })
     }
 
     /// One of the rows under the curve: its choice in force. None: not one of its rows.
@@ -1247,7 +1216,7 @@ impl App {
                 self.knob_list("Sound page order").join(" | "),
                 self.eq.graph.map_or("-".into(), |r| format!("{:.0} {:.0} {:.0} {:.0}", r.left(), r.top(), r.right(), r.bottom()))
             ),
-            format!("   sound quality {} | loudness {} | level {} | now {}", row("Quality"), row("Loudness"), (self.eq_level() * 1000.).round() / 1000., self.quality_now()),
+            format!("   sound quality {} | loudness {} | level {} | now {} | tag {}", row("Quality"), row("Loudness"), (self.eq_level() * 1000.).round() / 1000., self.quality_now(), self.tag_line()),
             format!("   sound tools 360 {} | crossfeed {} | clarity {} | low volume {} | night {} | outputs {} | play on {} | engine {}", row("360 sound"), row("Crossfeed"), row("Clarity"), row("Loudness at low volume"), row("Night mode"), self.eq.outputs.len(), row("Play on"), self.eq.fx_line),
             format!("   sound moods dream {} | drift {} | wake {} | own {} min, {} | profile {} | engine {}", row("Dream mode"), row("Drift off"), row("Wake up"), self.mood_own().0, crate::mood::hhmm(self.mood_own().1), row("Audio profile"), self.eq.mood.line),
             format!(
@@ -1269,6 +1238,34 @@ impl App {
                 self.eq.hp_line
             ),
         ]
+    }
+
+    /// The rows under the bands: each its name, its choices, the one on, its note — Play on first, when there's a choice of
+    /// speakers.
+    pub(crate) fn eq_rows(&self) -> Vec<(&'static str, Vec<String>, String, String)> {
+        let mut rows: Vec<(&'static str, Vec<String>, String, String)> = ROWS.iter().map(|r| (r.0, r.1.iter().map(|s| s.to_string()).collect(), self.eq_row(r.0).unwrap_or_default(), r.2.to_string())).collect();
+        if self.eq.outputs.len() > 1 {
+            let names = self.eq_outputs().into_iter().map(|o| o.0).collect();
+            rows.insert(0, ("Play on", names, self.eq_row("Play on").unwrap_or_default(), "Speakers or headphones to play on. Default: your computer's.".into()));
+        }
+        let left = self.mood_left();
+        if let Some(r) = rows.iter_mut().find(|r| r.0 == "Drift off") {
+            r.3 += &left;
+        }
+        let style = self.style_note();
+        if let Some(r) = rows.iter_mut().find(|r| r.0 == "By style") {
+            r.3 += &style;
+        }
+        // (what the engine leaves off while another's on: 360 sound takes both, Singer close takes Crossfeed — lib.rs)
+        let (space, near) = (self.eq_choice("360 sound") != "Off", self.eq_choice("Singer close") != "Off");
+        for r in rows.iter_mut() {
+            match r.0 {
+                "Crossfeed" | "Singer close" if space => r.3 += " (Not with 360 sound on.)",
+                "Crossfeed" if near => r.3 += " (Not with Singer close on.)",
+                _ => {}
+            }
+        }
+        rows
     }
 
     /// Its panel (Panel::Eq), drawn where Settings' is. `pressed`: where a press landed this frame (one outside closes
@@ -1352,28 +1349,7 @@ impl App {
             self.eq_look_up_outputs();
         }
         self.eq.drawn = pass + 1;
-        let mut rows: Vec<(&'static str, Vec<String>, String, String)> = ROWS.iter().map(|r| (r.0, r.1.iter().map(|s| s.to_string()).collect(), self.eq_row(r.0).unwrap_or_default(), r.2.to_string())).collect();
-        if self.eq.outputs.len() > 1 {
-            let names = self.eq_outputs().into_iter().map(|o| o.0).collect();
-            rows.insert(0, ("Play on", names, self.eq_row("Play on").unwrap_or_default(), "Speakers or headphones to play on. Default: your computer's.".into()));
-        }
-        let left = self.mood_left();
-        if let Some(r) = rows.iter_mut().find(|r| r.0 == "Drift off") {
-            r.3 += &left;
-        }
-        let style = self.style_note();
-        if let Some(r) = rows.iter_mut().find(|r| r.0 == "By style") {
-            r.3 += &style;
-        }
-        // (what the engine leaves off while another's on: 360 sound takes both, Singer close takes Crossfeed — lib.rs)
-        let (space, near) = (self.eq_choice("360 sound") != "Off", self.eq_choice("Singer close") != "Off");
-        for r in rows.iter_mut() {
-            match r.0 {
-                "Crossfeed" | "Singer close" if space => r.3 += " (Not with 360 sound on.)",
-                "Crossfeed" if near => r.3 += " (Not with Singer close on.)",
-                _ => {}
-            }
-        }
+        let rows = self.eq_rows();
         // (the Audio profile's sliders under its choices, a profile picked: 30 each)
         let knobs = self.tune_knobs();
         let tune_h = if knobs.is_empty() { 0. } else { 6. + 30. * knobs.len() as f32 };
@@ -1463,7 +1439,7 @@ impl App {
             p.rect_stroke(panel, 18., Stroke::new(1., th.hair()), StrokeKind::Inside);
         } else {
             let px = [panel.min.x * ppp, panel.min.y * ppp, panel.width() * ppp, panel.height() * ppp];
-            p.add(gfx::Layer::new(None, vec![gfx::Pane { rect: px, prm: [18. * ppp, 0., 0., 2.], tint: [self.pal[0][0], self.pal[0][1], self.pal[0][2], 0.96] }]).callback(c.s));
+            p.add(gfx::Layer::new(None, vec![gfx::Pane { rect: px, prm: [18. * ppp, 0., 0., 2.], tint: [self.pal[0][0], self.pal[0][1], self.pal[0][2], 0.96], ..Default::default() }]).callback(c.s));
         }
         ui.interact(panel, egui::Id::unique("eq-panel"), Sense::CLICK | Sense::DRAG); // (nothing under it takes its presses)
         let pc = p.with_clip_rect(view);
@@ -1535,9 +1511,13 @@ impl App {
         // (the knob springs across, a little past and back: the page's cubic-bezier(.3, 1.4, .5, 1))
         let s = ctx.animate_bool_with_time(egui::Id::unique("eq-switch-k"), on, crate::cursor::secs(0.25));
         let along = if on { bez(s, 0.3, 1.4, 0.5, 1.) } else { 1. - bez(1. - s, 0.3, 1.4, 0.5, 1.) };
-        pc.rect_filled(sw, 12., ui::mix(th.hair(), th.a, s));
-        let knob = ui::mix(th.ink, th.bg, s);
-        pc.circle_filled(pos2(sw.left() + 12. + 20. * along, sw.center().y), 9., knob);
+        let round = crate::themes::look::ends(sw).min(12.);
+        if !crate::themes::look::piece(&pc, sw, round, fade(th.a, s), 0., 1.) {
+            pc.rect_filled(sw, round, ui::mix(th.hair(), th.a, s));
+        }
+        let (knob, at) = (ui::mix(th.ink, th.bg, s), pos2(sw.left() + 12. + 20. * along, sw.center().y));
+        crate::themes::look::disc(&pc, at, 9., knob, Stroke::NONE);
+        crate::themes::look::dome(&pc, at, 9., (round * 0.75).min(9.));
 
         for s in pg.seen.iter().filter(|s| s.i == 0) {
             let (pc, from) = crate::swipe::begin(ui, &p, area, s);
@@ -1564,9 +1544,11 @@ impl App {
                 let x = (*kind == 1).then(|| press(ui, format!("eq-mine-x-{name}"), xr, &format!("Remove {name}"))).flatten();
                 let x_over = x.as_ref().is_some_and(|x| x.hovered());
                 let over = ctx.animate_bool_with_time(egui::Id::unique(("eq-preset-h", *kind, name.as_str())), r.hovered() || x_over, crate::cursor::secs(0.2));
-                let ink = if sel { th.a } else { th.ink };
+                let ink = crate::themes::look::bead(&pc, &th, b, sel, over, true).unwrap_or_else(|| {
+                    pc.rect_stroke(b, crate::themes::look::ends(b), Stroke::new(1., if sel { th.a } else { ui::mix(th.hair(), fade(th.a, 0.6), over) }), StrokeKind::Inside);
+                    if sel { th.a } else { th.ink }
+                });
                 let t = txt(name, 10., Fam::Mono, ink).ls(0.1).up();
-                pc.rect_stroke(b, 999., Stroke::new(1., if sel { th.a } else { ui::mix(th.hair(), fade(th.a, 0.6), over) }), StrokeKind::Inside);
                 let cy = b.center().y;
                 match kind {
                     0 => {
@@ -1575,7 +1557,7 @@ impl App {
                     1 => {
                         t.paint(&pc, pos2(b.left() + 13., cy), Align2::LEFT_CENTER);
                         let (c, s) = (pos2(b.right() - 17., cy), 3.5);
-                        let st = Stroke::new(1.2, if x_over { th.a } else { ink.gamma_multiply(0.6) });
+                        let st = Stroke::new(1.2, if !x_over { ink.gamma_multiply(0.6) } else if crate::themes::look::glass() { ink } else { th.a }); // (glass: a picked one is all the mood's colour)
                         pc.line_segment([c + vec2(-s, -s), c + vec2(s, s)], st);
                         pc.line_segment([c + vec2(-s, s), c + vec2(s, -s)], st);
                     }
@@ -1627,8 +1609,11 @@ impl App {
                     let Some(hr) = press(ui, id.into(), r, w) else { continue };
                     let over = ctx.animate_bool_with_time(egui::Id::unique(("eq-name-h", id)), hr.hovered(), crate::cursor::secs(0.2));
                     let main = id == "eq-name-add";
-                    pc.rect_stroke(r, 999., Stroke::new(1., if main { th.a } else { ui::mix(th.hair(), fade(th.a, 0.6), over) }), StrokeKind::Inside);
-                    txt(w, 10., Fam::Mono, if main { th.a } else { th.ink }).ls(0.1).up().paint(&pc, r.center(), Align2::CENTER_CENTER);
+                    let ink = crate::themes::look::bead(&pc, &th, r, main, over, true).unwrap_or_else(|| {
+                        pc.rect_stroke(r, crate::themes::look::ends(r), Stroke::new(1., if main { th.a } else { ui::mix(th.hair(), fade(th.a, 0.6), over) }), StrokeKind::Inside);
+                        if main { th.a } else { th.ink }
+                    });
+                    txt(w, 10., Fam::Mono, ink).ls(0.1).up().paint(&pc, r.center(), Align2::CENTER_CENTER);
                     if hr.clicked() || main && enter {
                         acts.push(crate::Act::Eq(act));
                     }
@@ -1756,8 +1741,8 @@ impl App {
             if press(ui, "eq-hp-pick".into(), pb, if has_hp { "Change" } else { "Pick yours" }).is_some_and(|r| r.clicked()) {
                 acts.push(crate::Act::Eq(Act::HpOpen));
             }
-            pc.rect_stroke(pb, 999., Stroke::new(1., th.a), StrokeKind::Inside);
-            pc.galley(pos2(pb.left() + 14., ui::css_top(&pick, pb.center().y - 8.4, Some(16.8))), pick.clone(), th.a);
+            let ink = crate::themes::look::ghost(&pc, &th, pb);
+            pc.add(egui::epaint::TextShape::new(pos2(pb.left() + 14., ui::css_top(&pick, pb.center().y - 8.4, Some(16.8))), pick.clone(), ink).with_override_text_color(ink));
             if has_hp {
                 let r = press(ui, "eq-hp-off".into(), off_r, "Off");
                 let over = ctx.animate_bool_with_time(egui::Id::unique("eq-hp-off-h"), r.as_ref().is_some_and(|r| r.hovered()), crate::cursor::secs(0.5));
@@ -1784,8 +1769,11 @@ impl App {
                         ctx.set_cursor_icon(egui::CursorIcon::Default);
                     }
                     let over = ctx.animate_bool_with_time(egui::Id::unique(("eq-hp-h", word)), on && hr.hovered(), crate::cursor::secs(0.2));
-                    pc.circle_stroke(b.center(), 19.5, Stroke::new(1., ui::mix(th.hair(), th.a, over)));
-                    txt(sign, 20., Fam::Mono, fade(ui::mix(th.ink, th.a, over), if on { 1. } else { 0.35 })).w(400.).ls(0.).paint(&pc, b.center(), Align2::CENTER_CENTER);
+                    let ink = crate::themes::look::bead(&pc, &th, b, false, over, on).unwrap_or_else(|| {
+                        crate::themes::look::disc(&pc, b.center(), 19.5, Color32::TRANSPARENT, Stroke::new(1., ui::mix(th.hair(), th.a, over)));
+                        fade(ui::mix(th.ink, th.a, over), if on { 1. } else { 0.35 })
+                    });
+                    txt(sign, 20., Fam::Mono, ink).w(400.).ls(0.).paint(&pc, b.center(), Align2::CENTER_CENTER);
                     if on && hr.is_pointer_button_down_on() {
                         held = true;
                         let step = match self.hold {
@@ -1910,10 +1898,12 @@ impl App {
                     let sel = cur == name;
                     let Some(r) = press(ui, format!("eq-{label}-{name}"), b, &format!("{label}: {name}")) else { continue };
                     let over = ctx.animate_bool_with_time(egui::Id::unique(("eq-row-h", *label, name.as_str())), r.hovered(), crate::cursor::secs(0.2));
-                    let t = txt(name, 10., Fam::Mono, if sel { th.a } else { th.ink }).ls(0.1).up();
-                    pc.rect_filled(b, 999., fade(th.ink, 0.06 * over));
-                    pc.rect_stroke(b, 999., Stroke::new(1., if sel { th.a } else { th.hair() }), StrokeKind::Inside);
-                    t.paint(&pc, b.center(), Align2::CENTER_CENTER);
+                    let ink = crate::themes::look::bead(&pc, &th, b, sel, over, true).unwrap_or_else(|| {
+                        pc.rect_filled(b, crate::themes::look::ends(b), fade(th.ink, 0.06 * over));
+                        pc.rect_stroke(b, crate::themes::look::ends(b), Stroke::new(1., if sel { th.a } else { th.hair() }), StrokeKind::Inside);
+                        if sel { th.a } else { th.ink }
+                    });
+                    txt(name, 10., Fam::Mono, ink).ls(0.1).up().paint(&pc, b.center(), Align2::CENTER_CENTER);
                     if r.clicked() {
                         acts.push(crate::Act::Set(label, name.clone()));
                     }
@@ -1939,6 +1929,7 @@ impl App {
                         let ball = pos2(track.left() + tw * f, cy);
                         pc.circle_filled(ball, 8., th.a);
                         pc.circle_stroke(ball, 8., Stroke::new(1.5, th.bg));
+                        crate::themes::look::dome(&pc, ball, 8., 999.);
                         let hit = Rect::from_min_max(pos2(tx, cy - 14.), pos2(tx + tw + 2. * kr, cy + 14.)).intersect(view);
                         if hit.height() <= 0. {
                             continue;
@@ -1972,8 +1963,11 @@ impl App {
                             let b = Rect::from_min_size(pos2(gx + bx, by), vec2(40., 40.));
                             let Some(hr) = press(ui, format!("eq-own-{label}-{k}-{word}"), b, &format!("{label}: {word}")) else { continue };
                             let over = ctx.animate_bool_with_time(egui::Id::unique(("eq-own-h", *label, k, word)), hr.hovered(), crate::cursor::secs(0.2));
-                            pc.circle_stroke(b.center(), 19.5, Stroke::new(1., ui::mix(th.hair(), th.a, over)));
-                            txt(sign, 20., Fam::Mono, ui::mix(th.ink, th.a, over)).w(400.).ls(0.).paint(&pc, b.center(), Align2::CENTER_CENTER);
+                            let ink = crate::themes::look::bead(&pc, &th, b, false, over, true).unwrap_or_else(|| {
+                                crate::themes::look::disc(&pc, b.center(), 19.5, Color32::TRANSPARENT, Stroke::new(1., ui::mix(th.hair(), th.a, over)));
+                                ui::mix(th.ink, th.a, over)
+                            });
+                            txt(sign, 20., Fam::Mono, ink).w(400.).ls(0.).paint(&pc, b.center(), Align2::CENTER_CENTER);
                             let key = hr.clicked() && !hr.clicked_by(egui::PointerButton::Primary); // (Enter on it: one step)
                             if key || hr.is_pointer_button_down_on() {
                                 let id = (k * 2 + usize::from(dir > 0)) as u8;
@@ -2023,7 +2017,7 @@ impl App {
     // a preset's menu (a right-click on it), as the app's menus are (folderpics.rs): its name, then yours' Rename…, Move
     // earlier, Move later, Share as a code — the app's one's Hide. A press anywhere else, or Esc, shuts it.
     #[allow(clippy::too_many_arguments)]
-    fn eq_menu(&mut self, ui: &mut egui::Ui, c: &Cx, th: &ui::Th, view: Rect, at: Rect, name: &str, acts: &mut Vec<crate::Act>) {
+    pub(crate) fn eq_menu(&mut self, ui: &mut egui::Ui, c: &Cx, th: &ui::Th, view: Rect, at: Rect, name: &str, acts: &mut Vec<crate::Act>) {
         let ctx = c.ctx.clone();
         let mine = self.eq_mine();
         let Some(i) = mine.iter().position(|m| m.0 == name).map(Some).or(PRESETS.iter().any(|p| p.0 == name).then_some(None)) else {
@@ -2074,7 +2068,7 @@ impl App {
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             let on = crate::screen::css(&ctx, egui::Id::unique(("eq-menu-h", k)), hr.hovered() && can, 0.2, crate::island::EASE); // (.mi: .2 s, CSS's ease)
-            pm.rect_filled(ir, 10., fade(th.hair(), on));
+            crate::themes::look::band(&pm, th, ir, 10., on);
             let o = if can { 1. } else { 0.35 }; // (the first can't go earlier, the last later: faint)
             self.icons.paint(&pm, ic, pos2(ir.left() + 19., ir.center().y), 16., fade(th.a, o));
             lbl(words, fade(th.ink, o)).max(ir.width() - 50.).paint(&pm, pos2(ir.left() + 40., ir.center().y), Align2::LEFT_CENTER);

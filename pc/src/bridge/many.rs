@@ -58,7 +58,7 @@ impl Ask {
             Ask::Page(_, b) | Ask::List(_, b) => ("browse", json!({ "browseId": b })),
         };
         body["context"] = search::web_music();
-        body["context"]["client"]["gl"] = search::country().into(); // (what plays in the person's own country)
+        body["context"]["client"]["gl"] = search::region().into(); // (what plays in the person's own country)
         search::answered(search::ytm_post(path, body)?)
     }
 }

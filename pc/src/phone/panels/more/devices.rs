@@ -28,6 +28,7 @@ impl App {
         let (on, say, sure) = self.sync_phone();
         let twice = |k: u8, ask: &'static str, words: &'static str| if sure == k { ask } else { words };
         let mut b = vec![title("Everywhere")];
+        let line = on.as_ref().map_or("Your library on all your devices".to_string(), |o| format!("On | {}", o.2));
         match on {
             None => {
                 b.push(text("Your library on all your devices, sent encrypted. No account.", "note"));
@@ -54,7 +55,7 @@ impl App {
                 b.push(text(&status, "note"));
             }
         }
-        json!({ "key": "sync", "t": "Sync", "blocks": b })
+        json!({ "key": "sync", "t": "Sync", "word": "Everywhere", "line": line, "blocks": b })
     }
 
     /// Sing's bar: its sheet, while it's been asked for and Sing's on.

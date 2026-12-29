@@ -155,11 +155,14 @@ pub(crate) fn chip(ui: &mut egui::Ui, p: &egui::Painter, th: &Th, clip: Rect, id
     }
     let hr = ui::hit(ui, id, r.intersect(clip), words);
     let over = ui.ctx().animate_bool_with_time_and_easing(egui::Id::unique((id, "h")), hr.hovered() || hr.has_focus(), crate::cursor::secs(0.2), crate::pages::ease);
-    if on {
-        p.rect_filled(r, 999., th.a);
-    }
-    p.rect_stroke(r, 999., Stroke::new(1., if on { th.a } else { ui::mix(th.hair(), th.a, over) }), StrokeKind::Inside);
-    txt(words, size, Fam::SerifI, if on { th.bg } else { ui::mix(th.ink, th.a, over) }).line(p, pos2(at.x + 1. + pad.0, at.y + 1. + pad.1), size); // (its line as tall as its size, the page's 1: the letters where the page's are)
+    let ink = crate::themes::look::bead(p, th, r, on, over, true).unwrap_or_else(|| {
+        if on {
+            p.rect_filled(r, crate::themes::look::ends(r), th.a);
+        }
+        p.rect_stroke(r, crate::themes::look::ends(r), Stroke::new(1., if on { th.a } else { ui::mix(th.hair(), th.a, over) }), StrokeKind::Inside);
+        if on { th.bg } else { ui::mix(th.ink, th.a, over) }
+    });
+    txt(words, size, Fam::SerifI, ink).line(p, pos2(at.x + 1. + pad.0, at.y + 1. + pad.1), size); // (its line as tall as its size, the page's 1: the letters where the page's are)
     (r, hr.clicked())
 }
 
@@ -662,7 +665,7 @@ impl App {
                             }
                             let hr = ui::hit(ui, &format!("artist{bi}-{i}"), r.intersect(list), &a.name);
                             let over = ctx.animate_bool_with_time_and_easing(egui::Id::unique(("artist-h", bi, i)), hr.hovered() || hr.has_focus(), crate::cursor::secs(0.2), crate::pages::ease);
-                            pl.rect_filled(r, 14., fade(th.hair(), over));
+                            crate::themes::look::band(&pl, &th, r, 14., over);
                             let pic = Rect::from_min_size(pos2(r.center().x - 43., r.top() + 10.), vec2(86., 86.));
                             shadow(&pl, pic, 43., 12., 30., 0.45);
                             let song = res.as_ref().and_then(|r| r.songs_all.iter().find(|s| s.artist_id == a.id && !s.art.is_empty()));
@@ -708,7 +711,7 @@ impl App {
                             }
                             let hr = ui::hit(ui, &format!("album{bi}-{i}"), r.intersect(list), &a.name);
                             let over = ctx.animate_bool_with_time_and_easing(egui::Id::unique(("album-h", bi, i)), hr.hovered() || hr.has_focus(), crate::cursor::secs(0.2), crate::pages::ease);
-                            pl.rect_filled(r, 10., fade(th.hair(), over));
+                            crate::themes::look::band(&pl, &th, r, 10., over);
                             let pic = Rect::from_min_size(r.min + vec2(8., 8.), vec2(cw - 16., cw - 16.));
                             let art = cover(&mut self.covers, &ctx, &Track { id: format!("album:{}", a.id), art: a.art.clone(), ..Default::default() }, room);
                             cover_at(&pl, &th, pic, 4., art);
@@ -761,7 +764,7 @@ impl App {
                         let hr = ui::hit(ui, &format!("liked{bi}-{i}"), r.intersect(list), &t.title);
                         self.near(&hr, t);
                         let over = ctx.animate_bool_with_time_and_easing(egui::Id::unique(("liked-h", bi, i)), hr.hovered() || hr.has_focus(), crate::cursor::secs(0.2), crate::pages::ease);
-                        pl.rect_filled(r, 14., fade(th.hair(), over));
+                        crate::themes::look::band(&pl, &th, r, 14., over);
                         let pic = Rect::from_min_size(pos2(r.center().x - 43., r.top() + 10.), vec2(86., 86.));
                         shadow(&pl, pic, 12., 12., 30., 0.45);
                         cover_at(&pl, &th, pic, 12., cover(&mut self.covers, &ctx, t, room));
@@ -847,8 +850,10 @@ impl App {
             let lit = hr.hovered() || hr.has_focus();
             let over = ctx.animate_bool_with_time_and_easing(egui::Id::unique("top-hit-h"), lit, crate::cursor::secs(0.2), crate::pages::ease);
             let grow = ctx.animate_bool_with_time_and_easing(egui::Id::unique("top-hit-go"), lit, crate::cursor::secs(0.2), crate::pages::spring);
-            pl.rect_filled(r, 16., fade(th.a, 0.10 + 0.07 * over));
-            pl.rect_stroke(r, 16., Stroke::new(1., th.hair()), StrokeKind::Inside);
+            if !crate::themes::look::piece(pl, r, 16., fade(th.a, 0.10 + 0.07 * over), over, 1.) {
+                pl.rect_filled(r, 16., fade(th.a, 0.10 + 0.07 * over));
+                pl.rect_stroke(r, 16., Stroke::new(1., th.hair()), StrokeKind::Inside);
+            }
             let pic = Rect::from_min_size(r.min + vec2(20., 20.), vec2(img, img));
             let radius = if round { img / 2. } else { 8. };
             shadow(pl, pic, radius, 16., 40., 0.5);
@@ -861,7 +866,9 @@ impl App {
             let gc = pos2(r.right() - 20. - 26., r.bottom() - 20. - 26.);
             let s = 1. + 0.08 * grow; // (the whole button scaled: its arrow too)
             let gr = 26. * s;
-            pl.circle_filled(gc, gr, th.a);
+            if !crate::themes::look::piece(pl, Rect::from_center_size(gc, vec2(2. * gr, 2. * gr)), 999., th.a, over, 1.) {
+                pl.circle_filled(gc, gr, th.a);
+            }
             self.icons.paint(pl, &icons::GO, gc, 22. * s, th.bg);
             if hr.clicked() {
                 acts.push(act);

@@ -44,6 +44,7 @@ pub enum Act {
     TgReact(usize),
     TgEmoji(String), // (an emoji of the picker pressed: into your row, or out of it — together.rs)
     TgCopy,
+    TgLink, // (its link, for a friend who hasn't NetherFlow open: spread/together.rs)
     TgScan,
     TgName(String),
     /// Listen together requests' popups (knock.rs): the requester's Yes, Not now, Cancel, OK; the sharer's Accept, Reject.
@@ -113,7 +114,7 @@ pub struct State {
     opened: String,
     // Listen together; its reactions drawn this frame already (under its panel)
     pub(crate) tg: together::Tg,
-    floated: bool,
+    pub(crate) floated: bool,
     // Listen together requests
     knock: knock::Knock,
 }
@@ -159,7 +160,7 @@ impl App {
     // and a Listen on NetherFlow button; nothing while paused. Sent when it changes.
     fn people_presence(&mut self) {
         let (t, d) = self.clock();
-        let on = self.people.discord && self.playing && d > 0. && self.status != "● loading" && !self.stuck();
+        let on = self.about_agreed() && self.people.discord && self.playing && d > 0. && self.status != "● loading" && !self.stuck();
         let cur = self.pl.current.clone().filter(|_| on);
         let start = ((crate::epoch_ms() as f64 - t * 1000.) / 1000.).round() as i64 * 1000;
         // (requests heard: the button carries the door's code and your name — knock.rs)
@@ -263,6 +264,12 @@ impl App {
                 }
                 self.say("Code copied");
             }
+            Act::TgLink => {
+                if !self.people_test() {
+                    ctx.copy_text(format!("{}t.{}", share::SHARE_URL, self.people.tg.code));
+                }
+                self.say("Link copied");
+            }
             Act::TgScan => self.scan_do(crate::bridge::scan::Do::Open(crate::bridge::scan::Mode::Together)), // (the page's openScan('together'))
             Act::KnockYes | Act::KnockNo | Act::KnockCancel | Act::KnockOk | Act::KnockAccept | Act::KnockReject => self.knock_act(&a),
             // (left empty: the name kept before, as the page's)
@@ -274,6 +281,7 @@ impl App {
                 } else {
                     self.store.set("netherflow.tgname", n.as_str());
                     self.people.tg.name = n;
+                    self.tg_named();
                 }
             }
         }
@@ -561,7 +569,7 @@ impl App {
 
     /// The tests' --do names of this part's (`name:arg`): the press each stands for. None: not one of them.
     /// (share: the open list's Share; openlink:<a link>: a link opened, as if pasted; sheet:close|stop|copy|save;
-    /// together: its panel; tg:start[=code]|join=code|leave|react=0…5|copy|scan|name=a name)
+    /// together: its panel; tg:start[=code]|join=code|leave|react=0…5|copy|link|scan|name=a name)
     pub fn people_named(&self, name: &str, arg: &str) -> Option<Act> {
         let (verb, val) = arg.split_once('=').unwrap_or((arg, ""));
         Some(match (name, verb) {
@@ -578,6 +586,7 @@ impl App {
             ("tg", "react") => Act::TgReact(val.parse().ok()?),
             ("tg", "emoji") => Act::TgEmoji(together::PICK.get(val.parse::<usize>().ok()?)?.to_string()), // ("tg:emoji=n": the picker's nth)
             ("tg", "copy") => Act::TgCopy,
+            ("tg", "link") => Act::TgLink,
             ("tg", "scan") => Act::TgScan,
             ("tg", "name") => Act::TgName(val.to_string()),
             ("knock", "yes") => Act::KnockYes,

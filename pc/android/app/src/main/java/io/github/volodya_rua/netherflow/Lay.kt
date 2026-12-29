@@ -17,11 +17,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.Layout
@@ -32,6 +34,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,12 +111,12 @@ object Lay {
     fun add(id: String) { keep(kept + ("off" to off - id)); if (spots.isEmpty()) draft = null else pick = id }
 
     // ---------- while it's edited ----------
-    private class Room(val r: Rect, val dp: Float)
+    private class Room(val r: Rect, val dp: Float, val x: Float)
     private val rooms = HashMap<Boolean, Room>()
     private val seen = HashMap<String, Rect>() // (each part as the lines have it)
     val size = HashMap<String, IntSize>()
     var scope: CoroutineScope? = null
-    fun room(top: Boolean, r: Rect, dp: Float) { rooms[top] = Room(r, dp) }
+    fun room(top: Boolean, r: Rect, dp: Float, x: Dp) { rooms[top] = Room(r, dp, x.value * dp) }
     fun saw(id: String, r: Rect) { seen[id] = r }
     val drafted get() = draft != null
     /** The lines as they are now, each part's place read off them: from here it goes anywhere. */
@@ -136,7 +139,15 @@ object Lay {
     private fun put(s: Spot, top: Boolean, p: Offset): Spot { val o = rooms[top] ?: return s; return s.copy(top = top, x = (p.x - o.r.left) / o.r.width, y = (p.y - o.r.top) / o.dp) }
     private fun head(y: Float): Boolean { val t = rooms[true]; val b = rooms[false]; return t != null && b != null && y < (t.r.bottom + b.r.top) / 2 }
 
-    fun hold(id: String) { val s = at[id] ?: return; job?.cancel(); slip = Offset.Zero; draft = at; pick = id; held = id; free = middle(s) }
+    // (`p` across, held inside the plate as it's placed)
+    private fun kept(id: String, s: Spot, p: Offset, o: Room, least: Boolean): Float { val w = (size[id]?.width ?: 0).toFloat(); val x = o.r.left + w / 2; return x + (p.x - x).coerceIn(Boxes.span(id, w, s.k, o.x, o.r.width, Density(o.dp), least)) }
+
+    fun hold(id: String) {
+        val s = at[id] ?: return; val o = rooms[s.top] ?: return
+        job?.cancel(); slip = Offset.Zero
+        free = middle(s).let { it.copy(x = kept(id, s, it, o, true)) } // (from where it's seen)
+        draft = at + (id to put(s, s.top, free)); pick = id; held = id
+    }
     fun move(id: String, by: Offset) {
         val s = at[id] ?: return
         free += by
@@ -148,12 +159,12 @@ object Lay {
         guide = Offset(x ?: Float.NaN, y ?: Float.NaN)
         draft = at + (id to put(s, s.top, Offset(x ?: free.x, y ?: free.y)))
     }
-    /** Let go: whole inside the nearer room. */
+    /** Let go: whole inside the nearer room, its box too. */
     fun let(id: String) {
         val s = at[id] ?: return
         val p = middle(s); val top = head(p.y); val o = rooms[top] ?: return; val z = size[id] ?: IntSize.Zero
         fun inside(v: Float, a: Float, b: Float, half: Float) = if (b - a <= 2 * half) (a + b) / 2 else v.coerceIn(a + half, b - half)
-        val q = Offset(inside(p.x, o.r.left, o.r.right, z.width / 2f), inside(p.y, o.r.top, o.r.bottom, z.height / 2f))
+        val q = Offset(kept(id, s, p, o, false), inside(p.y, o.r.top, o.r.bottom, z.height / 2f))
         guide = Offset.Unspecified
         draft = at + (id to put(s, top, q))
         keepPlaces()
@@ -186,14 +197,18 @@ private fun Line(line: String, l: List<String>, modifier: Modifier, fill: String
 }
 
 /** One of the parts' two rooms: the head's icons' (`top`), or what's under the timeline. As the app has them (`rows`), or
- *  each at its own place; while it's edited each goes where a finger takes it, from one room to the other too. */
+ *  each at its own place; while it's edited each goes where a finger takes it, from one room to the other too. Behind them
+ *  their plate, `x` in from the sides — each group's own box once they have places of their own —, the room `pad` down it. */
 @Composable
-fun Parts(top: Boolean, modifier: Modifier, has: (String) -> Boolean, part: @Composable (String) -> Unit, rows: @Composable () -> Unit) {
+fun Parts(top: Boolean, outer: Modifier, x: Dp, pad: Dp, inner: Modifier, has: (String) -> Boolean, part: @Composable (String) -> Unit, rows: @Composable () -> Unit) {
+    val boxes = remember { Boxes() }
+    LaunchedEffect(boxes) { boxes.run() }
+    val modifier = outer.plate(x, boxes).padding(top = pad).then(inner)
     val pal = LocalPal.current
     val den = LocalDensity.current
     val own by remember { derivedStateOf { Lay.at.isNotEmpty() } }
     var box by remember { mutableStateOf(Rect.Zero) }
-    val m = if (!Lay.edit) modifier else modifier.onGloballyPositioned { box = it.boundsInRoot(); Lay.room(top, box, den.density) }.drawBehind {
+    val m = if (!Lay.edit) modifier else modifier.onGloballyPositioned { box = it.boundsInRoot(); Lay.room(top, box, den.density, x) }.drawBehind {
         drawRoundRect(pal.ink(0.16f), Offset(4.dp.toPx(), 0f), Size(size.width - 8.dp.toPx(), size.height), CornerRadius(12.dp.toPx()), Stroke(1.dp.toPx()))
         if (Lay.held.isNotEmpty()) {
             val y = Lay.guide.y - box.top; val x = Lay.guide.x - box.left
@@ -201,12 +216,12 @@ fun Parts(top: Boolean, modifier: Modifier, has: (String) -> Boolean, part: @Com
             if (x >= 0f && x <= size.width) drawLine(pal.a(0.8f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
         }
     }
-    if (!own) { Box(m) { rows() }; return }
+    if (!own) { SideEffect { boxes.back() }; Box(m) { rows() }; return }
     val all by remember(top) { derivedStateOf { Lay.here(top) } }
     Layout({ for (id in all.filter(has)) key(id) {
         val k by remember(id) { derivedStateOf { Lay.at[id]?.k ?: 1f } }
         CompositionLocalProvider(LocalDensity provides Density(den.density * k, den.fontScale)) {
-            Box(Modifier.layoutId(id), Alignment.CenterStart) {
+            Box(Modifier.layoutId(id).then(if (id == "NAME") Modifier.drawWithContent { clipRect(-size.width, -size.height, boxes.open(id, den), 2 * size.height) { this@drawWithContent.drawContent() } } else Modifier), Alignment.CenterStart) {
                 part(id)
                 if (Lay.edit) Box(Modifier.matchParentSize().pointerInput(id) {
                     awaitEachGesture {
@@ -222,15 +237,22 @@ fun Parts(top: Boolean, modifier: Modifier, has: (String) -> Boolean, part: @Com
     } }, m) { l, c ->
         val put = l.map { q ->
             val id = q.layoutId as String; val s = Lay.at[id]
-            val p = q.measure(if (id == "NAME" && s != null) Constraints.fixedWidth((s.w * c.maxWidth).roundToInt().coerceAtLeast(1)) else Constraints())
+            val p = q.measure(if (id == "NAME" && s != null) Constraints.fixedWidth(minOf(s.w * c.maxWidth, c.maxWidth - 2 * (x + 12.dp).toPx()).roundToInt().coerceAtLeast(1)) else Constraints())
             if (Lay.edit) Lay.size[id] = IntSize(p.width, p.height)
-            Triple(id, s, p)
+            Triple(id, s, p) to if (id == "NAME") minOf(q.maxIntrinsicWidth(Constraints.Infinity), p.width) else p.width // (the name: its words, not all of its room)
         }
         layout(c.maxWidth, c.maxHeight) {
-            for ((id, s, p) in put) if (s != null) {
+            val at = LinkedHashMap<String, Rect>()
+            for ((t, wide) in put) {
+                val (id, s, p) = t
+                if (s == null) continue
                 val by = if (Lay.held == id) Lay.slip else Offset.Zero
-                p.place((s.x * c.maxWidth - p.width / 2f + by.x).roundToInt(), (s.y * density - p.height / 2f + by.y).roundToInt(), if (Lay.held == id) 1f else 0f)
+                val left = s.x * c.maxWidth - p.width / 2f
+                val x = ((if (Lay.held == id) left else left.coerceIn(Boxes.span(id, p.width.toFloat(), s.k, x.toPx(), c.maxWidth.toFloat(), this@Layout, true))) + by.x).roundToInt(); val y = (s.y * density - p.height / 2f + by.y).roundToInt()
+                p.place(x, y, if (Lay.held == id) 1f else 0f)
+                at[id] = Boxes.seen(id, Rect(Offset(x.toFloat(), y + pad.toPx()), Size(wide.toFloat(), p.height.toFloat())), s.k, this@Layout)
             }
+            boxes.aim(at, this@Layout)
         }
     }
 }

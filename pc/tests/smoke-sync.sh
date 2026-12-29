@@ -56,6 +56,12 @@ NET="" sync_go sync-a "$(sync_looks 6)" 3.8 "sync ABCD-EFGH-JKMN-PQRS | busy fal
 sync_go sync-c "sync:join=hello,look,sync:join=ZZZZ-ZZZZ-ZZZZ-ZZZZ,$(sync_looks 4),sync:scan,look" 4.4 \
     "sync off | busy false | synced false | ver 0 | runs 0 | say That isn't a library code: 16 letters and numbers." \
     'sync off | busy false | synced false | ver 0 | runs 1 | say No library has that code: check it on your other device.' '| for Library'
+# its page (the Experimental panels': spread/sync.rs), pressed as a person does: Type its code, a code that isn't one
+# and Enter, the library's own typed over it and Join; Turn off, pressed twice; then Turn on, a library of its own
+sync_go sync-p "set:Panels=Experimental,syncpanel,look,click:940:505,look,type:hello,key:Enter,look,key:ctrl+a,type:abcd-efgh-jkmn-pqrs,look,click:320:500,$(sync_looks 5),click:346:543,look,click:346:543,look,look,look,click:320:500,$(sync_looks 6)" 13.4 \
+    "sync off | busy false | synced false | ver 0 | runs 0 | say That isn't a library code: 16 letters and numbers." \
+    'said Synced everywhere: 1 liked song and 1 playlist here' 'liked 1 | lists ["Trip (7)"]' 'sync ABCD-EFGH-JKMN-PQRS | busy false | synced true' 'synced true | ver 1 | runs 2 | say -'
+sed -n '/^do click:346:543/,$p' "$T/log" | grep -qF '   sync off | busy false | synced false' || sync_fail "Turn off, pressed twice on its page, didn't" "$T/log"
 # New code, pressed twice: the library under a new code, the old copy deleted
 sync_go sync-a "sync:new,look,sync:new,$(sync_looks 6)" 4.6 'said New code: give it to your other devices'
 new=$(grep -o '^   sync [A-Z0-9-]* ' "$T/log" | tail -n 1 | cut -c9-27)

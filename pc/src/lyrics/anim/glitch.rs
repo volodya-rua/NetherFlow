@@ -25,7 +25,7 @@ pub fn draw(st: &mut St, fx: &Fx, ink: &mut Ink, said: &mut String) {
     // (every glow under every letter)
     let (mut glow, mut top) = (Ink::default(), Ink::default());
     if let Some(o) = &st.lines.old {
-        one(fx, &mut glow, &mut top, o, &mut String::new());
+        fx.in_room(o.room, |fx| one(fx, &mut glow, &mut top, o, &mut String::new()));
     }
     if let Some(c) = &st.lines.cur {
         one(fx, &mut glow, &mut top, c, said);

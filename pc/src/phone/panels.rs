@@ -38,6 +38,11 @@ impl App {
                 }
             }
             "group" => self.phone.group = arg.to_string(), // (Settings shown at one of its sections)
+            // (Settings' ways, on top of its page: Classic | Advanced | Yours | Customize)
+            "way" => {
+                self.custom = false;
+                self.act(ctx, if arg == crate::knobs::ROW { Act::Set(crate::knobs::ROW, "Open".into()) } else { Act::Set("Settings", arg.to_string()) });
+            }
             // (Settings page order on a phone: a page moved up past the one before it there — over the computer's own
             // pages between them, which a phone hasn't —, as a computer's press moves it past the one before it)
             "pageup" => {
@@ -133,6 +138,10 @@ impl App {
         if !rest.is_empty() {
             list(self, "Next from the list", None, rest, "qr");
         }
+        let more = if shuffled { self.pl.round_left() } else if self.pl.rest().get(50).is_some_and(|t| !self.radio_pick(&t.id)) { self.pl.rest().len() } else { 0 };
+        if more > 50 && self.experimental() {
+            list(self, &format!("Then {} more", more - 50), None, vec![], "");
+        }
         let song = self.pl.current.is_some();
         if song && self.pl.repeat == Repeat::Off {
             let (head, (w, act), rows, note) = self.radio_queue();
@@ -158,15 +167,22 @@ impl App {
             .collect()
     }
 
+    // What Settings can be, over its pages (Spread.kt; as a card, its first two rows).
+    fn ways(&self) -> Value {
+        let on = if self.custom { crate::knobs::ROW } else { self.set_mode() };
+        ["Classic", "Advanced", settings::YOURS, crate::knobs::ROW].iter().map(|m| json!({ "t": m, "on": *m == on, "do": format!("way:{m}") })).collect()
+    }
+
     // Settings, as the computer's panel: its sections as pages that slide; `find` looks through all of them
     fn settings_sheet(&mut self) -> Value {
+        let paged = self.experimental() && self.set_mode() != settings::YOURS;
         let rows = self.themes_rows(self.setting_rows(), false);
         // (the computer's pages by their names, in their order: settings.rs's GROUPS; home's one row there is the phone's
         // own two, first on Home's page)
         let mut pages: Vec<(&'static str, Vec<Value>)> = Vec::new();
         let notes = self.knob(settings::NOTES_ROW) == "Shown"; // (Settings your way: knobs/setpanel.rs — Yours first, your order, what you hid gone)
         for (n, l) in self.set_sections(&rows) {
-            let l = l.into_iter().filter(|r| phone_row(r));
+            let l = l.into_iter().filter(|r| phone_row(r) && !(paged && ["Settings", crate::knobs::ROW].contains(&r.label)));
             let mut own = self.own_rows(n); // (own.rs: the phone's own)
             let mut of: Vec<Value> = if n == "Home" { std::mem::take(&mut own) } else { Vec::new() };
             of.extend(l.map(|r| match r.label {
@@ -190,7 +206,7 @@ impl App {
         let about = self.tap(Act::Open(View::About));
         b.push(json!({ "k": "rows", "items": [{ "t": "About NetherFlow", "s": "What it is, who made it", "icon": "INFO", "do": about, "go": true }, { "t": "Equalizer and sound", "icon": "EQ", "do": "eq", "go": true }, { "t": "Moods and backgrounds", "icon": "MOON", "do": "moods", "go": true }] }));
         let tabs = self.knob(settings::LIST_ROW) != "One long list"; // (one long list: every page under its name)
-        json!({ "key": "settings", "t": "Settings", "full": true, "tabs": tabs, "find": "Find a setting", "at": self.phone.group, "blocks": b })
+        json!({ "key": "settings", "t": "Settings", "full": true, "tabs": tabs, "find": "Find a setting", "at": self.phone.group, "ways": self.ways(), "blocks": b })
     }
 
     // Customize, as the computer's (knobs.rs): a page for each part, the first page's two cards as rows that go on, a
@@ -219,14 +235,14 @@ impl App {
             }
             b.push(match r.label {
                 "Top buttons" => self.phone_lay(true),
-                crate::place::ROW if tv() => continue,
+                crate::place::ROW | crate::spread::ROW if tv() => continue,
                 crate::place::ROW => self.phone_lay(false),
                 _ if !r.live => continue,
                 _ => on_page(held(self.setting(&r), r.label, notes), pg),
             });
         }
         let tabs = self.knob(settings::LIST_ROW) != "One long list";
-        json!({ "key": "customize", "t": "Customize", "full": true, "deep": true, "tabs": tabs, "find": "Find a choice", "blocks": b })
+        json!({ "key": "customize", "t": "Customize", "full": true, "deep": true, "tabs": tabs, "find": "Find a choice", "ways": self.ways(), "blocks": b })
     }
 
     // a row's menu, held on a phone (rowmenu:<page>=<name>): its name, its note, Hide this row | Hide this page | Pin to
@@ -256,12 +272,18 @@ impl App {
             let mine: Vec<u32> = [mine.ink, mine.a, mine.b].into_iter().flat_map(|c| [c; 8]).collect();
             m.push(json!({ "t": "Auto | from cover", "c": [0xff4a1c, 0xd4ff1a, 0x5ce9ff, 0xa066ff, 0xff4a1c], "on": on == "Auto", "do": go("Auto") }));
             m.push(json!({ "t": "Mood swing | every colour", "c": swing, "on": on == moods::SWING_NAME, "do": go(moods::SWING_NAME) }));
-            m.extend(moods::MOODS.iter().map(|m| json!({ "t": m.name, "c": [m.bg, m.a, m.b, m.ink], "on": on == m.name, "do": go(m.name) })));
+            let mut all: Vec<_> = moods::MOODS.iter().collect();
+            if self.experimental() {
+                let wall = crate::spread::moods::bars(); // (in the wall's order, one run round the hues)
+                all.sort_by_key(|m| wall.iter().position(|n| *n == m.name));
+            }
+            m.extend(all.iter().map(|m| json!({ "t": m.name, "c": [m.bg, m.a, m.b, m.ink], "on": on == m.name, "do": go(m.name) })));
             m.push(json!({ "t": "Custom", "c": mine, "on": on == "Custom", "do": go("Custom") }));
         }
-        let theme = self.theme().map_or("NetherFlow", |s| s.name);
+        let theme = self.theme_name();
         let mut t = vec![json!({ "t": "NetherFlow", "c": [0x0b0b10, 0xffffff], "on": theme == "NetherFlow", "do": "set:Theme=NetherFlow" })];
         t.extend(crate::themes::SKINS.iter().map(|s| json!({ "t": s.name, "c": [s.bg, s.ink], "on": theme == s.name, "do": format!("set:Theme={}", s.name) })));
+        t.push(json!({ "t": crate::themes::GLASS, "c": [0x10141c, 0xf3f6ff], "on": theme == crate::themes::GLASS, "do": format!("set:Theme={}", crate::themes::GLASS) }));
         let mut page: Vec<(&str, Vec<Value>)> = vec![("Themes", vec![json!({ "k": "themes", "items": t })]), ("Moods", if m.is_empty() { vec![] } else { vec![json!({ "k": "moods", "items": m })] }), ("Backgrounds", vec![]), ("Your own", vec![]), ("Motion", vec![])];
         let link = crate::extreme::mv::LINK;
         let extreme = self.store.get("netherflow.kinetic") == "On";
@@ -274,6 +296,7 @@ impl App {
         for r in rows.iter() {
             let i = match r.label {
                 "Background" => 2,
+                "Glass" => 0,
                 "Your colours" => 1,
                 "Your pictures" | "Picture change" | "Picture dim" | "Picture blur" => 3,
                 l if l == crate::word::ROW || l == link && !extreme => 3,
@@ -296,8 +319,8 @@ impl App {
 // and Layout), not a computer's window, its file boxes and its apps, nor its island or its lyrics over other apps
 fn phone_row(r: &settings::Row) -> bool {
     const PC: [&str; 11] = ["Cursor", "Keyboard focus", "Interface size", crate::fonts::EMOJI_ROW, crate::dbl::ROW, "Discord status", "Listen together requests", "Lyrics timing", "Voice pack", "Hey NetherFlow", "Your other NetherFlow"];
-    if tv() && (r.label == crate::place::ROW || r.label == "Drive mode" || r.label == own::NEWS || r.label == "Mic button" && DEAF.load(Relaxed)) {
-        return false; // (nothing to drag its parts with; no road; no notifications; nothing to speak into)
+    if tv() && (r.label == crate::place::ROW || r.label == crate::spread::ROW || r.label == "Drive mode" || r.label == own::NEWS || r.label == "Mic button" && DEAF.load(Relaxed)) {
+        return false; // (nothing to drag its parts with; its panels beside its song; no road; no notifications; nothing to speak into)
     }
     r.label != "Home" && (r.live || r.label == "Top buttons" || r.label == crate::place::ROW) && !PC.contains(&r.label) && !island(r.label)
 }

@@ -15,6 +15,7 @@ import java.io.File
 // one, and only takes it if it's signed with the same key. What comes of it goes back to the app ("installer").
 object Install {
     const val DONE = "io.github.volodya_rua.netherflow.INSTALLED"
+    private val key = java.util.UUID.randomUUID().toString() // (this run's: any app can open MainActivity, the installer alone answers with it)
 
     fun apk(a: Activity, path: String) {
         if (Build.VERSION.SDK_INT >= 26 && !a.packageManager.canRequestPackageInstalls()) {
@@ -31,7 +32,7 @@ object Install {
                 val id = pi.createSession(PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL))
                 pi.openSession(id).use { s ->
                     f.inputStream().use { i -> s.openWrite("NetherFlow.apk", 0, f.length()).use { o -> i.copyTo(o); s.fsync(o) } }
-                    val back = Intent(a, MainActivity::class.java).setAction(DONE)
+                    val back = Intent(a, MainActivity::class.java).setAction(DONE).putExtra("key", key)
                     val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                     s.commit(PendingIntent.getActivity(a, 7, back, flags).intentSender)
                 }
@@ -44,6 +45,7 @@ object Install {
     // (the installer's answer, to MainActivity: its own box shown when it asks the user — else done, or why not)
     fun answer(a: Activity, i: Intent): Boolean {
         if (i.action != DONE) return false
+        if (i.getStringExtra("key") != key) return true
         when (val st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION") val ask = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)

@@ -3,24 +3,32 @@ use super::super::super::*;
 use crate::{gallery, presets, story, voice};
 
 impl App {
-    pub(super) fn boxes_over(&mut self) -> Option<Value> {
-        if let Some((heard, ask)) = Some(self.voice_phone()).filter(|v| v.0.is_some() || v.1.is_some()) {
-            let mut b = Vec::new();
-            if let Some((said, hint)) = heard {
-                b.push(text_big(&said));
-                if !hint.is_empty() {
-                    b.push(text(&hint, "note"));
-                }
-            }
-            let mut kick = "Voice control";
-            if let Some((k, words, buttons)) = ask {
-                kick = k;
-                b.push(text(&words, "body"));
-                let items: Vec<Value> = buttons.iter().rev().enumerate().map(|(i, (w, v, _))| json!({ "t": w, "do": self.tap(Act::Voice(voice::Act::Answer(v.to_string()))), "main": i == 0 })).collect();
-                b.push(btns(items.into_iter().rev().collect()));
-            }
-            return Some(json!({ "key": "voice", "t": kick, "box": true, "blocks": b }));
+    /// Voice control: what's being heard, its question — over whatever's open. (Drive mode shows what's heard in its page.)
+    pub(super) fn voice_box(&mut self) -> Option<Value> {
+        let (heard, ask) = self.voice_phone();
+        if ask.is_none() && (heard.is_none() || self.driving()) {
+            return None;
         }
+        let mut b = Vec::new();
+        if let Some((said, hint)) = heard {
+            b.push(text_big(&said));
+            if !hint.is_empty() {
+                b.push(text(&hint, "note"));
+            }
+        }
+        let mut kick = "Voice control";
+        if let Some((k, words, buttons)) = ask {
+            kick = k;
+            b.push(text(&words, "body"));
+            let items: Vec<Value> = buttons.iter().rev().enumerate().map(|(i, (w, v, _))| json!({ "t": w, "do": self.tap(Act::Voice(voice::Act::Answer(v.to_string()))), "main": i == 0 })).collect();
+            b.push(btns(items.into_iter().rev().collect()));
+        } else if self.voice_busy() {
+            b.push(btns(vec![btn("Stop", "X", self.tap(Act::Voice(voice::Act::Off)))]));
+        }
+        Some(json!({ "key": "voice", "t": kick, "box": true, "blocks": b }))
+    }
+
+    pub(super) fn boxes_over(&mut self) -> Option<Value> {
         if let Some(s) = self.presets_shown() {
             return Some(self.presets_sheet(s));
         }
@@ -218,9 +226,7 @@ impl App {
 
     /// Back on one of these: closed (true).
     pub(super) fn boxes_shut(&mut self, ctx: &egui::Context) -> bool {
-        if self.voice_phone().1.is_some() {
-            self.act(ctx, Act::Voice(voice::Act::Answer(String::new())));
-        } else if self.presets_shown().is_some() {
+        if self.presets_shown().is_some() {
             self.act(ctx, Act::Presets(presets::Act::Close));
         } else if self.gallery_back() {
         } else if self.story_shown().is_some() {

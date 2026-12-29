@@ -100,6 +100,32 @@ pub fn arrows(ctx: &egui::Context) -> bool {
     ARROWS.load(Relaxed) + 1 >= ctx.cumulative_pass_nr()
 }
 
+/// ← → for a page that walks sideways by itself (the mood menu's wall: spread/moods.rs): which way, this frame.
+pub(crate) fn step(ctx: &egui::Context) -> i32 {
+    ARROWS.store(ctx.cumulative_pass_nr(), Relaxed);
+    if ctx.memory(|m| m.focused().is_some() || m.top_modal_layer().is_some()) { 0 } else { ctx.input(|i| i.key_pressed(egui::Key::ArrowRight) as i32 - i.key_pressed(egui::Key::ArrowLeft) as i32) }
+}
+
+/// A panel's pages turned without a strip (Settings as a magazine's page): ← → while nothing has the keys, and the wheel
+/// `over` them, a notch a page, a touchpad's swipe one every 90 points. How many on.
+pub fn turned(ctx: &egui::Context, over: bool) -> i32 {
+    static LEFT: Mutex<f32> = Mutex::new(0.); // (a turn not yet a page)
+    let mut left = LEFT.lock().unwrap();
+    *left = if over { *left + ctx.input(|i| i.events.iter().map(|e| match e { egui::Event::MouseWheel { unit, delta, .. } => -(delta.x + delta.y) / if *unit == egui::MouseWheelUnit::Point { 90. } else { 1. }, _ => 0. }).sum::<f32>()) } else { 0. };
+    let by = left.signum() * (left.abs() + 0.01).floor();
+    *left -= by;
+    step(ctx) + by as i32
+}
+
+/// `id`'s pages, `n` of them, on page `i`: kept, for `at`; `count`: how many there were.
+pub fn keep(ctx: &egui::Context, id: &'static str, i: usize, n: usize) {
+    put(ctx, id, i);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("swipe-n", id)), n));
+}
+pub fn count(ctx: &egui::Context, id: &'static str) -> usize {
+    ctx.data(|d| d.get_temp(egui::Id::unique(("swipe-n", id)))).unwrap_or(0)
+}
+
 /// The page `id` was on when last drawn (its first, before).
 pub fn at(ctx: &egui::Context, id: &'static str) -> usize {
     ctx.data(|d| d.get_temp::<Pg>(egui::Id::unique(("swipe", id)))).map_or(0, |s| s.cur)

@@ -292,6 +292,7 @@ impl App {
             let tx = l + d * 0.5 + (rr.width() - d) * s * 0.5;
             p.circle_filled(pos2(tx, mid), d * 0.5 + 6., fade(th.a, 0.22)); // (a ring of the accent round it)
             p.circle_filled(pos2(tx, mid), d * 0.5, th.a);
+            crate::themes::look::dome(&p, pos2(tx, mid), d * 0.5, 999.);
         }
 
         // ---------- the note; Mute or Unmute ----------
@@ -302,7 +303,7 @@ impl App {
         let words = if self.muted { "Unmute" } else { "Mute" };
         let hr = ui::hit(ui, "vol-menu-mute", ir, words);
         let on = crate::screen::css(&ctx, egui::Id::unique("vol-menu-mute-h"), hr.hovered(), 0.2, crate::island::EASE); // (.mi: .2 s, CSS's ease)
-        p.rect_filled(ir, 10., fade(th.hair(), on));
+        crate::themes::look::band(&p, &th, ir, 10., on);
         self.icons.paint(&p, if self.muted { &icons::SPEAKER } else { &icons::MUTE }, pos2(ir.left() + 19., ir.center().y), 16., th.a);
         txt(words, 11., Fam::Mono, th.ink).max(ir.width() - 50.).paint(&p, pos2(ir.left() + 40., ir.center().y), Align2::LEFT_CENTER);
         if hr.clicked() {

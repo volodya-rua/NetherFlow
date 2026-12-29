@@ -11,13 +11,19 @@ const CARS: &str = "netherflow.cars"; // (a Bluetooth's name → yours, or not)
 pub const SIZE: &str = "Interface size";
 const SIDE: &str = "Horizontal layout"; // (a phone held sideways: Player.kt)
 pub const NEWS: &str = "Update notifications"; // (settings.rs's own row: On only where Android lets it)
+const SHADE: &str = "Player in notifications"; // (there only while the phone hides them: Phone.kt, player)
+const TWICE: &str = "Double tap"; // (on the song's page: Player.kt, stage)
+const ISLE: &str = "Song in the island"; // (the phone's own, where it doesn't come by itself: Isle.kt)
 
 // each row: its name, its choices (the first: as it comes, kept as nothing — but the lock screen's, On as it comes since
-// the user's word, 23 Dec, and both its choices kept by name: own, own_do), its words, where it's kept
+// the user's word, 23 Dec, and the island's, On on vivo's and iQOO's phones, both their choices kept by name: own, own_do),
+// its words, where it's kept
 const ROWS: &[(&str, &[&str], &str, &str)] = &[
     ("Lyrics on the lock screen", &["Off", "On"], "The sung line under the song's name, on the widget too.", "netherflow.locklyrics"),
     (SIZE, &["100%", "110%", "125%", "150%"], "Bigger buttons, lists and words. Lyrics have their own size.", "netherflow.uisize"),
     (SIDE, &["New", "Classic"], "Phone held sideways: the new look, or Classic, as in 1.6.5.", "netherflow.sideways"),
+    (TWICE, &["Off", "On"], "On the song's page: a side skips back or on, the middle pauses or plays.", "netherflow.dbltap"),
+    (ISLE, &["Off", "On"], "Can show the song beside the clock or round the camera while other apps are open.", "netherflow.isle"),
     ("In the car", &["Drive mode", "Off"], "Drive mode opens with Android Auto or your car's Bluetooth.", "netherflow.cardrive"),
     ("Play when connected", &["On", "Off"], "Plays on when Bluetooth, a cable or Android Auto connects.", "netherflow.connectplay"),
 ];
@@ -28,7 +34,10 @@ pub struct Own {
     auto: bool,  // (Android Auto running)
     pub bt: String, // (the Bluetooth the sound goes to: its name)
     pub notes: bool, // (it lets the app notify)
+    hid: bool,       // (it has said that it doesn't)
     alone: bool, // (the phone lets the app open by itself: "Display over other apps")
+    isle: String, // (how the song gets into its island: Isle.kt's way)
+    vivo: bool,
     pub car: bool,
     drove: bool, // (Drive mode came up by itself: it goes the same way)
     asked: Vec<String>,
@@ -38,7 +47,7 @@ impl App {
     fn own(&self, row: &str) -> &str {
         let r = ROWS.iter().find(|r| r.0 == row).unwrap_or(&ROWS[0]);
         let v = self.store.get(r.3);
-        if r.1.contains(&v) { v } else if r.0 == ROWS[0].0 { "On" } else { r.1[0] }
+        if r.1.contains(&v) { v } else if r.0 == ROWS[0].0 || r.0 == ISLE && self.phone.own.vivo { "On" } else { r.1[0] }
     }
 
     /// The screens' size (Kotlin's own: Rust's picture stays as it is).
@@ -51,14 +60,41 @@ impl App {
         self.own(SIDE) == "Classic"
     }
 
+    /// Two quick taps on the song's page do something (Kotlin's: Player.kt).
+    pub(super) fn own_twice(&self) -> bool {
+        self.own(TWICE) == "On"
+    }
+
+    /// The song wanted in the phone's island (Kotlin's: Isle.kt).
+    pub(super) fn own_isle(&self) -> bool {
+        self.own(ISLE) == "On"
+    }
+
     /// Settings' own of its section `n`: after the computer's there.
     pub(super) fn own_rows(&self, n: &str) -> Vec<Value> {
         let row = |n: &str| ROWS.iter().find(|r| r.0 == n).map_or(Value::Null, |r| json!({ "k": "choice", "t": r.0, "s": if tv() { r.2.replace(", on the widget too", "").replace("Bluetooth, a cable or Android Auto", "Bluetooth or a cable") } else { r.2.into() }, "cur": self.own(n), "opts": r.1, "do": format!("own:{n}") }));
         let ask = |t: &str, s: &str, w: &str| json!({ "k": "btns", "t": t, "s": s, "items": [{ "t": w, "do": format!("own:{t}={w}") }] });
         match n {
             "Basics" => return vec![row(SIZE)],
-            "Player" if !tv() => return vec![row(SIDE)],
+            "Player" if !tv() => {
+                let mut b = vec![row(SIDE)];
+                match self.phone.own.isle.as_str() {
+                    "live" => {
+                        b.push(row(ISLE));
+                        if self.phone.own.vivo {
+                            b[1]["s"] = "Can show the song in Origin Island while other apps are open.".into();
+                        }
+                    }
+                    "ask" => b.push(ask(ISLE, "Once, in vivo's settings: Audio source apps › All apps › NetherFlow.", "Open")),
+                    _ => {}
+                }
+                if self.phone.own.hid {
+                    b.push(ask(SHADE, "NetherFlow's notifications are off here. Some phones hide the player with them.", "Turn on"));
+                }
+                return b;
+            }
             "Lyric extras" if !tv() => return vec![row(ROWS[0].0)], // (a TV has no lock screen)
+            "Controls" if !tv() => return vec![row(TWICE)],
             // (home's two: the computer's one row, "Home", said as each by itself)
             "Home" => {
                 let pick = self.home_rows();
@@ -124,12 +160,14 @@ impl App {
                 self.set(ctx, "Home", to.to_string());
             }
             "Wheel mode" => (self.panel, self.menu, self.phone.wheel) = (None, None, true), // (over.rs)
+            SHADE => self.phone.tell.push("notes"),
+            ISLE if v == "Open" => self.phone.tell.push("isle"),
             "Home-screen widget" => self.phone.tell.push("widget"),
             "Start by itself in the car" => self.phone.tell.push("alone"),
             "Android Auto" => self.phone.tell.push("auto"),
             _ => {
                 if let Some(r) = ROWS.iter().find(|r| r.0 == row && r.1.contains(&v)) {
-                    self.store.set(r.3, if v == r.1[0] && r.0 != ROWS[0].0 { "" } else { v });
+                    self.store.set(r.3, if v == r.1[0] && r.0 != ROWS[0].0 && r.0 != ISLE { "" } else { v });
                 }
             }
         }
@@ -140,7 +178,8 @@ impl App {
     pub(super) fn own_route(&mut self, ctx: &egui::Context, data: &str) {
         let Ok(v) = serde_json::from_str::<Value>(data) else { return };
         let o = &mut self.phone.own;
-        (o.auto, o.alone, o.notes, o.bt) = (v["auto"] == true, v["alone"] == true, v["notes"] == true, v["bt"].as_str().unwrap_or("").to_string());
+        (o.isle, o.vivo) = (v["isle"].as_str().unwrap_or("").to_string(), v["vivo"] == true);
+        (o.auto, o.alone, o.notes, o.hid, o.bt) = (v["auto"] == true, v["alone"] == true, v["notes"] == true, v["notes"] == false, v["bt"].as_str().unwrap_or("").to_string());
         self.own_car(ctx, v["added"].as_str().unwrap_or(""));
     }
 

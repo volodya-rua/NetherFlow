@@ -31,31 +31,70 @@
 
 <a id="whats-new"></a>
 
-## What's new in 1.6.10
+## What's new in 1.6.11
 
 **Coming from 1.6.5?** The Windows installer and the Linux .deb take the place of 1.6.5, and NetherFlow can bring over
 your playlists, likes and settings. If you installed 1.6.5 for all users on Windows, or use a portable copy, remove the
 old one yourself. On Android it installs as a new app beside 1.6.5, not as an update of it.
 
-- **Your phone sideways, the classic way (Android):** Settings › Player › Horizontal layout brings back the view of 1.6.5,
-  with the timeline and the controls along the bottom. It starts with New, the view of 1.6.9
-- **Radio:** a station that drops out is back sooner. For the first ten minutes the app waits a minute at most before it
-  tries again, unless the station asks for longer
-- **Downloads:** when a podcast's, audiobook's or concert's own site says it has had too many requests, the app says so
-  and carries on by itself later. Liked songs that are saved by themselves don't wait for it
-- **Lyrics with your downloads:** if the LRCLIB lyrics database is busy while a song is saved, its lyrics are looked for
-  again later
-- **Lyrics tags:** after an error from the lyrics site a song's tag is tried once more, so a single error doesn't hold up
-  the rest of the list
-- **Autoplay on a TV:** the next song is looked for before the last one ends
-- **Small fixes:** the opening animation could play twice on a phone just switched on, a song could miss its lyrics from
-  YouTube Music after a quick Next, and stopping a TV while its song was still being found left the app silent
+- **Glass, a new theme:** panels, bars and buttons turn to frosted glass over your own background, in the colours behind
+  them. Your background, mood and fonts stay as you picked them. It's in the mood menu with the other themes, as Frost,
+  Clear or Smoke. On a computer, if you bring your 1.6.5 settings over and Glass was your pick, this one shows in its
+  place. A computer without a graphics card keeps the plain look until you turn Background quality On
+- **New panels to pick:** Settings has a choice called Panels. Experimental turns the queue, Settings, the mood menu, the
+  sound and the other panels into full pages, each with its subject in letters as large as the page. Classic is the look
+  they've always had, and the one NetherFlow starts with. Small windows and TVs keep Classic
+- **Box buttons:** Settings has a choice called Button shape. Box gives the buttons smooth, rounded corners. Capsule, with
+  its round ends, is the one NetherFlow starts with. Some themes have buttons of their own and keep them
+- **The words round the play button:** Play button words, in Settings, turns them off. The button then keeps its size under
+  the pointer too
+- **Where a song plays from:** a small tag on the player says where the sound comes from (YouTube, your own file, a saved
+  song, Audius, a podcast, a radio station) and what it is, for example Opus 141 or FLAC 24/96. On phones it's under the
+  time. Quality tag, in Settings, turns it off
+- **Double tap, on phones:** two quick taps on the song's page skipped ten seconds, or paused it. They now do that only
+  with Double tap, in Settings, turned on
+- **Boxes that fit** (Frosted background): the boxes behind the player's controls are sized to what's in them, and follow the
+  parts you move, size or hide in Layout. Two that come near each other run into one, and part again
+- **Lyrics that keep their lines:** on phones, the line being sung keeps its line breaks while the controls hide or come
+  back. The next line uses the room there is
+- **The song in your phone's island:** on vivo and iQOO phones sold outside China (Android 16 and newer), and on some other
+  phones with Android 16's Live Updates, Settings has a choice called Song in the island. Where the phone allows it, it shows
+  the song beside the clock or round the camera while other apps are open. On vivo phones sold in China (Android 17 and
+  newer) a row in Settings opens vivo's own page, where you let NetherFlow in. We haven't tried it on a vivo or iQOO phone
+- **Android, a privacy fix:** in versions before this one, another app on your phone could ask NetherFlow for your liked
+  songs, recently played and playlists. Now only Android Auto, Google's assistant and your phone's own system can
+- **The player in your phone's notifications:** on Android 13 and newer a new app's notifications stay off until you allow
+  them, which can hide the music player too. NetherFlow now asks when the first song starts. If you said no, Settings has
+  the way back, on its Player page. Allowing them also lets NetherFlow tell you when a new version is out
+- **Voice control:** on phones the mic turns off with Back, a second tap or Stop, and it says what's wrong when it can't hear
+  you. On Windows it also picks up a quiet microphone, and if your usual one gives nothing, the one set for calls listens
+  too (not when Microsoft's online recognition does the listening). New on Linux, in English, with the voice pack you
+  choose to download: in Settings pick Advanced, then get the Voice pack and turn on Mic button
+- **Search:** type a well-known song's name alone and the top result is much more often the song itself, with covers and
+  remixes under it. A phone starts with its own country's charts and catalogue, as a computer does
+- **Covers:** more songs get their cover. A song with no cover found gets a drawn one that says so, in place of an empty
+  square
+- **Lighter:** a music video behind the lyrics takes less memory on Windows, and what Settings and the mood menu load to
+  show the backgrounds is let go once they're closed
+- **A new first look:** NetherFlow now starts with the Tide background and the Rise mood. If you liked Smoke or Auto, pick
+  it again; other picks stay
+- **Tactical and Ops:** pick Pictures under Background to have your own pictures behind these themes. The Ops theme now
+  has the day's last light
+- **Linux without a graphics card:** the Tide, Glyph and Folds backgrounds draw within seconds. They could stop the app
+  for minutes
+- **Privacy policy:** it now says that a story picture or clip you make with the Pictures background shows your picture,
+  that a Mix with a friend link is usually kept, encrypted, on NetherFlow's relay, that voice control is on Linux too, with
+  the voice pack, and that on Windows the microphone set for calls can listen as well. The app asks you to agree once more
+- **Follow along:** after the terms, NetherFlow shows its maker's Instagram once. Continue closes it
+- **Opening animation:** on computers, the I key doesn't play it any more. About there still has it
+- **New in 1.6.10, released 29 December:** the classic sideways view for phones, a dropped radio station back sooner, and
+  small fixes
 - **New in 1.6.9, released 28 December:** a TV's song on the phone's lock screen, no lyrics, next songs, lists or downloads
   looked up by the app on its own before you accept the terms, and fewer requests
 - **New in 1.6.8, released 28 December:** no more 30-second previews, a button for the sounds on the player, lyrics tags
   on Android, and an opening animation you can turn off
 - **New in 1.6.7, released 27 December:** quicker everywhere, a new opening, NetherFlow for Android TV and Google TV (in
-  its own file, NetherFlow-1.6.10-android-tv.apk), import from more places, and Listen together from Discord (Windows and
+  its own file, NetherFlow-1.6.11-android-tv.apk), import from more places, and Listen together from Discord (Windows and
   Linux)
 
 The full notes for this release and every earlier one are in the [changelog](CHANGELOG.md).
@@ -152,7 +191,7 @@ The full notes for this release and every earlier one are in the [changelog](CHA
   plays from your phone, so open it there first. Android Auto shows apps from outside Google Play once its *Unknown
   sources* developer setting is on
 - **Android TV and Google TV**: NetherFlow for the TV, worked by the remote, from its own file
-  (NetherFlow-1.6.10-android-tv.apk). A few phone features, such as Make a story, aren't on it.
+  (NetherFlow-1.6.11-android-tv.apk). A few phone features, such as Make a story, aren't on it.
   Needs Android 8 or newer; older TVs stay on version 1.6.5. It can't be played to from a phone or computer (version
   1.6.5 can)
 - **Updates**: the Windows and Android apps look for a newer release on GitHub and, when you choose to get it, download it
@@ -163,9 +202,13 @@ The full notes for this release and every earlier one are in the [changelog](CHA
 ## Themes
 
 One tap changes the whole app: every button, the colours, the fonts, the cursor, the timeline, the background, even how
-the lyrics come in. Besides NetherFlow's own look, above, there are six.
+the lyrics come in. Besides NetherFlow's own look, above, there are six. A seventh, Glass, keeps your own background, mood and
+fonts, and turns the panels, bars and buttons over them to frosted glass.
 
 <table>
+  <tr>
+    <td colspan="3" valign="top"><img src="docs/media/site/theme-glass.webp" alt="The Glass theme: Settings as a pane of frosted glass over violet northern lights"><br><b>Glass</b><br><sub>Panels, bars and buttons of frosted glass over your own background, in the colours behind them: Frost, Clear or Smoke</sub></td>
+  </tr>
   <tr>
     <td width="33%" valign="top"><img src="docs/media/site/theme-stickman-960.webp" alt="The Stickman theme"><br><b>Stickman</b><br><sub>Notebook paper and ink, with stick figures dancing to the beat</sub></td>
     <td width="33%" valign="top"><img src="docs/media/site/theme-spider-960.webp" alt="The Spider theme"><br><b>Spider</b><br><sub>A comic book at night, a masked hero swinging through the city, POW and WHAM on the beat</sub></td>
@@ -271,7 +314,7 @@ NetherFlow is **first, or tied for first, in seven categories**. The others beat
 | | NetherFlow | Spotify | Apple Music | YouTube Music |
 |:--|:--|:--|:--|:--|
 | Moving backgrounds | ✓ 39, and they can move with the beat; more in the Gallery | ~ Canvas loops, when the artist made one | ~ animated album covers | ~ music videos |
-| Themes that change the whole app | ✓ 6, and the song page's parts can be moved, resized or hidden | ✗ | ✗ | ✗ |
+| Themes that change the whole app | ✓ 6, plus Glass over your own background, and the song page's parts can be moved, resized or hidden | ✗ | ✗ | ✗ |
 | Colour moods | ✓ 73 | ✗ | ✗ | ✗ |
 | **Score** | **10** | 6 | 7 | 6 |
 
@@ -441,7 +484,7 @@ app better.
 ## Privacy
 
 NetherFlow has no accounts and no tracking of what you do, and nothing it sends reaches its developer in a form anyone there can read, apart from one install count: each install adds 1 to a public number, once, with nothing about you, unless you untick Count me once. Your settings, library and saved songs
-stay on your device, unless you turn on Sync, which keeps your library the same on your devices through NetherFlow's relay, encrypted with a key from your library code. When you use it, it talks directly to the services above (GitHub too: to look for a newer NetherFlow, for the Gallery and for word-by-word lyrics from the AMLL TTML DB; radio-browser.info and stations' own servers for live radio; podcast hosts and the Internet Archive for podcasts, audiobooks and live concerts), which see your IP address. On Windows, the optional voice pack and lyrics timing are downloaded from Hugging Face. When you tap the mic on Android, your phone's speech service (usually Google's) turns that sentence into words; on Windows, it goes to Microsoft only if you've turned on Online speech recognition in Windows' settings. Play on a TV or speaker talks only to devices on your own Wi-Fi, and the TV or speaker fetches the song itself. A
+stay on your device, unless you turn on Sync, which keeps your library the same on your devices through NetherFlow's relay, encrypted with a key from your library code. When you use it, it talks directly to the services above (GitHub too: to look for a newer NetherFlow, for the Gallery and for word-by-word lyrics from the AMLL TTML DB; radio-browser.info and stations' own servers for live radio; podcast hosts and the Internet Archive for podcasts, audiobooks and live concerts), which see your IP address. On Windows and Linux, the optional voice pack, and on Windows lyrics timing, are downloaded from Hugging Face. When you tap the mic on Android, your phone's speech service (usually Google's) turns that sentence into words; on Windows, it goes to Microsoft only if you've turned on Online speech recognition in Windows' settings. Play on a TV or speaker talks only to devices on your own Wi-Fi, and the TV or speaker fetches the song itself. A
 playlist you share travels inside its link or, as a short link, is kept on NetherFlow's relay, encrypted, with the key only in the link (the page it opens, on GitHub Pages, never gets the songs or the key); one you
 edit together is kept on NetherFlow's own relay (on Cloudflare; for now public relays too, as a backup), encrypted with a key from its link, so anyone with the link can read and change it. The full [Privacy Policy](https://volodya-rua.github.io/NetherFlow/legal.html#privacy) is in the app and on the website.
 

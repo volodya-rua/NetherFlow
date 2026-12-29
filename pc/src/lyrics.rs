@@ -61,6 +61,7 @@ pub struct State {
     skip: Option<String>,   // (a song with no timed words whose words were asked for all the same: V, the bar's cover)
     on: (Shows, u64, usize, Option<usize>), // (what the stage shows — which song's, which lyrics, which line: its entrance plays when it changes)
     since: f64,
+    whole: bool,            // (that line is made for the whole screen, a phone's controls gone: whole())
     map_y: f32,             // (the song map, scrolled)
     sheet_y: f32,           // (the words not timed to the song, scrolled; the wheel last on them)
     wheel_at: f64,
@@ -1176,6 +1177,11 @@ impl App {
         format!("   lyricsunder translation {} | backing {} | lines {ntr} {nbg} | tr {tr:?} | bg {bg:?}", self.knob("Translation line"), self.knob("Backing vocals"))
     }
 
+    /// Whether a line of the song's words is being sung now, or its first is to come (Settings' pages show it: spread/settings.rs).
+    pub(crate) fn sung_now(&self) -> bool {
+        self.lyrics_shows() == Shows::Lines && !self.extreme_on()
+    }
+
     /// The stage while a song plays and Settings > Show isn't Cover: its lyrics drawn in `mid` (`live`: the engine's
     /// spectrum). false: it has none to show — the cover view is drawn there instead, as before.
     pub fn lyrics_stage(&mut self, ui: &mut egui::Ui, c: &Cx, acts: &mut Vec<crate::Act>, room: &mut u32, mid: egui::Rect, _live: Option<&[u8; 512]>) -> bool {
@@ -1191,6 +1197,10 @@ impl App {
         let kin = self.extreme_line(t, lyr.as_deref().filter(|_| shows == Shows::Lines), idx, |i, l| { let d = timing::deck(&l.lines, i, dur, l.pace); (d.words, d.times) }); // (Extreme lyrics: the stage's moment, to extreme.rs)
         // (what's on the stage: its entrance plays again when it changes — another line, other lyrics)
         let on = (shows, self.lyrics.load, lyr.as_ref().map_or(0, |l| Arc::as_ptr(l) as usize), idx);
+        // (a line keeps the room it came in — its size and where it breaks never change as a phone's controls go or come back —,
+        // the next one has all there is then)
+        let (small, large, gone) = self.stage_rooms(mid);
+        self.lyrics.whole = whole(self.lyrics.whole, on != self.lyrics.on, gone);
         if on != self.lyrics.on {
             if on.2 != self.lyrics.on.2 {
                 (self.lyrics.sheet_y, self.lyrics.wheel_at) = (0., f64::NEG_INFINITY);
@@ -1202,11 +1212,15 @@ impl App {
         if shows == Shows::Loading {
             self.flow_for(0.5);
         }
-        let near = if crate::ui::low(c.h) { 0. } else { self.phone.stage[5] }; // (Horizontal layout's Classic: the sung line alone till its controls go — Player.kt)
+        // (Horizontal layout's Classic: the sung line alone over the controls — Player.kt —, the ones beside it once they've gone)
+        let over = self.phone.stage[5];
+        let kit = if self.lyrics.whole { egui::lerp(over..=1., gone) } else { over };
+        let near = if crate::ui::low(c.h) { 0. } else { kit };
         // (…and with no look of the lyrics' picked, 1.6.5's: that line large — Shell.kt's classic())
         let old = crate::phone::on() && !crate::phone::tv() && c.w > c.h && self.own_classic() && !self.side_by() && self.store.get("netherflow.lanim").is_empty();
-        let mut s = stage::Stage { near, kit: self.phone.stage[5], p: c.p.clone(), th: c.th, win: egui::vec2(c.w, c.h), room: mid, ls: self.sing_ls(self.lyrics_size().1) * self.place_ls(), al: self.lyrics_align().1, t, since: if crate::cursor::motion() { (self.flow - self.lyrics.since) as f32 } else { 1e4 } }; // (less motion: each entrance done)
+        let mut s = stage::Stage { near, kit, p: c.p.clone(), th: c.th, win: egui::vec2(c.w, c.h), room: if self.lyrics.whole { large } else { small }, now: mid, least: small.size(), ls: self.sing_ls(self.lyrics_size().1) * self.place_ls(), al: self.lyrics_align().1, t, since: if crate::cursor::motion() { (self.flow - self.lyrics.since) as f32 } else { 1e4 } }; // (less motion: each entrance done)
         let mut lean = self.lean_from(&s.p); // (the deck leans to the mouse: cursor.rs)
+        let mut fills = None; // (a line that keeps its room, if that's what's drawn: how much of it it may fill)
         stage::under::set(self.knob("Translation line") == "Under the line", self.knob("Backing vocals") == "Small", lyr.as_ref(), idx); // (the sung line's translation and backing vocals)
         match (shows, lyr) {
             (Shows::Lines, Some(l)) => {
@@ -1220,27 +1234,41 @@ impl App {
                 // — the page's phone .mid)
                 let up = crate::ui::upright(c.w, c.h);
                 let strip = if up { egui::Rect::from_min_max(mid.min, egui::pos2(mid.max.x, mid.min.y + if crate::phone::on() { 52. } else { (0.26 * mid.height()).round() })) } else { mid };
-                let w = if mid.width() < 0.55 * c.w || parts == "Off" || near <= 0. { 0. } else { stage::map(ui, &s, &l, idx, ip, dur, strip, &mut self.lyrics.map_y, show.min(near), self.panel.is_none(), parts, acts) };
+                let shown = if near < 1. || self.lyrics.whole { near.min(c.ctx.animate_value_with_time(egui::Id::unique("lyr-map-near"), near, 0.4)) } else { 1. };
+                let w = if mid.width() < 0.55 * c.w || parts == "Off" || near <= 0. { 0. } else { stage::map(ui, &s, &l, idx, ip, dur, strip, &mut self.lyrics.map_y, show.min(shown), self.panel.is_none(), parts, acts) };
+                let beside = if self.lyrics.whole { 1. } else { over };
+                for r in [&mut s.room, &mut s.now] {
+                    if w > 0. && up {
+                        r.min.y += strip.height() + 16.;
+                    } else if w > 0. {
+                        r.max.x -= (w + 48.) * beside;
+                    }
+                }
                 if w > 0. && up {
-                    s.room.min.y = strip.max.y + 16.;
+                    s.least.y -= strip.height() + 16.;
                 } else if w > 0. {
-                    s.room.max.x -= (w + 48.) * near;
+                    s.least.x -= (w + 48.) * beside;
                 }
                 lean = self.lean_from(&s.p); // (not the map)
                 s.th = self.lyrics_th(s.th); // (the words in Customize › Lyrics colours: the map keeps the mood's)
                 match idx {
                     None => {
                         let art = crate::screen::cover(&mut self.covers, &c.ctx, &song, room);
-                        stage::intro(&s, &song, art, first, &l.lines[0].text, (t / 3.5 % 1.) as f32 * std::f32::consts::TAU, &self.lyrics_status(), crate::phone::on() && self.side_by());
+                        stage::intro(&s.at(s.middle()), &song, art, first, &l.lines[0].text, (t / 3.5 % 1.) as f32 * std::f32::consts::TAU, &self.lyrics_status(), crate::phone::on() && self.side_by());
                     }
                     Some(i) if !kin && !old && anim::draw(&mut self.lyrics.anim, &s, &l, i, dur, c, self.flow, &self.store) => {
+                        fills = anim::fills(&self.store);
                         if self.soul_in(false) {
                             lean = self.lean_from(&s.p); // (the light's the backdrop's: the words stay over it)
                         }
                     } // (Extreme lyrics on: Classic under them, as the page's useLanim)
                     Some(i) => {
                         let look = stage::LOOKS.iter().find(|x| x.0 == self.store.get("netherflow.lanim")).unwrap_or(&stage::LOOKS[0]).1;
-                        let look = if self.extreme_deck(&mut s.p, s.room) { stage::LOOKS[0].1 } else { look }; // (Extreme lyrics on: Classic, as the page's useLanim, and hidden under them — extreme.rs)
+                        // (each of Extreme lyrics' groups laid out once: in the room there is or will be)
+                        let its = if gone > 0. && gone < 1. { if self.phone_hides() { large } else { small } } else { mid };
+                        let its = egui::Rect::from_min_max(egui::pos2(its.min.x, its.min.y + s.now.min.y - mid.min.y), egui::pos2(its.max.x + s.now.max.x - mid.max.x, its.max.y));
+                        let look = if self.extreme_deck(&mut s.p, its) { stage::LOOKS[0].1 } else { look }; // (Extreme lyrics on: Classic, as the page's useLanim, and hidden under them — extreme.rs)
+                        fills = Some((0.72, false));
                         look(&s, &timing::deck(&l.lines, i, dur, l.pace));
                     }
                 }
@@ -1253,18 +1281,49 @@ impl App {
                 let words: Vec<&str> = l.lines.iter().map(|x| x.text.as_str()).filter(|x| !x.is_empty()).collect();
                 let frac = (dur > 0.).then(|| (self.clock().0 / dur) as f32);
                 s.th = self.lyrics_th(s.th); // (Customize › Lyrics colours)
+                s.room = s.now; // (a column to read along: as much of it as there's room for this moment)
                 let hr = stage::sheet(ui, &s, &words, &head, frac, &mut self.lyrics.sheet_y, &mut self.lyrics.wheel_at, self.t);
                 if hint && hr.is_positive() && crate::ui::hit(ui, "lyr-hint", hr, "Time them: Settings › Lyrics timing").clicked() {
                     acts.push(crate::Act::Voice(crate::voice::Act::LyrHint));
                 }
                 lean = self.lean_from(&s.p); // (nor the sheet)
             }
-            (Shows::Message, Some(l)) => stage::message(&s, "No words", l.note),
-            (Shows::Episode, _) => ep::draw(&s, &song),
-            _ => stage::message(&s, "Loading", "finding the lyrics"),
+            (Shows::Message, Some(l)) => stage::message(&s.at(s.middle()), "No words", l.note),
+            (Shows::Episode, _) => ep::draw(&s.at(s.middle()), &song),
+            _ => stage::message(&s.at(s.middle()), "Loading", "finding the lyrics"),
+        }
+        // (made for the whole screen, and the controls coming back: the line as it is, out of their way)
+        if let Some((share, middle)) = fills.filter(|_| self.lyrics.whole && gone < 1.) {
+            let share = if c.h <= 400. { 1. } else { share }; // (a phone sideways: it may fill it all)
+            let k = (s.least.y / (share * s.room.height())).min(1.);
+            s.into_now(lean, egui::lerp(k..=1., gone), middle);
         }
         self.lean(&s.p, lean, s.room);
         true
+    }
+}
+
+/// Whether the line on the stage has the whole screen (`was`: as the one before did): settled as a line comes in (`new`), by
+/// whether a phone's controls are there or gone (`gone`, 0 … 1) — while they're on their way, as the one before, which still leaves.
+fn whole(was: bool, new: bool, gone: f32) -> bool {
+    if new && (gone <= 0. || gone >= 1.) { gone >= 1. } else { was }
+}
+
+#[cfg(test)]
+mod whole_tests {
+    use super::whole;
+
+    // a line stays as it came in while the controls go and come back; the next one has what there is then
+    #[test]
+    fn a_line_keeps_its_room() {
+        let mut w = false;
+        let mut said = Vec::new();
+        // (new line?, how far the controls have gone)
+        for (new, gone) in [(true, 0.), (false, 0.4), (false, 1.), (true, 1.), (false, 0.5), (false, 0.), (true, 0.), (false, 0.3), (true, 0.6), (false, 1.), (true, 1.), (true, 0.2), (true, 0.)] {
+            w = whole(w, new, gone);
+            said.push(w);
+        }
+        assert_eq!(said, [false, false, false, true, true, true, false, false, false, false, true, true, false]);
     }
 }
 

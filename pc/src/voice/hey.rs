@@ -1,14 +1,14 @@
 // NetherFlow - Copyright (C) 2026 Volodya.rua - GNU GPL v3 only, with additional terms (credit, name and logo): see LICENSE and NOTICE.
-// "Hey NetherFlow" (Settings › Hey NetherFlow, with the voice pack), and one sentence for the mic tapped with the voice
-// pack: the desktop helper's hey.rs and the page's micSentence, moved in. The microphone through Windows' own voice
+// "Hey NetherFlow" (Settings › Hey NetherFlow, with the voice pack): the desktop helper's hey.rs, moved in. The
+// microphone through Windows' own voice
 // capture filter (the Voice Capture DSP: its echo cancelling takes out all this computer plays — the app's own music too
-// — with noise suppression and level), cut into what's said as the page cut it (its speechCutter, in pieces of 1024 at
-// 16 kHz), and only speech to the voice pack's Whisper (whisper.rs); what it heard told to the app (voice.rs), which does
+// — with noise suppression and level) — or, should that give nothing, as Windows shares it —, cut into what's said
+// (mic.rs), and only speech to the voice pack's Moonshine (moonshine.rs); what it heard told to the app (voice.rs), which does
 // the rest ("Hey NetherFlow" or not, the chime, the command). Nothing's kept: the sound's let go once it's been heard.
 // `wav`: the tests' recording in place of the mic, at its own pace.
+use super::mic::{Cutter, Source, PIECE};
 use super::{HeyMsg, Job, Msg, Say};
 use std::mem::{size_of, ManuallyDrop};
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::{Interface, GUID, PCWSTR};
@@ -21,74 +21,8 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::Variant::{VARENUM, VT_BOOL, VT_I4};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 
-const PIECE: usize = 1024;
-
-// ---- the page's speechCutter: from when someone starts speaking till they stop (`over` quiet pieces), 10 s at most,
-// with a third of a second from before; a click or a cough alone isn't speaking
-#[derive(Default)]
-struct Cutter {
-    got: Vec<Vec<f32>>,
-    floor: f32,
-    frames: u32,
-    talk: u32,
-    loud_n: u32,
-    quiet: u32,
-    level: f32,
-    over: u32,
-}
-
-impl Cutter {
-    fn new(over: u32) -> Self {
-        Cutter { over, ..Default::default() }
-    }
-    fn feed(&mut self, x: Vec<f32>) -> Option<Vec<f32>> {
-        self.frames += 1;
-        let rms = (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
-        self.level = (rms * 10.).min(1.);
-        self.floor = if self.frames == 1 || rms < self.floor { rms } else { self.floor * 1.01 }; // (the room's own sound: the quietest lately)
-        let loud = rms > (0.006f32).max(self.floor * 3.);
-        self.got.push(x);
-        if self.talk == 0 {
-            if loud {
-                (self.talk, self.loud_n) = (1, 1);
-            } else if self.got.len() > 5 {
-                self.got.remove(0);
-            }
-            return None;
-        }
-        self.talk += 1;
-        if loud {
-            self.loud_n += 1;
-        }
-        self.quiet = if loud { 0 } else { self.quiet + 1 };
-        if self.quiet >= self.over && self.loud_n < 3 {
-            // (only a click: still waiting)
-            (self.talk, self.loud_n, self.quiet) = (0, 0, 0);
-            let n = self.got.len();
-            self.got.drain(..n.saturating_sub(5));
-            return None;
-        }
-        if self.quiet < self.over && self.talk <= 156 {
-            return None;
-        }
-        (self.talk, self.loud_n, self.quiet) = (0, 0, 0);
-        Some(std::mem::take(&mut self.got).concat())
-    }
-    fn waiting(&self) -> bool {
-        self.talk == 0
-    }
-    fn rest(&self) -> Vec<f32> {
-        self.got.concat() // (what's been said so far)
-    }
-}
-
 // ---- the microphone, through Windows' voice capture filter in its own mode (it opens the default mic, and the default
-// speakers' sound as what to take out); or a test's recording, at its own pace
-enum Source {
-    Mic(Dsp),
-    Wav { pcm: Vec<f32>, at: usize, t0: Instant },
-}
-
+// speakers' sound as what to take out)
 struct Dsp {
     dmo: IMediaObject,
     buf: IMFMediaBuffer,
@@ -168,40 +102,6 @@ impl Drop for Dsp {
     }
 }
 
-impl Source {
-    fn open(wav: &str) -> Result<Self, String> {
-        if wav.is_empty() {
-            return unsafe { Dsp::open() }.map(Source::Mic).map_err(|e| e.message());
-        }
-        // (a test's recording: 16-bit, 16 kHz, one channel)
-        let b = std::fs::read(wav).map_err(|e| e.to_string())?;
-        let mut o = 12;
-        while o + 8 <= b.len() {
-            let n = u32::from_le_bytes([b[o + 4], b[o + 5], b[o + 6], b[o + 7]]) as usize;
-            if &b[o..o + 4] == b"data" {
-                let d = &b[o + 8..(o + 8 + n).min(b.len())];
-                return Ok(Source::Wav { pcm: d.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.).collect(), at: 0, t0: Instant::now() });
-            }
-            o += 8 + n + (n & 1);
-        }
-        Err("not a recording".into())
-    }
-
-    fn read(&mut self, out: &mut Vec<f32>) -> Result<(), String> {
-        match self {
-            Source::Mic(d) => unsafe { d.read(out) }.map_err(|e| e.message()),
-            Source::Wav { pcm, at, t0 } => {
-                let due = (t0.elapsed().as_secs_f64() * 16000.) as usize;
-                while *at < due {
-                    out.push(pcm.get(*at).copied().unwrap_or(0.)); // (its end: quiet, as a room is)
-                    *at += 1;
-                }
-                Ok(())
-            }
-        }
-    }
-}
-
 type Reply = mpsc::Receiver<Result<String, String>>;
 
 // what was said, to the voice pack's Whisper (listening for "Hey NetherFlow": anything else given up early)
@@ -219,13 +119,22 @@ pub fn start(words: Vec<String>, wav: String, w: mpsc::Sender<Job>, say: Say) ->
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
-        let Ok(mut src) = Source::open(&wav) else { return say(Msg::HeyOff("no microphone".into())) };
+        // (the filter; without it, or once it gives nothing — it wants the speakers in use —, the mic as it is)
+        let mut filter = if wav.is_empty() { unsafe { Dsp::open() }.map_err(|e| eprintln!("voice capture filter: {e}")).ok() } else { None };
+        let mut plain = None;
+        if filter.is_none() {
+            match Source::open(&wav) {
+                Ok(s) => plain = Some(s),
+                Err(why) => return say(Msg::HeyOff(why.into())),
+            }
+        }
         say(Msg::HeyOn);
         let (mut armed, mut hold) = (false, false);
-        let (mut cut, mut piece) = (Cutter::new(9), Vec::new());
+        let (mut cut, mut piece) = (Cutter::new(9, 0.006), Vec::new());
         let (mut guess, mut busy): (Option<(bool, Reply)>, Option<(bool, Reply)>) = (None, None);
         let mut next: Option<Vec<f32>> = None;
-        let (since, mut sound) = (Instant::now(), false);
+        let (mut since, mut sound) = (Instant::now(), false);
+        let mut told = Instant::now(); // (when the app was last told what it heard)
         loop {
             loop {
                 match rx.try_recv() {
@@ -236,13 +145,25 @@ pub fn start(words: Vec<String>, wav: String, w: mpsc::Sender<Job>, say: Say) ->
                 }
             }
             let had = piece.len();
-            if src.read(&mut piece).is_err() {
-                return say(Msg::HeyOff("no microphone".into()));
-            }
-            // (a mic giving nothing at all, not even a room's hiss: off, said so)
+            let read = match (&mut plain, &mut filter) {
+                (Some(s), _) => s.read(&mut piece),
+                (_, Some(d)) => unsafe { d.read(&mut piece) }.map_err(|e| {
+                    eprintln!("voice capture filter: {e}");
+                    "no microphone"
+                }),
+                _ => Err("no microphone"),
+            };
+            // (a mic giving nothing at all, not even a room's hiss: off, said so — the filter: the mic without it first)
             sound |= piece[had..].iter().any(|&v| v != 0.);
-            if !sound && since.elapsed() > Duration::from_secs(4) {
-                return say(Msg::HeyOff("silent".into()));
+            let off = read.err().or((!sound && since.elapsed() > Duration::from_secs(4)).then_some("silent"));
+            if let Some(why) = off {
+                if filter.take().is_none() {
+                    return say(Msg::HeyOff(why.into()));
+                }
+                match Source::open("") {
+                    Ok(s) => (plain, since, cut) = (Some(s), Instant::now(), Cutter::new(9, 0.006)),
+                    Err(why) => return say(Msg::HeyOff(why.into())),
+                }
             }
             while piece.len() >= PIECE {
                 let x: Vec<f32> = piece.drain(..PIECE).collect();
@@ -263,7 +184,7 @@ pub fn start(words: Vec<String>, wav: String, w: mpsc::Sender<Job>, say: Say) ->
                 }
                 if let Some(p) = pcm {
                     let g = guess.take().filter(|g| g.0 == armed);
-                    if busy.is_some() {
+                    if busy.is_some() || next.is_some() {
                         next = Some(p); // (one at a time; the latest said meanwhile next)
                     } else {
                         busy = Some(g.unwrap_or_else(|| (armed, ask(&w, p, &words, armed))));
@@ -278,65 +199,20 @@ pub fn start(words: Vec<String>, wav: String, w: mpsc::Sender<Job>, say: Say) ->
                             Err(_) => (String::new(), true),
                         };
                         say(Msg::HeyHeard(text, *a, failed));
-                        busy = next.take().map(|p| (armed, ask(&w, p, &words, armed)));
+                        (busy, told) = (None, Instant::now());
                     }
                     Err(mpsc::TryRecvError::Disconnected) => busy = None,
                     Err(_) => {}
                 }
             }
+            // (said meanwhile: once the app's had a moment to say whether it was called — Arm)
+            if busy.is_none() && told.elapsed() > Duration::from_millis(300) {
+                busy = next.take().map(|p| (armed, ask(&w, p, &words, armed)));
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
     });
     tx
-}
-
-static TURN: AtomicU64 = AtomicU64::new(0); // (the sentence being heard now: the mic tapped again ends it)
-
-/// One sentence from the mic, the header's mic tapped with the voice pack (the page's micSentence and hearHere): heard
-/// by Whisper, the commands and the library's names as hints; its words told as Done.
-pub fn sentence(id: u64, wav: String, w: mpsc::Sender<Job>, names: Vec<String>, say: Say) {
-    let me = TURN.fetch_add(1, SeqCst) + 1;
-    std::thread::spawn(move || {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
-        let done = |text: String, why: &str| say(Msg::Done(id, text, why.into()));
-        let Ok(mut src) = Source::open(&wav) else { return done(String::new(), "no microphone") };
-        say(Msg::Listening(id));
-        let (mut cut, mut piece) = (Cutter::new(13), Vec::new()); // (13 quiet pieces, 0.8 s: its end)
-        let pcm = 'heard: loop {
-            if TURN.load(SeqCst) != me {
-                break (!cut.waiting()).then(|| cut.rest()); // (the mic tapped again: what's been said, as it is)
-            }
-            if src.read(&mut piece).is_err() {
-                return done(String::new(), "no microphone");
-            }
-            while piece.len() >= PIECE {
-                let p = cut.feed(piece.drain(..PIECE).collect());
-                say(Msg::Level(cut.level));
-                if p.is_some() {
-                    break 'heard p;
-                }
-                if cut.waiting() && cut.frames > 110 {
-                    break 'heard None; // (7 s, and nobody spoke)
-                }
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        drop(src); // (the mic let go before Whisper's work)
-        let Some(pcm) = pcm else { return done(String::new(), "nothing heard") };
-        say(Msg::Heard(id));
-        let (reply, r) = mpsc::channel();
-        let _ = w.send(Job::Ask { pcm, names, wake: false, reply });
-        match r.recv() {
-            Ok(Ok(text)) => done(super::said::wh_clean(&text), ""),
-            _ => done(String::new(), "voice pack"),
-        }
-    });
-}
-
-pub fn stop_sentence() {
-    TURN.fetch_add(1, SeqCst);
 }
 
 /// Its chime (the page's): two soft notes, up — 880 Hz, then 1318.5 a tenth of a second on, each rising in 15 ms to a

@@ -801,7 +801,10 @@ impl App {
                 let lift = ui.ctx().animate_bool(resp.id, over);
                 let (at, card) = (card, card.translate(vec2(0., -3. * lift)));
                 let pp = &crate::ui::whole(ui.painter(), at, card); // (lifted: whole, never cut at the list's top — ui.rs)
-                pp.rect_filled(card, 14., fade(th.ink, 0.06 * k));
+                let glass = crate::themes::look::piece(pp, card, 14., Color32::TRANSPARENT, lift, k);
+                if !glass {
+                    pp.rect_filled(card, 14., fade(th.ink, 0.06 * k));
+                }
                 let sample = if it.font() { self.gallery_sample(it) } else { None };
                 if let Some((fam, row, colour)) = sample {
                     pp.rect_filled(card, 14., fade(th.b, 0.16 * k));
@@ -853,7 +856,9 @@ impl App {
                     }
                 }
                 let has = self.gallery_has(it);
-                pp.rect_stroke(card, 14., Stroke::new(1., if over { fade(th.a, 0.9 * k) } else { th.ink(0.12 * k) }), StrokeKind::Inside);
+                if over || !glass {
+                    pp.rect_stroke(card, 14., Stroke::new(1., if over { fade(th.a, 0.9 * k) } else { th.ink(0.12 * k) }), StrokeKind::Inside);
+                }
                 if let Some(j) = self.gallery.jobs.get(&it.path).filter(|j| !j.quiet) {
                     // (downloading: the card dimmed, a ring of the mood's colour filling round)
                     let f = (j.done.load(Relaxed) as f32 / it.size.max(1) as f32).clamp(0., 1.);
@@ -873,7 +878,7 @@ impl App {
                         let dr = Rect::from_min_size(card.left_bottom() + vec2(10., -30.), vec2(64., 22.));
                         let del = ui.interact(dr, egui::Id::unique(("gallery-del", &it.path)), Sense::click());
                         let pp = ui.painter();
-                        pp.rect_filled(dr, 11., fade(Color32::BLACK, if del.hovered() { 0.75 } else { 0.55 } * k));
+                        pp.rect_filled(dr, crate::themes::look::ends(dr).min(11.), fade(Color32::BLACK, if del.hovered() { 0.75 } else { 0.55 } * k));
                         pp.text(dr.center(), Align2::CENTER_CENTER, "Delete", FontId::proportional(12.), fade(Color32::WHITE, 0.9 * k));
                         if del.clicked() {
                             acts.push(Act::Del(it.path.clone()));
@@ -918,7 +923,7 @@ impl App {
                         let ur = Rect::from_min_size(card.right_bottom() + vec2(-10. - w, -32.), vec2(w, 22.));
                         let u = ui.interact(ur, egui::Id::unique(("gallery-use", &it.path)), Sense::click());
                         let pp = ui.painter();
-                        pp.rect_filled(ur, 11., fade(Color32::BLACK, if u.hovered() { 0.75 } else { 0.55 } * k));
+                        pp.rect_filled(ur, crate::themes::look::ends(ur).min(11.), fade(Color32::BLACK, if u.hovered() { 0.75 } else { 0.55 } * k));
                         pp.text(ur.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.), fade(Color32::WHITE, 0.9 * k));
                         if u.clicked() {
                             acts.push(Act::Get(it.path.clone()));

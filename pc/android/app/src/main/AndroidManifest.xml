@@ -25,6 +25,10 @@
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <!-- (Android Auto: its settings opened from Settings › In the car, and whether it's running — Phone.kt) -->
         <package android:name="com.google.android.projection.gearhead" />
+        <!-- (Google's assistant: its signature looked at before it gets the library, Car.kt) -->
+        <package android:name="com.google.android.googlequicksearchbox" />
+        <!-- (a TV's: its right to control the media looked at, Car.kt; not seen, it would be turned away) -->
+        <package android:name="com.google.android.katniss" />
         <provider android:authorities="androidx.car.app.connection" />
     </queries>
     <!-- (Quality's Auto and Liked songs offline: mobile data or not) -->
@@ -33,6 +37,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- (the song in the phone's own island, from Android 16 on: Isle.kt) -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- (Settings › Start by itself in the car: nothing's ever drawn over other apps — it's the one way Android has to
          let a music app open itself for a car. Off until it's allowed in the phone's own settings) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -72,9 +78,16 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_now_playing_info" />
         </receiver>
+        <!-- (the song swiped out of the phone's island: Isle.kt) -->
+        <receiver android:name=".IsleGone" android:exported="false" />
         <!-- (Android Auto and the phone's own media controls look at the library here: Car.kt says who may) -->
         <service android:name=".PlaybackService" android:exported="true" android:foregroundServiceType="mediaPlayback">
-            <intent-filter><action android:name="android.media.browse.MediaBrowserService" /></intent-filter>
+            <!-- (its second: vivo's island looks for players by it) -->
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+                <action android:name="com.vivo.musicwidgetmix.support.service" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </service>
         <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
     </application>

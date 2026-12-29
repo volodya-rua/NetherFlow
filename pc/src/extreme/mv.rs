@@ -2691,10 +2691,11 @@ mod mf {
             let (mut sought, mut lands) = (None::<(f64, std::time::Instant)>, None::<std::time::Instant>);
             let mut ran = None::<(u64, std::time::Instant)>; // (catching up: since when, and from where in its bytes)
             let mut any = false; // (a frame had of it at all)
+            let mut run = 0u32; // (frames since the last jump)
             while let Some(seek) = wanted(sh) {
                 if let Some(t) = seek {
                     let (t, t0) = (if dur > 3. { t.min(dur - 3.) } else { t }.max(0.), std::time::Instant::now());
-                    late = None;
+                    (late, run) = (None, 0);
                     if let Some(f) = v.as_mut().and_then(Reader::here).map(|p| &mut p.from).or(feed.as_mut()) {
                         f.want = t;
                     }
@@ -2729,6 +2730,10 @@ mod mf {
                 let mut pic = Ok(None);
                 if let Ok(Some((f, t))) = &got {
                     any = true;
+                    run += 1;
+                    if let Some(c) = r.card.as_ref().filter(|_| run == 130) {
+                        crate::island::video::settle(&c.dev); // (some seconds in: sooner, it set as much aside again)
+                    }
                     let (f, t) = (f.clone(), *t);
                     let mut s = lock.lock().unwrap();
                     if s.seek.is_some() {

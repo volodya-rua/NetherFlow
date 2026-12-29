@@ -77,6 +77,7 @@ fn print(songs: &[Song], slots: &[Option<String>]) -> u64 {
         (&s.id, &s.title, &s.artist).hash(&mut h);
     }
     slots.hash(&mut h);
+    (crate::net::agreed(), crate::screen::rests_over()).hash(&mut h); // (its covers are asked for from then on; those a server's rest kept back, then)
     h.finish()
 }
 
@@ -251,7 +252,7 @@ fn cover(t: &Track, net: bool) -> Option<image::RgbaImage> {
         if u.is_empty() {
             None
         } else if net {
-            crate::screen::cover_bytes(&u)
+            crate::screen::cover_asked(&u, crate::screen::playing(&t.id)).ok()
         } else {
             crate::screen::cover_kept(&u)
         }

@@ -50,6 +50,8 @@ api!(Alsa, "libasound.so.2", {
     snd_pcm_set_params: fn(*mut c_void, c_int, c_int, c_uint, c_uint, c_int, c_uint) -> c_int;
     snd_pcm_get_params: fn(*mut c_void, *mut c_ulong, *mut c_ulong) -> c_int;
     snd_pcm_writei: fn(*mut c_void, *const c_void, c_ulong) -> c_long;
+    snd_pcm_readi: fn(*mut c_void, *mut c_void, c_ulong) -> c_long;
+    snd_pcm_start: fn(*mut c_void) -> c_int;
     snd_pcm_recover: fn(*mut c_void, c_int, c_int) -> c_int;
     snd_pcm_delay: fn(*mut c_void, *mut c_long) -> c_int;
     snd_pcm_close: fn(*mut c_void) -> c_int;
@@ -121,6 +123,46 @@ impl Word {
 }
 struct Pcm(*mut c_void);
 unsafe impl Send for Pcm {}
+
+/// ALSA's default microphone (on a desktop PipeWire's or PulseAudio's: the one picked in the desktop's own settings), for
+/// voice control: 16 kHz, one channel. (NETHERFLOW_ALSA_MIC: the tests' own)
+#[cfg(target_os = "linux")]
+pub struct Mic(Pcm, &'static Alsa);
+#[cfg(target_os = "linux")]
+impl Mic {
+    pub fn open() -> Option<Self> {
+        let a = Alsa::get()?;
+        let name = CString::new(std::env::var("NETHERFLOW_ALSA_MIC").unwrap_or_else(|_| "default".into())).ok()?;
+        let mut pcm = std::ptr::null_mut();
+        if unsafe { (a.snd_pcm_open)(&mut pcm, name.as_ptr(), 1, 1) } < 0 {
+            return None; // (capture; never waiting for it)
+        }
+        let m = Mic(Pcm(pcm), a);
+        // (S16_LE, interleaved, half a second's room; a capture is started by hand)
+        unsafe { (a.snd_pcm_set_params)(pcm, 2, 3, 1, 16000, 1, 500_000) >= 0 && (a.snd_pcm_start)(pcm) >= 0 }.then_some(m)
+    }
+    /// What it has heard since the last time. None: it's gone.
+    pub fn read(&mut self, out: &mut Vec<f32>) -> Option<()> {
+        let mut b = [0i16; 1600];
+        loop {
+            let n = unsafe { (self.1.snd_pcm_readi)((self.0).0, b.as_mut_ptr().cast(), b.len() as c_ulong) };
+            if n > 0 {
+                out.extend(b[..n as usize].iter().map(|&s| s as f32 / 32768.));
+            } else if n == 0 || n == -11 {
+                return Some(()); // (EAGAIN: nothing more yet)
+            } else {
+                // (fallen behind: carried on from now)
+                return unsafe { (self.1.snd_pcm_recover)((self.0).0, n as c_int, 1) >= 0 && (self.1.snd_pcm_start)((self.0).0) >= 0 }.then_some(());
+            }
+        }
+    }
+}
+#[cfg(target_os = "linux")]
+impl Drop for Mic {
+    fn drop(&mut self) {
+        unsafe { (self.1.snd_pcm_close)((self.0).0) };
+    }
+}
 
 // ALSA's default output (on a desktop, PipeWire's or PulseAudio's: the speakers picked in the desktop's own settings —
 // the page's picks are Chrome's names for them, which ALSA doesn't know), or NETHERFLOW_ALSA_DEVICE's; floats, else

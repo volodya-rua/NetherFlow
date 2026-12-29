@@ -90,14 +90,18 @@ pub struct State {
     rows: Vec<Track>, // (the songs whose rows are on the screen: whether they have lyrics is looked up — lyrics.rs)
     liked: std::collections::HashSet<String>, // (the liked songs, for a row's heart)
     /// The stage on the screen, in points (x, y, w, h), how far the player is up (0 … 1), and how much is there of what's
-    /// beside the sung line (Horizontal layout's Classic: none till its controls go); the timeline's place.
-    pub stage: [f32; 6],
+    /// beside the sung line while its controls are (Horizontal layout's Classic: none till they go); then where it is and
+    /// how tall once Hide controls has faded them; the timeline's place.
+    pub stage: [f32; 8],
+    hide: (f32, f32, Option<f64>), // (how far they've gone, from and to — 0: there —, and since when: phone_gone)
+    pub rooms: Option<[Rect; 2]>, // (the lyrics' room with the controls and without, as the stage is drawn: stage_rooms)
     pub hud: [f32; 2],  // (a theme's clock or dash in the head: its right end, its middle; 0: not there)
     pub disc: [f32; 2], // (the play button's middle: Redline's rev counter goes round it)
     pub line: [f32; 5], // (its place and size, and how much of it shows: faded as the controls are)
     alone: Option<Instant>, // (since when home waits for what a new background costs: phone_bar)
     pub area: f32, // (the screen's own, in square points: what a background costs there — settings.rs)
     pub room: f32, // (how long a background's picture may take the graphics, ms)
+    pub small: bool, // (a window with no room for the new panels' pages, beside another app: the cards — Spread.kt)
     dim: [f32; 4], // (how far a page wants the backdrop toned towards its colour; where that began, is, and how far along)
     pub group: String, // (the section of Settings open)
     pub vol: bool, // (the volume's little panel open)
@@ -115,7 +119,7 @@ pub struct State {
 
 impl State {
     pub fn new() -> Self {
-        State { side: [0.; 4], acts: HashMap::new(), sent: HashMap::new(), due: true, looked: None, light: false, kept: None, pause: 0.5, at: (0., None, false), tab: 0, paths: Default::default(), songs: vec![], list: None, rows: vec![], liked: Default::default(), stage: [0., 0., 0., 0., 0., 1.], hud: [0.; 2], disc: [0.; 2], line: [0., 0., 0., 0., 1.], alone: None, area: 3.8e5, room: 8.3, dim: [0., 0., 0., 1.], group: String::new(), vol: false, snd: false, own: Default::default(), again: false, tell: vec![], edit: false, ahead: 0, open: false, low: false, wheel: false }
+        State { side: [0.; 4], acts: HashMap::new(), sent: HashMap::new(), due: true, looked: None, light: false, kept: None, pause: 0.5, at: (0., None, false), tab: 0, paths: Default::default(), songs: vec![], list: None, rows: vec![], liked: Default::default(), stage: [0., 0., 0., 0., 0., 1., 0., 0.], hide: (0., 0., None), rooms: None, hud: [0.; 2], disc: [0.; 2], small: false, line: [0., 0., 0., 0., 1.], alone: None, area: 3.8e5, room: 8.3, dim: [0., 0., 0., 1.], group: String::new(), vol: false, snd: false, own: Default::default(), again: false, tell: vec![], edit: false, ahead: 0, open: false, low: false, wheel: false }
     }
 }
 
@@ -125,12 +129,15 @@ fn print(s: &str) -> u64 {
     h.finish()
 }
 
-/// A song's cover as the Kotlin side asks for it (cover_file): its id, its address or file, its upload — a line each.
+/// A song's cover as the Kotlin side asks for it (cover_file): its id, its address or file, its upload — a line each; and one
+/// more once an imported song's been looked for and nobody has its cover, so it's asked for again (NO COVER FOUND then).
 pub fn art(t: &Track) -> String {
     if !t.src.is_empty() {
         return format!("{}\nfile:{}", t.id, t.src);
     }
-    format!("{}\n{}\n{}", t.id, t.art, crate::uploads::known_for(t, &[]).unwrap_or_default())
+    let yt = crate::uploads::known_for(t, &[]).unwrap_or_default();
+    let none = t.art.is_empty() && yt.is_empty() && crate::screen::is_bare(&t.id);
+    format!("{}\n{}\n{yt}{}", t.id, t.art, if none { "\nnone" } else { "" })
 }
 /// A picture by its address alone (an artist's, a card's).
 pub fn pic(url: &str) -> String {
@@ -169,17 +176,28 @@ pub fn cover_file(what: &str, px: i32) -> Option<Vec<u8>> {
     if at.starts_with("story:") {
         return Some(STORY.lock().unwrap_or_else(|e| e.into_inner()).2.clone()).filter(|b| !b.is_empty());
     }
+    if at == "pfp:" {
+        return Some(crate::about::INSTA_PIC.to_vec()); // (the maker's: insta_sheet)
+    }
+    // (a song with no picture anywhere: the drawn one that says so — an imported one not found yet, once it's been looked for;
+    // not as a quarter of a list's picture, too small to read: faces leaves it out from then on)
+    let none = |looked: bool| {
+        if !id.is_empty() && (looked || !id.starts_with("q:")) {
+            crate::screen::bare(id, true);
+        }
+        (!what.ends_with("\nface") && crate::screen::is_bare(id)).then(|| crate::screen::NO_COVER.to_vec())
+    };
     if let Some(f) = at.strip_prefix("file:") {
-        return crate::tags::read(std::path::Path::new(f)).cover;
+        return crate::tags::read(std::path::Path::new(f)).cover.or_else(|| none(true));
     }
     let n = px.unsigned_abs();
     let urls = cover_urls(at, yt, n);
     if urls.is_empty() {
-        return None;
+        return none(false);
     }
     // (or its next size up, kept from before: here already, and there without the internet)
     let kept = crate::screen::cover_kept(&urls).or_else(|| crate::screen::cover_kept(&cover_urls(at, yt, n * 2)));
-    if kept.is_some() || px < 0 { kept } else { crate::screen::cover_bytes(&urls) }
+    if kept.is_some() || px < 0 { kept } else { crate::screen::cover_asked(&urls, crate::screen::playing(id)).map_or_else(|gone| if gone { none(true) } else { None }, Some) }
 }
 /// A cover's addresses as Kotlin's pictures ask for it `px` across (cover_file): the catalogue's picture a quarter wider
 /// than that at least, the full-size one, its upload's own. (Android draws a picture made smaller by skipping some of its
@@ -243,7 +261,7 @@ pub fn icon(i: &'static crate::icons::Icon) -> &'static str {
 // (a computer's words for its keys, its mouse and itself, as a phone has them; then a TV)
 fn phone_say(s: &str) -> String {
     let mut s = s.to_string();
-    for (a, b) in [("this computer", "this phone"), ("This computer", "This phone"), (", or press V,", ""), (" and the ← → keys", ""), ("any touch, mouse move or key brings", "any touch brings"), ("Full screen: only there.", "Full screen: only in the Visualiser and sideways."), ("double-click (or a double-tap)", "double-tap"), (" | arrow keys nudge it", "")] {
+    for (a, b) in [("this computer", "this phone"), ("This computer", "This phone"), (", or press V,", ""), (" (not in small windows)", ""), (" and the ← → keys", ""), ("any touch, mouse move or key brings", "any touch brings"), ("Full screen: only there.", "Full screen: only in the Visualiser and sideways."), ("double-click (or a double-tap)", "double-tap"), (" | arrow keys nudge it", "")] {
         s = s.replace(a, b);
     }
     if tv() {
@@ -339,10 +357,17 @@ impl App {
                 return;
             }
             "do" => self.phone_do(ctx, data),
-            "stage" => n().zip(self.phone.stage.iter_mut()).for_each(|(v, s)| *s = v),
+            "stage" => {
+                n().zip(self.phone.stage.iter_mut()).for_each(|(v, s)| *s = v);
+                let to = n().nth(8).unwrap_or(0.);
+                if to != self.phone.hide.1 {
+                    self.phone.hide = (self.phone_gone(), to, None);
+                }
+            }
             "line" => n().zip(self.phone.line.iter_mut()).for_each(|(v, s)| *s = v),
             "hud" => n().zip(self.phone.hud.iter_mut()).for_each(|(v, s)| *s = v),
             "disc" => n().zip(self.phone.disc.iter_mut()).for_each(|(v, s)| *s = v),
+            "small" => (self.phone.small, self.phone.due) = (data == "1", true),
             "dim" => {
                 let ([to, _, now, _], v) = (self.phone.dim, n().next().unwrap_or(0.).clamp(0., 1.));
                 if v != to {
@@ -524,6 +549,12 @@ impl App {
 
     // the phone's Back: the box, the options or the panel on top closed; else the page before on this tab; else home
     fn phone_back(&mut self, ctx: &egui::Context) {
+        if self.voice_off() {
+            return; // (listening, what it last said, its question: the newest thing there)
+        }
+        if self.insta_due() {
+            return self.act(ctx, Act::About(crate::about::Act::Insta(false)));
+        }
         if self.ask.is_some() {
             return self.act(ctx, Act::AskDone(false));
         }
@@ -586,6 +617,10 @@ impl App {
         let seen = std::mem::take(&mut *SEEN.lock().unwrap_or_else(|e| e.into_inner()));
         for id in seen {
             self.bridge_seen(&id);
+        }
+        let over = crate::screen::rests_over();
+        if over > 0 {
+            self.say_it(send, "covers", over.into()); // (the pictures a server's rest kept back: asked for again — Images.kt)
         }
         if let Some(w) = crate::warm::phone_list() {
             send("warm", &w); // (the library's first screens' pictures, kept here now: Kotlin's own made ready — warm.rs)
@@ -678,12 +713,16 @@ impl App {
 
     fn phone_theme(&self) -> Value {
         let m = self.mood_now();
-        let mut v = json!({ "bg": m.bg, "a": m.a, "b": m.b, "ink": m.ink, "name": m.name, "mood": if self.theme().is_some() { "Theme" } else { "Mood" }, "app": self.app_name(), "motion": crate::cursor::motion(), "mic": self.voice_mic(), "size": self.own_size(), "side": self.side_by(), "old": self.own_classic(), "plate": self.plates(), "frosted": self.frosted(), "bar": self.phone_bar(), "ruler": self.ruler(), "c": self.knob_look() }); // ("c": Customize's choices Kotlin draws, Ui.kt's Look.c — knobs.rs)
+        let mut v = json!({ "bg": m.bg, "a": m.a, "b": m.b, "ink": m.ink, "name": m.name, "mood": if self.theme().is_some() { "Theme" } else { "Mood" }, "app": self.app_name(), "motion": crate::cursor::motion(), "mic": self.voice_mic(), "size": self.own_size(), "side": self.side_by(), "old": self.own_classic(), "isle": self.own_isle(), "twice": self.own_twice(), "plate": self.plates(), "frosted": self.frosted(), "bar": self.phone_bar(), "ruler": self.ruler(), "c": self.knob_look() }); // ("c": Customize's choices Kotlin draws, Ui.kt's Look.c — knobs.rs)
         // (a theme's own letters — files Kotlin opens —, how much larger its small ones are, the words round the button)
         if let Some(s) = self.theme() {
             let f = s.faces;
             (v["skin"], v["badge"], v["mk"]) = (s.name.into(), s.badge.into(), s.mono_k.into());
             v["faces"] = [(f[0], false), (f[1], false), (f[1], true), (f[2], false)].map(|(f, i)| crate::fonts::face_file(f, i)).to_vec().into();
+        }
+        // (Glass: the app's own look, its panels and buttons of glass — Glass.kt; the picture behind them wanted as Frosted panels' is)
+        if self.glass() {
+            (v["glass"], v["frosted"]) = ((1 + self.glass_kind()).into(), true.into());
         }
         v
     }
@@ -712,12 +751,12 @@ impl App {
             "say": if self.stuck() { self.status.as_str() } else { "" },
             "liked": self.lib.is_liked(&c.id), "off": self.saved.has(&c.id),
             "shuffle": shuffle, "repeat": repeat, "next": next, "from": from, "view": self.view(),
-            "jump": self.jump(), "hide": self.hides(), "sing": self.sing.on, "talk": !c.ep.is_empty(), "sync": self.sync, "menu": menu, "artist": artist, "carry": self.resume.is_some(),
+            "jump": self.jump(), "hide": self.hides(), "sing": self.sing.on, "talk": !c.ep.is_empty(), "sync": self.sync, "menu": menu, "artist": artist, "carry": self.resume.is_some(), "tag": self.tag_json(),
         })
     }
 
     fn phone_sheet(&mut self) -> Value {
-        if let Some(v) = self.agree_sheet() {
+        if let Some(v) = self.agree_sheet().or_else(|| self.insta_sheet()) {
             return v;
         }
         if let Some(a) = self.ask.clone() {
@@ -819,6 +858,35 @@ impl App {
         *now * (1. - self.phone.stage[4].clamp(0., 1.))
     }
 
+    /// How far the controls have gone from over the stage (Settings › Hide controls), 0 … 1: Kotlin says which way, this goes
+    /// there on the picture's own clock — .7 s as they fade, .35 s as they come back.
+    pub fn phone_gone(&mut self) -> f32 {
+        let (from, to, at) = &mut self.phone.hide;
+        let u = (self.t - *at.get_or_insert(self.t)) as f32 / if to > from { 0.7 } else { 0.35 };
+        if u >= 1. || !crate::cursor::motion() { *to } else { *from + (*to - *from) * crate::island::bez(crate::island::EASE, u) }
+    }
+
+    /// Whether they go, or are gone.
+    pub fn phone_hides(&self) -> bool {
+        self.phone.hide.1 > 0.
+    }
+
+    /// The lyrics' room while the controls are there, the one they have once they've gone, and how far they've gone; on a
+    /// computer `mid`, both.
+    pub fn stage_rooms(&mut self, mid: Rect) -> (Rect, Rect, f32) {
+        match self.phone.rooms {
+            Some([a, b]) => (a, b, self.phone_gone()),
+            None => (mid, mid, 0.),
+        }
+    }
+
+    // the stage's two rooms, and the one it has now, between them
+    fn phone_rooms(&mut self) -> [Rect; 3] {
+        let [x, y, w, h, _, _, y2, h2] = self.phone.stage;
+        let k = self.phone_gone();
+        [(y, h), (y2, h2), (egui::lerp(y..=y2, k), egui::lerp(h..=h2, k))].map(|(y, h)| Rect::from_min_size(pos2(x, y), vec2(w, h)))
+    }
+
     /// Side by side's cover: how long its side is, how far left of the screen's middle its own is and how far under it, and
     /// the longest it gets — in the stage's left half, or held upright in its upper part; it grows as the song's page
     /// comes up, and with the stage.
@@ -826,7 +894,8 @@ impl App {
         if !on() {
             return None;
         }
-        let [x, y, sw, sh, k, _] = self.phone.stage;
+        let (r, k) = (self.phone_rooms()[2], self.phone.stage[4]);
+        let (x, y, sw, sh) = (r.min.x, r.min.y, r.width(), r.height());
         let (most, high, cx, cy) = if w > h { (0.42 * sw, 0.9, x + 0.25 * sw, y + 0.5 * sh) } else { (0.62 * sw, 0.36, x + 0.5 * sw, y + 0.2 * sh) };
         let at = [(most.min(high * sh) * k.clamp(0., 1.)).max(1.), 0.5 * w - cx, if k < 0.03 { 9e3 } else { cy - 0.5 * h }, most.min(high * h).max(1.)]; // (not up: out of sight)
         if at != self.phone.side {
@@ -843,7 +912,7 @@ impl App {
         if let Some(s) = self.pl.current.as_ref() {
             crate::screen::cover(&mut self.covers, &c.ctx, s, room);
         }
-        let [x, y, w, h, k, _] = self.phone.stage;
+        let [_, _, w, h, k, ..] = self.phone.stage;
         let [right, mid] = self.phone.hud;
         if right > 0. {
             if let Some(w) = self.themes_hud_w(c, 170.) {
@@ -863,10 +932,17 @@ impl App {
             return self.extreme_over(c);
         }
         let all = c; // (the timeline's as far there as Kotlin says, not as the stage is)
-        let mut mid = Rect::from_min_size(pos2(x, y), vec2(w, h));
         // (Side by side: the lyrics in the half beside its cover; held upright, under it)
-        if self.side_by() {
-            if c.w > c.h { mid.min.x += 0.5 * w + 8. } else { mid.min.y += 0.42 * h }
+        let side = self.side_by();
+        let [a, b, mid] = self.phone_rooms().map(|mut r| {
+            if side {
+                if c.w > c.h { r.min.x += 0.5 * w + 8. } else { r.min.y += 0.42 * r.height() }
+            }
+            r
+        });
+        self.phone.rooms = Some([a, b]);
+        if self.phone_gone() != self.phone.hide.1 {
+            c.ctx.request_repaint(); // (on the way from one to the other)
         }
         let mut p = c.p.clone();
         p.multiply_opacity(k);
@@ -917,7 +993,7 @@ impl App {
             heard.max(amp * (1.2 + (x / 4. * 0.35 + now / speed).sin()))
         };
         let look = self.bar();
-        let art = if look == "Vinyl" || look == "Film" { self.pl.current.as_ref().and_then(|s| crate::screen::cover(&mut self.covers, &c.ctx, s, room)) } else { None };
+        let art = if look == "Vinyl" || look == "Film" { self.pl.current.as_ref().and_then(|s| { crate::screen::cover(&mut self.covers, &c.ctx, s, room); crate::screen::had(&self.covers, &s.id) }) } else { None };
         let id = self.pl.current.as_ref().map_or("", |c| c.id.as_str());
         let parts = if look == "Chapters" { self.lyrics_parts(d) } else { Vec::new() };
         let frac = self.scrub.unwrap_or(if d > 0. { (t / d).clamp(0., 1.) as f32 } else { 0. });
@@ -1026,6 +1102,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lists_picture_looks_at_its_first_twelve_and_an_imported_song_says_when_nobody_has_its_cover() {
+        let t = |id: &str, art: &str, src: &str| crate::model::Track { id: id.into(), art: art.into(), src: src.into(), ..Default::default() };
+        let n = |l: &[crate::model::Track]| super::pages::faces(l).as_array().unwrap().len();
+        let l: Vec<_> = (0..40).map(|i| t(&format!("faces-{i}"), "", "a.mp3")).collect();
+        assert_eq!(n(&l), 4);
+        l.iter().take(10).for_each(|t| crate::screen::bare(&t.id, true));
+        assert_eq!(n(&l), 2); // (the eleventh and the twelfth, none after them)
+        crate::screen::bare("faces-x", true);
+        assert_eq!(n(&[t("faces-x", "https://a.test/1.jpg", ""), t("faces-y", "https://a.test/1.jpg", "")]), 0); // (one address: asked for once)
+        let q = t("q:faces", "", "");
+        let before = super::art(&q);
+        assert!(super::cover_file(&before, 300).is_none());
+        crate::screen::bare(&q.id, true);
+        assert_ne!(super::art(&q), before);
+        assert!(super::cover_file(&super::art(&q), 300).is_some_and(|b| b == crate::screen::NO_COVER));
+    }
 
     // the head as it comes hides Play on alone (the user's word, 23 Dec); a layout with an "off" of its own keeps it as
     // it is — an empty one too, every icon shown — so a default never turns a pick (Lay.kt's off reads the same)

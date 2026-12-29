@@ -821,7 +821,8 @@ impl App {
     pub fn cover_view(&mut self, c: &Cx, room: &mut u32, mid: Rect, live: Option<&[u8; 512]>, dt: f32) {
         let (p, th) = (c.p.clone(), c.th);
         let Some(song) = self.pl.current.clone() else { return };
-        let (sw, sh) = (mid.width(), mid.height());
+        let (small, large, gone) = self.stage_rooms(mid); // (a phone's, with its controls and without: the words as they are with them, the record growing as they go)
+        let (sw, sh) = (small.width(), small.height());
         let wide = sw / sh >= 1.25;
         let sub_words = [song.artist.as_str(), song.album.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" | ");
         let (max, line) = ((0.055 * sh).clamp(26., 54.), (0.036 * sh).clamp(16., 34.));
@@ -841,10 +842,10 @@ impl App {
             (g, tw)
         };
         // (the record a little smaller while the words need the room: at full size they ran down over the timeline)
-        let base = if wide { (0.54 * sh).min(0.32 * sw) } else { (0.40 * sh).min(0.54 * sw) };
+        let base = |sh: f32| if wide { (0.54 * sh).min(0.32 * sw) } else { (0.40 * sh).min(0.54 * sw) };
         let mut fit = 1f32;
         let (d, g, tw, text_h) = loop {
-            let d = base * fit;
+            let d = base(sh) * fit;
             let (g, tw) = words(d);
             let text_h = g.size().y + 10. + 16.8 + 0.022 * sh + 2.3 * line;
             let need = if wide { (1.76 * d).max(text_h) } else { 1.76 * d + text_h };
@@ -852,6 +853,15 @@ impl App {
                 break (d, g, tw, text_h);
             }
             fit -= 0.07;
+        };
+        let (d, tw) = if large.height() > sh {
+            // (as far as the words beside it, or under it, leave it room)
+            let used = g.size().x.max(lbl(&sub_words, th.ink).width(&p).min(tw));
+            let most = if wide { 0.98 * sw - used } else { large.height() - 24. - text_h } / 1.76;
+            let big = base(large.height()).min(most).max(d);
+            (egui::lerp(d..=big, gone), if wide { tw.min(0.98 * sw - 1.76 * big) } else { tw })
+        } else {
+            (d, tw)
         };
         let (center, text_at) = if wide {
             (pos2(mid.left() + 0.88 * d, mid.center().y), pos2(mid.left() + 1.76 * d + 0.02 * sw, mid.center().y - text_h * 0.5))

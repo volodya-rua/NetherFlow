@@ -253,6 +253,14 @@ pub(crate) fn outside(url: &str) -> bool {
 
 // what the sound is, for the sound engine (its feed's word for it first, else its name's ending)
 fn mime_of(ty: &str, url: &str) -> &'static str {
+    match kind_of(ty, url) {
+        "" => "audio/mpeg",
+        m => m,
+    }
+}
+
+/// The same for what's said of it (plays.rs): "" where neither tells.
+pub fn kind_of(ty: &str, url: &str) -> &'static str {
     let ty = ty.to_ascii_lowercase();
     if ty.contains("mpeg") || ty.contains("mp3") {
         return "audio/mpeg";
@@ -269,7 +277,8 @@ fn mime_of(ty: &str, url: &str) -> &'static str {
         "ogg" | "oga" | "opus" => "audio/ogg",
         "flac" => "audio/flac",
         "wav" => "audio/wav",
-        _ => "audio/mpeg",
+        "mp3" | "mpga" => "audio/mpeg",
+        _ => "",
     }
 }
 
@@ -386,7 +395,7 @@ pub fn plain_text(s: &str) -> String {
     entities(&out).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn entities(s: &str) -> String {
+pub(crate) fn entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('&') {
@@ -1118,12 +1127,13 @@ impl App {
             Some(Ok(Got::Show(sh))) => sh.eps.iter().find(|e| e.t.ep == t.ep).map(|e| e.mime.clone()),
             _ => None,
         });
-        let mime = mime_of(&said.unwrap_or_default(), &t.ep);
+        let said = said.unwrap_or_default();
+        let mime = mime_of(&said, &t.ep);
         door_open(&t.ep);
         let url = stream::address(self.door, &t.ep, mime);
         self.eng.play_src(0, &url, at);
         self.eng.send(json!({ "op": "rate", "id": 0, "v": speed }));
-        self.fs = Some(crate::uploads::Ready { url, vid: String::new(), itag: 0, mime: mime.into(), bitrate: 0, dur: t.dur, loud: 0. });
+        self.fs = Some(crate::uploads::Ready { url, vid: String::new(), itag: 0, mime: kind_of(&said, &t.ep).into(), bitrate: 0, dur: t.dur, loud: 0. });
         self.status = format!("◆ {}{}{}", kind_words(&t.id), times(speed), if at > 0. { format!(" | from {}", ui::mmss(at)) } else { String::new() });
         self.note(format!("episode {} | {} | from {at:.0} | {mime} | {}", t.title, kind_words(&t.id), t.ep));
         true
@@ -1599,6 +1609,8 @@ impl App {
 
         // ---------- what's in it, scrolled by the wheel ----------
         let list = Rect::from_min_max(pos2(pad, top), pos2(w - pad, h - 18.));
+        // (Frosted panels, Glass: on a ground of it, as the library's lists; its words clear of its edges)
+        let side = if crate::themes::look::frost(c, &p, list, 0., 1.) { 12. } else { 0. };
         p.hline(list.x_range(), top + 0.5, Stroke::new(1., th.hair()));
         let pl = p.with_clip_rect(list.intersect(p.clip_rect()));
         let inner = list.width() - 10.; // (the scroll bar's room)
@@ -1607,7 +1619,7 @@ impl App {
         }
         let mut y = list.top() + 1. - self.page_scroll;
         let y0 = y;
-        let wide = (txt("0", 13., Fam::Mono, th.ink).width(&pl) * 70.).min(inner); // (70ch: an about's width at most)
+        let wide = (txt("0", 13., Fam::Mono, th.ink).width(&pl) * 70.).min(inner - 2. * side); // (70ch: an about's width at most)
         // (the bottom margin of the block above: the page's paragraphs' margins collapse with the next one's — the larger)
         let mut mb = 0f32;
         for (bi, b) in blocks.into_iter().enumerate() {
@@ -1617,7 +1629,7 @@ impl App {
                 // (the page's .hp-q.x-q: its line in the mood's colour, the mono face at 15 px — a field's own letter
                 // spacing, none)
                 Block::Find(hint) => {
-                    let field = Rect::from_min_size(pos2(list.left(), y + 6.), vec2(inner, 35.));
+                    let field = Rect::from_min_size(pos2(list.left() + side, y + 6.), vec2(inner - 2. * side, 35.));
                     // (out of sight too: Tab reaches it, and given the keys it's brought into view)
                     {
                         let keys = ui::keys_at(&ctx);
@@ -1676,8 +1688,8 @@ impl App {
                     if ui::keys_came(&ctx, keys) {
                         self.page_scroll += ui::into_view(br, list);
                     }
-                    pl.rect_stroke(br, 999., Stroke::new(1., th.a), StrokeKind::Inside);
-                    lbl("Try again", th.a).w(500.).paint(&pl, pos2(br.left() + 14., br.center().y), Align2::LEFT_CENTER);
+                    let ink = crate::themes::look::ghost(&pl, &th, br);
+                    lbl("Try again", ink).w(500.).paint(&pl, pos2(br.left() + 14., br.center().y), Align2::LEFT_CENTER);
                     if hr.clicked() {
                         acts.push(crate::Act::Shows(Act::Again));
                     }
@@ -1694,7 +1706,7 @@ impl App {
                     let mut job = LayoutJob::single_section(a, f);
                     job.wrap = TextWrapping { max_width: wide, max_rows: if self.shows.about { usize::MAX } else { 4 }, break_anywhere: false, overflow_character: Some('…') };
                     let g = pl.ctx().fonts_mut(|fo| fo.layout_job(job));
-                    let r = Rect::from_min_size(pos2(list.left(), y + gap(4.)), g.size());
+                    let r = Rect::from_min_size(pos2(list.left() + side, y + gap(4.)), g.size());
                     let keys = ui::keys_at(&ctx);
                     if ui::hit(ui, "shows-about", r.intersect(list), "Show all").on_hover_text("Show all").clicked() {
                         acts.push(crate::Act::Shows(Act::About));
@@ -1711,7 +1723,7 @@ impl App {
                 Block::Credit(t) => {
                     let g = lbl(&t, th.ink(0.7)).size(13.).lh(20.15).wrap(wide).galley(&pl);
                     let (top, gh) = (y + gap(4.), g.size().y.max(20.15));
-                    pl.galley(pos2(list.left(), top), g, th.ink(0.7));
+                    pl.galley(pos2(list.left() + side, top), g, th.ink(0.7));
                     y = top + gh + 14.;
                     mb = 14.;
                 }
@@ -1818,11 +1830,9 @@ impl App {
             let hr = ui::hit(ui, &id, r, words);
             // (the page's .pill and .pill.ghost: their words 500 — the ghost's 14 in —, and nothing on a hover)
             if *pill {
-                p.rect_filled(r, 999., th.a);
-                lbl(words, th.bg).w(500.).paint(p, r.center(), Align2::CENTER_CENTER);
+                lbl(words, crate::themes::look::pill(p, &th, r)).w(500.).paint(p, r.center(), Align2::CENTER_CENTER);
             } else {
-                p.rect_stroke(r, 999., Stroke::new(1., th.a), StrokeKind::Inside);
-                lbl(words, th.a).w(500.).paint(p, pos2(r.left() + 14., r.center().y), Align2::LEFT_CENTER);
+                lbl(words, crate::themes::look::ghost(p, &th, r)).w(500.).paint(p, pos2(r.left() + 14., r.center().y), Align2::LEFT_CENTER);
             }
             if hr.clicked() {
                 acts.push(crate::Act::Shows(act.clone()));
@@ -1874,7 +1884,7 @@ impl App {
                 self.shows.strips.insert(id.to_string(), (off + side).clamp(0., most));
             }
             let on = ctx.animate_bool_with_time_and_easing(egui::Id::unique((&key, "h")), hr.hovered(), crate::cursor::secs(0.2), ease); // (.album's background, .2 s)
-            ps.rect_filled(r, 10., fade(th.hair(), on));
+            crate::themes::look::band(&ps, &th, r, 10., on);
             let pic = Rect::from_min_size(r.min + vec2(8., 8.), vec2(cw - 16., cw - 16.));
             shadow(&ps, pic, 6., 16., 40., 0.45);
             let turn = turning(&ctx, &key, hr.hovered());

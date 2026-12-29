@@ -19,13 +19,40 @@ pub struct Stage {
     pub p: Painter,
     pub th: Th,
     pub win: Vec2,  // (the window: the page's vw and vh)
-    pub room: Rect, // (the lyrics' own: the stage, less the song map's column)
+    pub room: Rect, // (the lyrics' own: the stage, less the song map's column — a phone's as it was when the line came in, whatever its controls do since)
+    pub now: Rect,  // (… and as it is this moment)
+    pub least: Vec2, // (… and how large while the controls are there: what isn't a line of the song is made for that)
     pub ls: f32,    // (Settings › Lyrics size)
     pub al: f32,    // (Settings › Lyrics alignment: 0 left, .5 center, 1 right)
     pub t: f64,     // (the song's clock, with the bar's Sync)
     pub since: f32, // (how long what's on it has been there: its entrance)
     pub near: f32,  // (how much is there of the lines beside the sung one: 0, that alone — ui::low, a phone sideways)
     pub kit: f32,   // (… in the kit's looks (anim.rs): only Horizontal layout's Classic takes theirs away)
+}
+
+impl Stage {
+    /// The same in another room.
+    pub fn at(&self, room: Rect) -> Stage {
+        Stage { room, p: self.p.clone(), ..*self }
+    }
+    /// The room for what stays longer than a line does: as large as while the controls are there, in the middle of the one
+    /// there is now.
+    pub fn middle(&self) -> Rect {
+        if self.now.size() == self.least { self.now } else { Rect::from_center_size(self.now.center(), self.least) }
+    }
+    /// What's drawn since `from`, for a room larger than there is now (a phone's controls coming back while the line being
+    /// sung was made for the whole screen), taken into the one there is as it is: `k` its size, its rows and breaks kept —
+    /// about the lyrics' own side, or the room's middle.
+    pub fn into_now(&self, from: usize, k: f32, middle: bool) {
+        let x = if middle { self.room.center().x } else { self.room.left() + self.room.width().min(1500.) * self.al };
+        let tf = TSTransform::new(vec2(x, self.now.center().y) - k * vec2(x, self.room.center().y), k);
+        self.p.ctx().graphics_mut(|g| {
+            let list = g.entry(self.p.layer_id());
+            for i in from..list.next_idx().0 {
+                list.mutate_shape(egui::layers::ShapeIdx(i), |s| s.transform(tf));
+            }
+        });
+    }
 }
 
 /// Customize › Lyrics (knobs/lyrics.rs) as it's in force while the stage is drawn: today's look till picked. Kept for

@@ -868,6 +868,11 @@ impl App {
     /// The agent by the lyrics (the page's .agent): at the window's right, 94 % of its height, a glow in its colour behind,
     /// its name three times over in giant letters behind that, sliding in once its picture is made.
     pub(super) fn agent_draw(&mut self, _ui: &mut egui::Ui, c: &Cx) {
+        // (one's own pictures or video behind: nobody stands before them, unless an agent is picked by name)
+        if ["Pictures", crate::extreme::mv::OWN].contains(&self.background()) && self.agent_pref() == AGENT_ROW[0] {
+            self.themes.agent.cur = None;
+            return;
+        }
         let (p, w, h, ppp, now) = (&c.p, c.w, c.h, c.ppp, self.t);
         let a = self.agent_now();
         if self.themes.agent.cur.is_none_or(|x| x.0 != a) {

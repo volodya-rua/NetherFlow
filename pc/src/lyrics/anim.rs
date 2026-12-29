@@ -83,6 +83,17 @@ pub fn log(st: &State, store: &crate::store::Store) -> String {
     format!("look {l} ({}){}", group(l), if st.look == l && !st.said.is_empty() { format!(" | {}", st.said) } else { String::new() })
 }
 
+/// For a line made for a larger room than there is now (a phone's controls coming back: lyrics.rs): the share of its room's
+/// height the look picked may fill, and whether about the room's middle; none, it goes with the room by itself (Soul's words
+/// stay over their light).
+pub fn fills(store: &crate::store::Store) -> Option<(f32, bool)> {
+    match pick(store) {
+        "Scroll" | "Ribbon" | "NFF" => None,
+        l if shape::SELF_LAID.contains(&l) || matches!(l, "Echo" | "Smear" | "Glitch" | "Stretch") => Some((1., true)),
+        l => Some((0.72, matches!(l, "Lens" | "Cube" | "Tunnel"))),
+    }
+}
+
 /// The line being sung (line `i` of `l`) drawn in the look picked, when it's one of these — false for Classic, the
 /// stage's own. `now`: the app's clock. (The page draws Classic while Extreme lyrics are on: theirs to say, when built.)
 #[allow(clippy::too_many_arguments)]
@@ -94,6 +105,13 @@ pub fn draw(st: &mut State, s: &Stage, l: &Lyr, i: usize, dur: f64, c: &crate::s
         }
         return false;
     }
+    // (Scroll's column and Ribbon's band go on from line to line: in the room there is this moment)
+    let own = match look {
+        "Scroll" => Some(s.at(s.now)),
+        "Ribbon" => Some(s.at(s.middle())),
+        _ => None,
+    };
+    let s = own.as_ref().unwrap_or(s);
     let lay = lk().lay(); // (Customize › Lyrics' lines around, accent word and capitals: laid out afresh too)
     if st.look != look || st.lay != lay {
         *st = State { look, lay, ..Default::default() }; // (another look picked: the line laid out afresh, nothing of the old one's leaving)
@@ -128,9 +146,12 @@ pub fn draw(st: &mut State, s: &Stage, l: &Lyr, i: usize, dur: f64, c: &crate::s
     let side_by = s.p.ctx().data(|d| d.get_temp::<bool>(eframe::egui::Id::unique("side-by"))).unwrap_or(false);
     if side_by {
         let r = s.room;
+        for (at, level) in [(r.min.x - 32., false), (r.min.x, false), (r.max.x, false), (r.max.x + 32., false), (r.min.y - 32., true), (r.min.y, true), (r.max.y, true), (r.max.y + 32., true)] {
+            ink.split(at, level); // (a big triangle reaching far past it — a firework's flash, Echo's heart — would fade only across its whole length)
+        }
         ink.mask(0, |q| 1. - ((r.min.x - q.x).max(q.x - r.max.x).max(r.min.y - q.y).max(q.y - r.max.y) / 32.).clamp(0., 1.));
     }
-    // (and cut there too: a big triangle reaching far past it, as Echo's heart, would fade only across its whole length)
+    // (and cut there too: a face's letters in a picture of their own)
     ink.paint(&if side_by { s.p.with_clip_rect(s.room.expand(32.)) } else { s.p.clone() });
     true
 }
@@ -163,6 +184,10 @@ impl Fx<'_> {
     pub fn k(&self, k: f32) -> f32 {
         1. - (1. - k).powf(self.dt * 60.)
     }
+    /// This frame's in another room: a line leaving stays in the one it was sung in.
+    pub fn in_room<R>(&self, room: Rect, f: impl FnOnce(&Fx) -> R) -> R {
+        f(&Fx { s: &self.s.at(room), ..*self })
+    }
     /// The page's .cur size before any look sizes it (its CSS clamp: what Lens's words glide in from).
     pub fn css_px(&self, d: &Deck) -> f32 {
         let s = self.s;
@@ -181,6 +206,7 @@ pub struct Ln<X> {
     pub born: f64,
     pub gone: f64,
     pub seed: u64,
+    pub room: Rect, // (the stage's while it's sung: Fx::in_room)
     pub x: X,
 }
 
@@ -285,10 +311,10 @@ impl<X: Default> Lines<X> {
                 o
             });
             let seed = fx.now.to_bits() ^ (fx.i as u64).wrapping_mul(0x9E37_79B9);
-            self.cur = Some(Ln { d: timing::deck(fx.lines, fx.i, fx.dur, fx.pace), idx: fx.i, t: fx.s.t, born: fx.now, gone: f64::INFINITY, seed, x: X::default() });
+            self.cur = Some(Ln { d: timing::deck(fx.lines, fx.i, fx.dur, fx.pace), idx: fx.i, t: fx.s.t, born: fx.now, gone: f64::INFINITY, seed, room: fx.s.room, x: X::default() });
         }
         if let Some(c) = &mut self.cur {
-            c.t = fx.s.t;
+            (c.t, c.room) = (fx.s.t, fx.s.room);
         }
         if self.old.as_ref().is_some_and(|o| fx.now - o.gone > hold) {
             self.old = None;
@@ -328,6 +354,32 @@ impl Ink {
     pub fn mask(&mut self, from: usize, f: impl Fn(Pos2) -> f32) {
         for v in self.m.vertices[from..].iter_mut().chain(&mut self.l.vertices).chain(self.under.iter_mut().flat_map(|m| &mut m.vertices)) {
             v.color = fade(v.color, f(v.pos));
+        }
+    }
+    /// Its triangles cut in two along an upright line at `at` (`level`: a level one): a mask that begins or ends there is right all
+    /// across a big one, not only at its corners.
+    fn split(&mut self, at: f32, level: bool) {
+        let side = |v: &Vertex| if level { v.pos.y - at } else { v.pos.x - at };
+        for m in [&mut self.m, &mut self.l].into_iter().chain(&mut self.under) {
+            if !(m.vertices.iter().any(|v| side(v) < 0.) && m.vertices.iter().any(|v| side(v) > 0.)) {
+                continue;
+            }
+            for t in std::mem::take(&mut m.indices).chunks_exact(3) {
+                let d = [0, 1, 2].map(|k| side(&m.vertices[t[k] as usize]));
+                // (the corner alone on its side of the line)
+                let Some(k) = (0..3).find(|&k| d[k] * d[(k + 1) % 3] < 0. && d[k] * d[(k + 2) % 3] <= 0.) else {
+                    m.indices.extend(t);
+                    continue;
+                };
+                let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+                let mut on = |to: u32, dt: f32| {
+                    let (v, w, f) = (m.vertices[a as usize], m.vertices[to as usize], d[k] / (d[k] - dt));
+                    m.vertices.push(Vertex { pos: v.pos + (w.pos - v.pos) * f, uv: v.uv + (w.uv - v.uv) * f, color: mix(v.color, w.color, f) });
+                    m.vertices.len() as u32 - 1
+                };
+                let (p, q) = (on(b, d[(k + 1) % 3]), on(c, d[(k + 2) % 3]));
+                m.indices.extend([a, p, q, p, b, c, p, c, q]);
+            }
         }
     }
     /// What's drawn so far is behind all that comes: a lit pair's light, which goes under every letter, goes over it (the
@@ -1038,6 +1090,25 @@ mod tests {
         // flattened: its depth gone, its x and y as they were
         let f = M4::ry(60.).flat();
         assert!(f.v(100., 0., 0.)[2].abs() < 1e-5 && (f.at(pos2(100., 0.)).x - 50.).abs() < 1e-3);
+    }
+
+    // a big triangle cut along a line: as large as it was, no piece over it, its colour along the line as it was there
+    #[test]
+    fn a_big_triangle_is_cut_along_a_line() {
+        let mut ink = Ink::default();
+        let c = |a: u8| Color32::from_rgba_premultiplied(a, a, a, a);
+        ink.fan((pos2(0., 0.), c(200)), &[(pos2(100., -50.), c(0)), (pos2(100., 50.), c(0)), (pos2(-30., 0.), c(100))]);
+        let area = |m: &Mesh| -> f32 {
+            m.indices.chunks_exact(3).map(|t| [0, 1, 2].map(|k| m.vertices[t[k] as usize].pos)).map(|[a, b, c]| ((b - a).x * (c - a).y - (b - a).y * (c - a).x).abs() / 2.).sum()
+        };
+        let was = area(&ink.m);
+        ink.split(40., false);
+        ink.split(10., true);
+        assert!((area(&ink.m) - was).abs() < 0.1, "{was} {}", area(&ink.m));
+        let side = |t: &[u32], f: fn(Pos2) -> f32| t.iter().any(|i| f(ink.m.vertices[*i as usize].pos) < -1e-3) && t.iter().any(|i| f(ink.m.vertices[*i as usize].pos) > 1e-3);
+        assert!(!ink.m.indices.chunks_exact(3).any(|t| side(t, |p| p.x - 40.) || side(t, |p| p.y - 10.)));
+        let on = ink.m.vertices.iter().find(|v| (v.pos - pos2(40., 20.)).length() < 0.01).unwrap(); // (two fifths of the way out)
+        assert!((on.color.a() as i32 - 120).abs() <= 1, "{:?}", on.color);
     }
 
     #[test]

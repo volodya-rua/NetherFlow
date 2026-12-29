@@ -143,6 +143,15 @@ struct Sy {
     qr: Vec<Vec<bool>>,
 }
 
+impl Sy {
+    fn at(&self) -> String {
+        format!("This computer: {} | {} | open for 5 minutes", self.name, if self.addrs.is_empty() { "no network".into() } else { self.addrs.join(", ") })
+    }
+}
+
+/// What to do when the phone doesn't find it.
+pub(crate) const FIRE: &str = if cfg!(windows) { " Not found? Set Wi-Fi to Private, allow NetherFlow in the firewall." } else { "" };
+
 /// What it remembers while the app runs: App.libsync.
 #[derive(Default)]
 pub struct State {
@@ -429,7 +438,7 @@ fn pill_ic(ui: &mut egui::Ui, p: &egui::Painter, th: &Th, icons: &mut icons::Ico
     let t = lbl(words, th.bg).w(500.);
     let r = Rect::from_min_size(pos2(x, cy - 19.4), vec2(t.width(p) + 64., 38.8));
     let hr = ui::hit(ui, id, r, words); // (the page's pills: no hover of their own)
-    p.rect_filled(r, 999., th.a);
+    crate::themes::look::pill(p, th, r);
     icons.paint(p, &icons::QR, pos2(r.left() + 28., cy), 16., th.bg);
     t.paint(p, pos2(r.left() + 44., cy), Align2::LEFT_CENTER);
     hr.clicked()
@@ -983,6 +992,35 @@ impl App {
         (on, s.say.clone(), if t < s.sure.1 { s.sure.0 } else { 0 })
     }
 
+    /// For its page (spread/sync.rs): the other devices that have synced, the last played on first — how long in all
+    /// (seconds), and how long ago. One that has gone since is still among them: their listening is kept for good. None: not
+    /// known yet (nothing synced since it was turned on).
+    pub(crate) fn sync_others(&self) -> Option<Vec<(f64, String)>> {
+        let (me, now) = (self.store.get("netherflow.device"), crate::epoch_ms() as f64);
+        let all = self.libsync.base.as_ref()?["stats"].as_object();
+        let days = |s: &Value| s["d"].as_object().into_iter().flatten().filter_map(|d| d.1.as_f64()).sum::<f64>();
+        let mut all: Vec<(f64, f64)> = all.into_iter().flatten().filter(|(id, _)| *id != me).map(|(_, e)| (e[0].as_f64().unwrap_or(0.), days(&e[1]))).collect();
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        Some(all.into_iter().map(|(at, secs)| (secs, merge::ago(now - at))).collect())
+    }
+
+    /// … whether a code typed there is being looked for, and the line it's typed on.
+    pub(crate) fn sync_joining(&self) -> bool {
+        self.libsync.busy && self.libsync.ls.as_ref().is_some_and(|l| l.joining)
+    }
+    pub(crate) fn sync_typed(&mut self) -> &mut String {
+        &mut self.libsync.code_in
+    }
+
+    /// … the swap, while it's open: its code in threes, and this computer as a phone finds it; what's said of it.
+    pub(crate) fn swap_page(&self) -> (Option<(String, String)>, String) {
+        let s = &self.libsync;
+        (s.sy.as_ref().map(|sy| (merge::groups(&sy.code, 3, " "), sy.at())), s.sy_status.clone())
+    }
+    pub(crate) fn swap_qr(&self) -> Vec<Vec<bool>> {
+        self.libsync.sy.as_ref().map_or_else(Vec::new, |sy| sy.qr.clone())
+    }
+
     /// Its lines in the tests' log, written after each --do step.
     pub fn sync_log(&self) -> Vec<String> {
         let s = &self.libsync;
@@ -1040,9 +1078,7 @@ impl App {
             rows.push(Row::Head("Once, with your phone"));
             match &s.sy {
                 Some(sy) => {
-                    let fire = if cfg!(windows) { " Not found? Set Wi-Fi to Private, allow NetherFlow in the firewall." } else { "" };
-                    let at = if sy.addrs.is_empty() { "no network".into() } else { sy.addrs.join(", ") };
-                    rows.extend([Row::Qr(true), Row::Big(merge::groups(&sy.code, 3, " ")), note(&format!("On your phone: Settings › Sync, then scan or type this. Same Wi-Fi on both.{fire}")), note(&format!("This computer: {} | {at} | open for 5 minutes", sy.name)), Row::Cancel]);
+                    rows.extend([Row::Qr(true), Row::Big(merge::groups(&sy.code, 3, " ")), note(&format!("On your phone: Settings › Sync, then scan or type this. Same Wi-Fi on both.{FIRE}")), note(&sy.at()), Row::Cancel]);
                 }
                 None => rows.extend([note("Swap your library with your phone. It never leaves your Wi-Fi."), Row::Show]),
             }
@@ -1080,7 +1116,7 @@ impl App {
             p.rect_stroke(panel, 18., Stroke::new(1., th.ink(0.14)), StrokeKind::Inside);
         } else {
             let px = [panel.min.x * ppp, panel.min.y * ppp, panel.width() * ppp, panel.height() * ppp];
-            p.add(gfx::Layer::new(None, vec![gfx::Pane { rect: px, prm: [18. * ppp, 1., 0., 2. + 0.4 * (1. - o)], tint: [self.pal[0][0], self.pal[0][1], self.pal[0][2], 0.72] }]).callback(c.s));
+            p.add(gfx::Layer::new(None, vec![gfx::Pane { rect: px, prm: [18. * ppp, 1., 0., 2. + 0.4 * (1. - o)], tint: [self.pal[0][0], self.pal[0][1], self.pal[0][2], 0.72], ..Default::default() }]).callback(c.s));
         }
         ui.interact(panel, egui::Id::unique("sync-panel"), Sense::CLICK | Sense::DRAG); // (nothing under it takes its presses)
         if ctx.input(|i| i.pointer.hover_pos()).is_some_and(|at| panel.contains(at)) {

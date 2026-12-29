@@ -65,7 +65,7 @@ pub fn track_from(v: &Value) -> Option<Track> {
         Value::Number(n) => n.to_string(),
         _ => return None,
     };
-    Some(Track { id, title: s("trackName"), artist: s("artistName"), album: s("collectionName"), src: s("src"), dur: v["trackTimeMillis"].as_f64().unwrap_or(0.) / 1000., art: s("artworkUrl100"), yt: s("ytId"), preview: s("previewUrl"), artist_id: v["artistId"].as_u64().unwrap_or(0), genre: s("primaryGenreName"), ep: s("epUrl"), about: s("epAbout"), no: v["trackNumber"].as_u64().unwrap_or(0) as u32, disc: v["discNumber"].as_u64().unwrap_or(0) as u32, no_save: v["epNoSave"] == true, extra: extra(v), lyric: false })
+    Some(Track { id, title: s("trackName"), artist: s("artistName"), album: s("collectionName"), src: s("src"), dur: v["trackTimeMillis"].as_f64().unwrap_or(0.) / 1000., art: s("artworkUrl100"), yt: s("ytId"), preview: s("previewUrl"), artist_id: v["artistId"].as_u64().unwrap_or(0), genre: s("primaryGenreName"), ep: s("epUrl"), about: s("epAbout"), no: v["trackNumber"].as_u64().unwrap_or(0) as u32, disc: v["discNumber"].as_u64().unwrap_or(0) as u32, no_save: v["epNoSave"] == true, extra: extra(v), lyric: false, out: 0, plays: 0 })
 }
 
 pub use crate::search::words; // (a line's words, in small letters, marks dropped: what a find box's words are matched against)

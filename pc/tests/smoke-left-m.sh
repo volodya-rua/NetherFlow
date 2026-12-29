@@ -79,8 +79,9 @@ rm -f "$NETLOG"
 NETHERFLOW_YT_HOUR=0.5 lmgo liked "$(looks 40)" 17.5 "prep Liked songs | $k of 24 | left $((24 - k))" "prep Liked songs | $((k + 1)) of 24 | left $((23 - k))"
 [ "$(asked)" = 1 ] || { echo "FAILED, run $n: $(asked) covers asked in the 17.5 s after a restart, not one (at 15 s)"; cat "$NETLOG"; exit 1; }
 # at a test's quicker pace (NETHERFLOW_PREP_GAP), all of it, Liked songs open: the loader at the top of it — how far,
-# what's left — then done: every cover in (Apple hasn't 4: they get theirs when played), said, and the loader gone
-NETHERFLOW_YT_HOUR=0.5 NETHERFLOW_PREP_GAP=0.3 lmgo loader "$SPOT:$SP/liked.zip,key:Escape,liked,$(looks 30)" 16 \
+# what's left — then done: every cover in (Apple hasn't 4 — three questions each: they get theirs when played),
+# said, and the loader gone a few seconds after
+NETHERFLOW_YT_HOUR=0.5 NETHERFLOW_PREP_GAP=0.3 lmgo loader "$SPOT:$SP/liked.zip,key:Escape,liked,$(looks 48)" 23 \
     'spotify said In your Library now: 24 liked songs.' 'loader Getting every cover | ' ' | under a minute left | it plays meanwhile | ' \
     'bridge said Liked songs: every cover in (4 get theirs when played)' 'loader Every cover in | 24 songs, ready to play | 4 get their cover when played | 100%'
 awk '/^do /{b=""} {b=b $0 "\n"} END{printf "%s", b}' "$T/log" | grep -qF "loader " && { echo "FAILED, run $n: the loader stayed on after it was done"; exit 1; }

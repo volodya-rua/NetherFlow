@@ -30,9 +30,10 @@ story_done() {
     ls "$1/p"/netherflow-story-*.mp4 2>/dev/null && { echo "FAILED: a closed story's video was left behind"; exit 1; }
     echo "ok: the story's files, its first picture, nothing left behind"
 }
-# story_moves <folder> <yes|no>: its background moving through the video (a scene), or still (a picture)
+# story_moves <folder> <yes|no>: its background moving through the video (a scene), or still (a picture) — a still one measures
+# 0.1, the calmest scene (Tide, the first look) 1.9 and up
 story_moves() {
-    grep -o 'background moves by [0-9.]*' "$1/log" | tail -n 1 | awk -v want="$2" '{ exit !(want == "yes" ? $4 > 2 : $4 < 1.5) }' || { echo "FAILED: the background's moving isn't $2: $(grep -o 'background moves by [0-9.]*' "$1/log" | tail -n 1)"; exit 1; }
+    grep -o 'background moves by [0-9.]*' "$1/log" | tail -n 1 | awk -v want="$2" '{ exit !(want == "yes" ? $4 > 1 : $4 < 0.5) }' || { echo "FAILED: the background's moving isn't $2: $(grep -o 'background moves by [0-9.]*' "$1/log" | tail -n 1)"; exit 1; }
     echo "ok: the background moves: $2 ($(grep -o 'background moves by [0-9.]*' "$1/log" | tail -n 1))"
 }
 # (a video made: Save video, then up to 40 s while it's drawn and saved — its file in the saved list)

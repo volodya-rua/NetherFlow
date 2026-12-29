@@ -40,12 +40,16 @@ pub struct Track {
     pub extra: serde_json::Map<String, Value>,
     /// A YouTube lyric video or visualizer (search ranks it after the original): never saved.
     pub lyric: bool,
+    /// What a search says of it, for whose its name is (search.rs: owners); never saved. The month it came out (its year
+    /// × 12, and the month), and how often it's played on YouTube Music (search::plays); 0: not said.
+    pub out: u16,
+    pub plays: u16,
 }
 
 // (a song by all that's said of it, its length by its bits: a list's number tells whether anything in it has changed)
 impl std::hash::Hash for Track {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        let Self { id, title, artist, album, src, dur, art, yt, preview, artist_id, genre, ep, about, no, disc, no_save, extra, lyric } = self;
+        let Self { id, title, artist, album, src, dur, art, yt, preview, artist_id, genre, ep, about, no, disc, no_save, extra, lyric, out: _, plays: _ } = self; // (the last two: a search's own)
         (id, title, artist, album, src, art, yt, preview, genre, ep, about).hash(h);
         (dur.to_bits(), artist_id, no, disc, no_save, extra, lyric).hash(h);
     }

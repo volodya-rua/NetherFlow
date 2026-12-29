@@ -53,6 +53,9 @@ rm -rf "$T/fe"
 # backgrounds named so (Fractal); Esc clears the words first, the next shuts the menu
 go "moods,key:ctrl+f,type:ember,look,look,click:480:160,look,key:Escape,look,key:ctrl+f,type:fract,look,look,set:Background=Fractal,look,key:Escape,look" 7.5 \
     'find moods "ember" | found 1' 'mood Ember now Ember' 'find moods "fract" | found 1' 'bg Fractal' 'find moods "" | found'
+# (what was made for a pick is let go once the menu's been shut a second — 30 for a person — with nothing moving on the screen too)
+NETHERFLOW_PICK_REST=1 go "set:Background=Gradient,moods,rest:3,look,key:Escape,rest:4,look" 11 'theme - | scene Gradient' 'panel None'
+grep "   theme - | scene Gradient" "$T/log" | tail -n 1 | grep -q 'programs 1$' || { echo "FAILED, run $n: the backgrounds made for a pick weren't let go with nothing moving"; grep "   theme " "$T/log" | tail -n 3; exit 1; }
 go "moods,set:Background=Smoke,set:Mood=Auto,look" 2 'bg Smoke' 'mood Auto now' # (the mood back to Auto: the themes' runs after start from it)
 # a piece of the word "Background" is no reason to show every background: only the rows named so (Background, its quality,
 # its beat ... — the search finds rows by name since 0c962eb), never each background in the list

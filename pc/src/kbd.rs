@@ -97,7 +97,7 @@ impl App {
         if !ctx.text_edit_focused() {
             let d = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown) as i32 - i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp) as i32) as f32 * (h * 0.8);
             if d != 0. && self.panel.is_some() {
-                self.scroll = (self.scroll + d).max(0.);
+                self.scroll += d; // (each panel keeps it within what it has; for the magazine's moods it's a step: spread/moods.rs)
             } else if d != 0. && self.page.is_some() {
                 self.page_scroll = (self.page_scroll + d).max(0.);
             }

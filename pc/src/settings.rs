@@ -67,7 +67,7 @@ pub fn phone_card() -> bool {
 pub const SEARCH_HOME: &str = "Search on Home";
 
 /// The rows of Classic (the page's CLASSIC, as a computer has them); Advanced has them all.
-const CLASSIC: &[&str] = &["Settings", crate::presets::ROW, crate::knobs::ROW, "Theme", "Update", "Privacy", "Interface size", "Top buttons", crate::intro::ROW, "Daily lines", SEARCH_HOME, "Show", crate::place::ROW, "Volume slider", "Hide controls", PLATES, FROSTED, crate::paused::ROW, crate::paused::SCREEN, "Lyrics animation", "Lyrics size", "Song parts", crate::dbl::ROW, "Autoplay", "Smooth mix", "Sync", "Liked songs offline", "Island", "Your other NetherFlow"];
+const CLASSIC: &[&str] = &["Settings", crate::presets::ROW, crate::knobs::ROW, "Theme", "Update", "Privacy", "Interface size", "Top buttons", look::SHAPE, crate::spread::ROW, crate::intro::ROW, "Daily lines", SEARCH_HOME, "Show", crate::place::ROW, "Volume slider", crate::screen::WORDS, crate::plays::TAG, "Hide controls", PLATES, FROSTED, crate::paused::ROW, crate::paused::SCREEN, "Lyrics animation", "Lyrics size", "Song parts", crate::dbl::ROW, "Autoplay", "Smooth mix", "Sync", "Liked songs offline", "Island", "Your other NetherFlow"];
 
 /// A phone's own rows: there in Classic too.
 const PHONE: &[&str] = &["Mic button", "Drive mode", "Folders on the home screen", "Update notifications", "Liked songs offline"];
@@ -77,12 +77,14 @@ const ROWS: &[(&str, &[&str], &str)] = &[
     ("Settings", &["Classic", "Advanced", YOURS], "Classic: the main ones. Advanced: all of them. Yours: the rows you pinned from a row's menu (a right press on it, or hold it)."),
     (crate::presets::ROW, crate::presets::CHOICES, "Add your own, share or add a settings code."),
     (crate::knobs::ROW, &["Open"], "Every part of the app your way, a page for each."),
-    ("Theme", &["NetherFlow", "Stickman", "Spider", "Blocks", "Tactical", "Ops", "Redline"], "The whole look of the app at once."),
+    ("Theme", &["NetherFlow", "Stickman", "Spider", "Blocks", "Tactical", "Ops", "Redline", crate::themes::GLASS], "The whole look of the app at once."),
     ("Update", &[], ""),
     ("Update notifications", &["On", "Off"], "Says when a new version is out. Checked daily."),
     ("Privacy", &["Count me once"], "Not counted. Count me once adds 1 to the public install count, nothing about you."),
     ("Interface size", SIZES, "Makes everything larger or smaller."),
     ("Top buttons", &["Icons", "Names"], "Top buttons as icons, or names where there's room."),
+    (look::SHAPE, look::SHAPES, "Capsule: round ends. Box: smooth, rounded corners. Some themes keep their own."),
+    (crate::spread::ROW, crate::spread::LOOKS, "Classic: the usual ones. Experimental: new ones, each a full page (not in small windows)."),
     (crate::intro::ROW, &["On", "Off"], "The logo's film as the app opens. Off: straight to home."),
     ("Home", HOME_ROWS, "Home shows albums, recent songs, both or none."),
     ("Daily lines", &["On", "Off"], "Two big lines on home, new each part of the day."),
@@ -90,7 +92,7 @@ const ROWS: &[(&str, &[&str], &str)] = &[
     ("Show", &["Lyrics", "Cover", "Visualiser"], "What the player shows. Tap the cover, or press V, to switch."),
     (crate::place::ROW, crate::place::CHOICES, "Design: drag, size or hide each part yourself."),
     ("Hide controls", &["Off", "Full screen", "On"], "Controls fade while a song plays. Full screen: only there."),
-    (PLATES, &["Off", "On"], "A frosted panel behind the buttons and the icons. Until you pick: on with ASCII backgrounds."),
+    (PLATES, &["Off", "On"], "A frosted panel behind the buttons and the icons. Until you pick: on with Glass or ASCII backgrounds."),
     (FROSTED, &["Off", "On"], "Settings, the mood menu and every other panel and menu frosted the same way."),
     (crate::paused::ROW, crate::paused::MOVES, "Pause: the background and lyrics stop too."),
     (crate::paused::SCREEN, crate::paused::THINGS, "What the song page shows while paused."),
@@ -101,6 +103,8 @@ const ROWS: &[(&str, &[&str], &str)] = &[
     ("Beat on the screen edges", &["Off", "On"], "The beat along the edges of the screen too."),
     ("Timeline", crate::timeline::BARS, "The bar that shows where the song is."),
     ("Volume slider", &["Classic", "Ruler"], "Ruler: ticks that slide under a needle. Classic: a line with a dot."),
+    (crate::screen::WORDS, &["On", "Off"], "The line of words turning round it. Off: just the button."),
+    (crate::plays::TAG, &["On", "Off"], "On the player: where the song plays from, and its quality."),
     ("Lyrics size", &["Extra small", "Small", "Normal", "Large"], "How big the lyrics are. Long lines shrink to fit."),
     ("Lyrics alignment", &["Left", "Center", "Right"], ""),
     ("Song parts", &["Full", "No dots", "Lines only", "Off"], "Verses and choruses beside the lyrics, a dot for each line."),
@@ -166,8 +170,11 @@ pub const COVER_LYRICS: &str = "Lyrics over the cover";
 /// The ones shown clean, with no grain over them (the user's word): plain ones, and every picture-like one.
 pub(crate) const CLEAN: &[&str] = &["Gradient", crate::extreme::mv::OWN, "GoFlow", "Soul Lyrics", "Soul", "Liquid", "Lava", "Bloom", "Aurora", "Prism", "Glass Tiles", "Tunnel", "Deep Field", "Tide", "Coral", "Mandala", "Black Hole", "Galaxy", "Nebula", "Satin", "Julia", "ASCII Koi", "ASCII Hands", "LED Stars", "Halftone", crate::wall::NAME];
 
+/// The background with none picked.
+pub(crate) const BACKGROUND: &str = "Tide";
+
 /// A background by its name as kept (Glass Tiles was Afterimage; Afterglow Nobody, Beams Crossfade, Satin Mesh and
-/// Carving Crystal until 19 Dec: the user's "make their names to suit them"; Soul Soul II until 22 Dec, at their word); one taken out since, none: Smoke shows.
+/// Carving Crystal until 19 Dec: the user's "make their names to suit them"; Soul Soul II until 22 Dec, at their word); one taken out since: none.
 pub(crate) fn bg_named(v: &str) -> Option<&'static str> {
     let v = match v {
         "Afterimage" => "Glass Tiles",
@@ -332,17 +339,22 @@ pub(crate) fn least_shown() -> f32 {
     f32::from_bits(LEAST.load(std::sync::atomic::Ordering::Relaxed))
 }
 
-fn shown_k(ctx: &egui::Context, id: &str, t: f64) -> f32 {
+/// Since when what `id` names is drawn: from the first frame after one it wasn't — opened again while it still closed
+/// (smooth.rs: under .4 s), as before: it comes back as it was, not in from nothing once more.
+pub(crate) fn since(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, t: f64) -> f64 {
     let nr = ctx.cumulative_frame_nr();
-    let since = ctx.data_mut(|d| {
-        let e = d.get_temp_mut_or_insert_with(egui::Id::unique(("shown", id)), || (nr, t));
-        if e.0 + 1 < nr {
+    ctx.data_mut(|d| {
+        let e = d.get_temp_mut_or_insert_with(egui::Id::unique(("since", id)), || (nr, t, t));
+        if e.0 + 1 < nr && t - e.2 > 0.4 {
             e.1 = t;
         }
-        e.0 = nr;
+        (e.0, e.2) = (nr, t);
         e.1
-    });
-    let k = ((t - since) / 0.25).clamp(0., 1.) as f32;
+    })
+}
+
+fn shown_k(ctx: &egui::Context, id: &str, t: f64) -> f32 {
+    let k = ((t - since(ctx, id, t)) / 0.25).clamp(0., 1.) as f32;
     if k < 1. {
         ctx.request_repaint();
     }
@@ -516,7 +528,7 @@ impl App {
         if let Some(r) = out.iter_mut().find(|r| r.label == "Settings") {
             r.cur = self.set_mode().into(); // (Yours too: knobs/setpanel.rs)
         }
-        let theme = ROWS.iter().find(|r| r.0 == "Theme").map(|&(label, names, note)| Row { label, kind: Kind::Seg(names), cur: self.theme().map_or("NetherFlow", |s| s.name).into(), note: note.into(), live: true, soon: vec![] });
+        let theme = ROWS.iter().find(|r| r.0 == "Theme").map(|&(label, names, note)| Row { label, kind: Kind::Seg(names), cur: self.theme_name().into(), note: note.into(), live: true, soon: vec![] });
         let mood = Row { label: "Mood", kind: Kind::Seg(mood_names()), cur: self.mood_pref().into(), note: "The app's colours: Auto takes each song's from its cover.".into(), live: true, soon: vec![] };
         for r in theme.into_iter().chain([mood]).chain(self.extreme_rows(self.themes_rows(self.mood_rows(), true), "Background quality")).chain(self.knob_rows(crate::knobs::Door::Customize)) {
             if !out.iter().any(|x| x.label == r.label) {
@@ -560,7 +572,7 @@ impl App {
                 "Settings" => (if adv { "Advanced" } else { "Classic" }.to_string(), true),
                 crate::presets::ROW => (String::new(), true), // (three buttons, each opening its panel: presets.rs)
                 crate::knobs::ROW => (String::new(), true), // (opens Customize: knobs.rs)
-                "Theme" => (self.theme().map_or("NetherFlow", |s| s.name).to_string(), true), // (themes.rs)
+                "Theme" => (self.theme_name().to_string(), true), // (themes.rs)
                 "Interface size" => (self.ui_size().to_string(), true),
                 "Home" => (self.home_rows().to_string(), true),
                 "Top buttons" => (if self.top_names() { "Names" } else { "Icons" }.to_string(), true),
@@ -578,7 +590,7 @@ impl App {
                 FROSTED => (if self.frosted() { "On" } else { "Off" }.to_string(), true), // (themes/look.rs)
                 "Cursor" => (self.cursor_pref().to_string(), true), // (cursor.rs)
                 "Keyboard focus" => (if self.kbd_on() { "On" } else { "Off" }.to_string(), true), // (kbd.rs)
-                "Mic button" => (if self.store.get("netherflow.micbtn") == "On" { "On" } else { "Off" }.to_string(), cfg!(any(windows, target_os = "android"))), // (voice.rs, voice_nav: no mic on Linux yet)
+                "Mic button" => (if self.store.get("netherflow.micbtn") == "On" { "On" } else { "Off" }.to_string(), true), // (voice.rs, voice_nav)
                 _ => self.part_row(label).map_or((String::new(), false), |cur| (cur, true)), // (a part's own row, built in its own file)
             };
             let (names, note) = if label == "Privacy" && self.about_counted() { (&["Counted once"][..], crate::about::COUNTED_NOTE) } else { (names, note) }; // (counted: about.rs)
@@ -676,7 +688,7 @@ impl App {
     pub fn check_speed(&mut self, gap: f32, moving: bool) {
         // (a page, theme or background just changed — or the app just started: its first 2 seconds not counted, a burst
         // of first drawing that isn't the backdrop's own cost)
-        let on = (self.home, self.panel, self.page.clone(), self.theme().map_or("", |t| t.name), self.background());
+        let on = (self.home, self.panel, self.page.clone(), self.theme_name(), self.background());
         if on != self.speed_on {
             self.speed_on = on;
             self.speed = (0, -2., 0);
@@ -753,10 +765,10 @@ impl App {
         self.phone_ms(bg).is_none_or(|ms| ms * self.phone.area * px * px / 1e6 > 2.1)
     }
     /// The frosted panel behind the controls and the header's icons (PLATES): as picked, whatever the background (the
-    /// user's word, 22 Dec: it turned itself off with another); until picked, On with the ASCII backgrounds alone.
+    /// user's word, 22 Dec: it turned itself off with another); until picked, On with Glass and the ASCII backgrounds alone.
     pub fn plates(&self) -> bool {
         match self.store.get("netherflow.plates") {
-            "" => self.background().starts_with("ASCII"),
+            "" => self.glass() && !self.still || self.background().starts_with("ASCII"),
             v => v == "On",
         }
     }
@@ -778,7 +790,8 @@ impl App {
         if self.qn.is_empty() { self.kept_bg() } else { crate::q::SCENE }
     }
 
-    /// The background as kept (the page's own place for it: '' is Smoke), where it's built here; else Smoke.
+    /// The background as kept, where it's built here (Smoke for one taken out since); none kept: Tide (the user's word,
+    /// 29 Dec: "make the default background to TIDE"; Smoke till then).
     pub fn kept_bg(&self) -> &'static str {
         if let Some(own) = self.theme_scene() {
             return own; // (a theme's own scene, while it's on and no background is picked over it: themes.rs)
@@ -787,13 +800,20 @@ impl App {
         if v == crate::extreme::mv::OWN && std::path::Path::new(self.store.get(crate::extreme::mv::OWN_KEY)).is_file() {
             return crate::extreme::mv::OWN; // (the Gallery's video: never in the list; an old Your video's link plays behind Extreme lyrics instead)
         }
+        if v.is_empty() {
+            return BACKGROUND;
+        }
         bg_named(v).filter(|b| crate::gfx::scene(b).is_some()).unwrap_or("Smoke")
     }
 
-    /// The mood as kept: one of them by name, or Auto (each song's own, from its cover).
+    /// The mood as kept: one of them by name, or Auto (each song's own, from its cover); none kept: Rise (moods.rs, MOOD).
     pub fn mood_pref(&self) -> &'static str {
-        let v = self.store.get("netherflow.mood");
-        if v == "Custom" || v == moods::SWING_NAME { if v == "Custom" { "Custom" } else { moods::SWING_NAME } } else { moods::find(v).map_or("Auto", |k| moods::MOODS[k].name) }
+        match self.store.get("netherflow.mood") {
+            "" => moods::MOOD,
+            "Custom" => "Custom",
+            moods::SWING_NAME => moods::SWING_NAME,
+            v => moods::find(v).map_or("Auto", |k| moods::MOODS[k].name),
+        }
     }
 
     /// The colours now: the cover's while the mood is Auto and it gave some, else the mood's.
@@ -804,7 +824,7 @@ impl App {
         if let Some(m) = self.theme_mood() {
             return m; // (a theme's colours, while it's on: themes.rs)
         }
-        self.auto.unwrap_or(moods::MOODS[self.mood])
+        self.mood_tried().or(self.auto).unwrap_or(moods::MOODS[self.mood]) // (one tried on in the mood menu: spread/moods.rs)
     }
 
     /// Whether the lyrics show over the Cover background's cover (its row, under Background while Cover is picked).
@@ -874,7 +894,7 @@ impl App {
                 // (a mood by its name; anything else: Auto)
                 let k = moods::find(&v);
                 self.mood = k.unwrap_or(self.mood);
-                self.store.set("netherflow.mood", k.map_or("", |k| moods::MOODS[k].name));
+                self.store.set("netherflow.mood", k.map_or("Auto", |k| moods::MOODS[k].name));
             }
             "Background quality" if v == "On" && !self.bgq().still => {} // (on already: the quality in force kept — a theme's own need too)
             "Background quality" if v == "On" => {
@@ -887,7 +907,7 @@ impl App {
             FROSTED if v == "On" || v == "Off" => self.store.set("netherflow.frosted", v),
             "Theme" | "Background" | "Background quality" | "Agent" if self.themes_set(ctx, label, &v) => {} // (themes.rs)
             "Background" if (BACKGROUNDS.contains(&v.as_str()) || v == crate::extreme::mv::OWN) && crate::gfx::scene(&v).is_some() => {
-                self.store.set("netherflow.theme", if v == "Smoke" { String::new() } else { v });
+                self.store.set("netherflow.theme", v); // (by its name, the default's too: a pick stays what it is)
                 self.drawn[0][0] = -1.; // (a still backdrop: drawn afresh)
             }
             "Background" => {} // (every background is built: a name that isn't one does nothing)
@@ -934,7 +954,7 @@ impl App {
         let rows = |menu: bool| if menu { self.extreme_rows(self.themes_rows(self.pictures_rows(self.mood_rows()), true), "Background quality") } else { self.themes_rows(self.setting_rows(), false) };
         let notes: Vec<(String, f32)> = [false, true].into_iter().flat_map(|menu| rows(menu).into_iter().filter(|r| !r.note.is_empty()).map(move |r| (r.note, (if menu { 480f32 } else { 380. }).min(c.w - 32.) - 52.))).collect();
         for (note, tw) in notes.iter().skip(k * 8).take(8) {
-            txt(note, 8.75, Fam::Mono, fade(look::panel_ink().unwrap_or(c.th.ink), 0.5)).ls(0.02).lh(14.).wrap(*tw).galley(&c.p); // (as settings() lays it out)
+            txt(note, 8.75, Fam::Mono, look::panel_ink().map_or(c.th.ink(0.5), |i| fade(i, 0.5))).ls(0.02).lh(14.).wrap(*tw).galley(&c.p); // (as settings() lays it out)
         }
         (k + 1) * 8 < notes.len()
     }
@@ -985,15 +1005,7 @@ impl App {
             rows.retain(|r| !matches!(r.kind, Kind::Seg(ns) if ns.is_empty()));
         }
         if !menu && !words.is_empty() {
-            // (a long row found by its choices — Background by "lava" — shows only those choices)
-            for r in &mut rows {
-                if let Kind::Seg(ns) = r.kind {
-                    let keep: Vec<&'static str> = ns.iter().copied().filter(|n| pfind::has(n, &words)).collect();
-                    if ns.len() > 8 && !keep.is_empty() && !pfind::has(&format!("{} {}", r.label, r.note), &words) {
-                        r.kind = Kind::Seg(pfind::names(keep));
-                    }
-                }
-            }
+            narrow(&mut rows, &words);
         }
         let pw = if menu { 480f32 } else { 380. }.min(w - 32.);
         let tw = pw - 52.; // (a row's words: less the panel's border and padding, the row's own padding and a little more)
@@ -1035,7 +1047,7 @@ impl App {
                         }
                         Kind::Pill(words) => (vec![Rect::from_min_size(pos2(0., 4.), vec2(lbl(words, th.bg).w(500.).el("btn").css_width(&p) + 40. + look::wider(B::Pill).iter().sum::<f32>(), 38.8))], 42.8),
                     };
-                    let note = (!r.note.is_empty() && notes).then(|| txt(&r.note, 8.75, Fam::Mono, fade(look::panel_ink().unwrap_or(th.ink), 0.5)).ls(0.02).lh(14.).wrap(tw).galley(&p)); // (in a theme's light panel, its ink: themes/look.rs)
+                    let note = (!r.note.is_empty() && notes).then(|| txt(&r.note, 8.75, Fam::Mono, look::panel_ink().map_or(th.ink(0.5), |i| fade(i, 0.5))).ls(0.02).lh(14.).wrap(tw).galley(&p)); // (in a theme's light panel, its ink: themes/look.rs)
                     (boxes, bh, note)
                 })
                 .collect()
@@ -1048,6 +1060,8 @@ impl App {
         const STRIP: f32 = 30.;
         const TAG: f32 = 14.; // (a row's small line over its name: its section when found, "not built yet")
         let max_h = if menu { 430f32.min(h - 140.).min(crate::ui::panel_max(w, h)) } else { crate::ui::panel_max(w, h) };
+        // (the themes' page with Glass's own row under the cards: as tall as both, where the window has the room)
+        let tall = if menu && self.glass() { (h - 140.).min(crate::ui::panel_max(w, h)) } else { max_h };
         let head = if menu { pfind::H } else { back_h() + 2. }; // (the search line atop the mood menu; in Settings it's at Back's right: no room taken)
         let strip_v = if menu { String::new() } else { self.knob(STRIP_ROW) };
         let strip_h = if long { 0. } else if strip_v == "Dots only" { 12. } else { STRIP }; // (one long list: no strip; its dots alone: their line)
@@ -1121,6 +1135,7 @@ impl App {
             for (i, r) in rows.iter().enumerate() {
                 let g = match r.label {
                     "Background" => "Backgrounds",
+                    "Glass" => "Themes", // (which glass, under the themes' cards)
                     "Your colours" => "Moods", // (Custom's colours right after the mood chips, on their page)
                     "Your pictures" | "Picture change" | "Picture dim" | "Picture blur" => "Your own",
                     // (Your video's link with the background's settings while Extreme lyrics are on: right under them, in
@@ -1172,6 +1187,7 @@ impl App {
         let label = |k: usize| match &items[k].1 { It::Row(i) => rows[*i].label, _ => "" };
         let link_h = 8. + measure(&[self.link_row()]).first().map_or(0., |l| row_h(l)); // (the Video link's row as it would be: Extreme lyrics keep its room)
         for g in &order {
+            let room = if *g == "Themes" { room + tall - max_h } else { room };
             let mut cut: Vec<(Vec<usize>, f32)> = vec![(Vec::new(), 0.)];
             for (k, it) in items.iter().enumerate().filter(|(_, it)| it.0 == *g) {
                 // (Extreme lyrics and the Video link under them on one page: the link's room kept under them whether
@@ -1247,7 +1263,7 @@ impl App {
         }
         self.setpanel_opens(&ctx, id, &pages.iter().map(|pg| pg.0.clone()).collect::<Vec<_>>()); // (the page it opens on)
         let heights: Vec<f32> = pages.iter().map(|pg| pg.2).collect();
-        let ph = (22. + head + strip_h + 6. + swipe::tall(&ctx, id, &heights)).min(max_h); // (as tall as the page in sight, gliding with it: swipe.rs)
+        let ph = (22. + head + strip_h + 6. + swipe::tall(&ctx, id, &heights)).min(tall); // (as tall as the page in sight, gliding with it: swipe.rs)
 
         let panel = if menu {
             Rect::from_min_size(pos2((w - pw) * 0.5, crate::ui::panel_top(w, h)), vec2(pw, ph))
@@ -1267,7 +1283,7 @@ impl App {
             p.rect_stroke(panel, 18., Stroke::new(1., th.ink(0.14)), StrokeKind::Inside);
         } else {
             let px = [panel.min.x * ppp, panel.min.y * ppp, panel.width() * ppp, panel.height() * ppp];
-            p.add(gfx::Layer::new(None, vec![gfx::Pane { rect: px, prm: [18. * ppp, 1., 0., 2. + 0.4 * (1. - k)], tint: [self.pal[0][0], self.pal[0][1], self.pal[0][2], 0.72] }]).callback(c.s));
+            p.add(gfx::Layer::new(None, vec![gfx::Pane { rect: px, prm: [18. * ppp, 1., 0., 2. + 0.4 * (1. - k)], tint: [self.pal[0][0], self.pal[0][1], self.pal[0][2], 0.72], ..Default::default() }]).callback(c.s));
         }
         ui.interact(panel, egui::Id::unique("settings-panel"), Sense::CLICK | Sense::DRAG); // (nothing under it takes its presses)
         let x0 = panel.left() + 11.;
@@ -1371,7 +1387,9 @@ impl App {
                                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                             }
                             let over = crate::screen::css(&ctx, egui::Id::unique(("mood-h", *name)), hr.hovered(), 0.2, crate::island::EASE); // (.mchip: .2 s, CSS's ease)
-                            pc.rect_filled(b, 10., if sel { fade(th.a, 0.18) } else { fade(th.ink, 0.14 * over) });
+                            if !look::piece(&pc, b, 10., if sel { fade(th.a, 0.2) } else { Color32::TRANSPARENT }, over, if sel { 1. } else { over }) {
+                                pc.rect_filled(b, 10., if sel { fade(th.a, 0.18) } else { fade(th.ink, 0.14 * over) });
+                            }
                             let at = pos2(b.left() + 17., b.center().y);
                             match moods::MOODS.iter().find(|m| m.name == *name) {
                                 Some(m) => swatch(&pc, at, 9., ui::rgb(m.a), ui::rgb(m.b), ui::rgb(m.bg)),
@@ -1509,7 +1527,7 @@ impl App {
                     // (no hover of its own, as the page's; picked, its border and word go to the mood's colour over .2 s)
                     let k = crate::screen::css(&ctx, egui::Id::unique(("set-sel", r.label, *name)), sel, 0.2, crate::island::EASE);
                     if lk.is_none() {
-                    pc.rect_stroke(b, 999., Stroke::new(1., ui::mix(if on { th.hair() } else { th.ink(0.07) }, th.a, k)), StrokeKind::Inside);
+                    pc.rect_stroke(b, crate::themes::look::ends(b), Stroke::new(1., ui::mix(if on { th.hair() } else { th.ink(0.07) }, th.a, k)), StrokeKind::Inside);
                     }
                     if let Some(col) = dot {
                         let d = pos2(b.left() + 20., b.center().y);
@@ -1554,6 +1572,7 @@ impl App {
                 pc.hline(b.left() + SLIDE_IN..=b.right() - SLIDE_IN, cy, Stroke::new(1., th.hair()));
                 pc.hline(b.left() + SLIDE_IN..=x, cy, Stroke::new(1., fade(th.a, if r.live { 1. } else { 0.35 })));
                 pc.circle_filled(pos2(x, cy), 6., fade(th.a, if r.live { 1. } else { 0.35 }));
+                look::dome(&pc, pos2(x, cy), 6., 999.);
                 txt(&format!("{v}{unit}"), 15., Fam::Mono, th.a).w(500.).ls(0.12).up().paint(&pc, vb.right_center(), Align2::RIGHT_CENTER);
             }
             Kind::Step(min, max, unit) => {
@@ -1569,7 +1588,7 @@ impl App {
                     let dim = if on { 1. } else { 0.35 };
                     let t = txt(sign, 20., Fam::Mono, fade(ink, dim)).w(400.).ls(0.);
                     if let Some(l) = look::button(&pc, &th, b, B::Step, false, over, on) { l.words(&pc, t, b.center(), Align2::CENTER_CENTER); } else { // (a theme's own: themes/look.rs)
-                    pc.circle_stroke(b.center(), 19.5, Stroke::new(1., fade(ring, dim)));
+                    look::disc(&pc, b.center(), 19.5, Color32::TRANSPARENT, Stroke::new(1., fade(ring, dim)));
                     t.paint(&pc, b.center(), Align2::CENTER_CENTER);
                     }
                     // (held down, it keeps counting: after a moment, then nine times a second — by 5 once that's gone on a while)
@@ -1594,7 +1613,7 @@ impl App {
                     acts.push(Act::Set(r.label, String::new()));
                 }
                 if let Some(k) = look::button(&pc, &th, b, B::Pill, false, 0., r.live) { k.words(&pc, lbl(words, th.bg).w(500.), b.center(), Align2::CENTER_CENTER); } else { // (a theme's own: themes/look.rs)
-                pc.rect_filled(b, 999., fade(th.a, if r.live { 1. } else { 0.3 }));
+                pc.rect_filled(b, crate::themes::look::ends(b), fade(th.a, if r.live { 1. } else { 0.3 }));
                 lbl(words, th.bg).w(500.).paint(&pc, b.center(), Align2::CENTER_CENTER);
                 }
             }
@@ -1618,7 +1637,8 @@ const ALIASES: &[(&str, &str)] = &[
     ("Background", "wallpaper scene shader pictures video link word"),
     (PLATES, "frosted frost blur glass panel controls behind buttons timeline icons ascii"),
     (FROSTED, "frosted frost blur glass panels menus settings moods sound equalizer library search boxes"),
-    ("Theme", "skin"),
+    ("Glass", "clear smoke frost see-through transparent"),
+    ("Theme", "glass skin"),
     (crate::intro::ROW, "intro start startup splash launch logo film video skip"),
     (crate::knobs::ROW, "customise custom personalize personalise your way"),
     ("Romanize lyrics", "language script latin"),
@@ -1635,6 +1655,10 @@ const ALIASES: &[(&str, &str)] = &[
     ("Update", "version upgrade"),
     ("Privacy", "data count"),
     ("Keyboard focus", "keys shortcuts tab"),
+    (look::SHAPE, "buttons corners capsule pill round rounded box square edges chips"),
+    (crate::screen::WORDS, "line text ring circle badge play it loud netherflow pause hover big"),
+    (crate::plays::TAG, "source youtube offline own file saved codec opus aac mp3 flac wav lossless bitrate kbps label badge song name title where from"),
+    (crate::spread::ROW, "panel design layout look new old big full page magazine cards queue moods equalizer settings page strip row spacing sound curve look shade under the curve graph height sound page order opens on a theme"),
 ];
 
 /// The mood menu's moods by name, as its chips have them: Auto, Mood swing, every mood, Custom.
@@ -1642,8 +1666,20 @@ fn mood_names() -> &'static [&'static str] {
     pfind::names(["Auto", moods::SWING_NAME].into_iter().chain(moods::MOODS.iter().map(|m| m.name)).chain(["Custom"]).collect())
 }
 
+/// Searching: a long row found by its choices — Background by "lava" — shows only those choices.
+pub(crate) fn narrow(rows: &mut [Row], words: &str) {
+    for r in rows {
+        if let Kind::Seg(ns) = r.kind {
+            let keep: Vec<&'static str> = ns.iter().copied().filter(|n| pfind::has(n, words)).collect();
+            if ns.len() > 8 && !keep.is_empty() && !pfind::has(&format!("{} {}", r.label, r.note), words) {
+                r.kind = Kind::Seg(pfind::names(keep));
+            }
+        }
+    }
+}
+
 /// What a row is found by besides its name and note: its section, its choices, its everyday words.
-fn hay(r: &Row, section: &str) -> String {
+pub(crate) fn hay(r: &Row, section: &str) -> String {
     let names = match r.kind {
         Kind::Seg(ns) | Kind::Ticks(ns) | Kind::Order(ns) => ns.join(" "),
         _ => String::new(),
@@ -1654,7 +1690,7 @@ fn hay(r: &Row, section: &str) -> String {
 
 /// Settings' search: the rows `words` find (by name, section, choices, note or everyday words, a slip of a letter
 /// aside), each with its section (a new choice: its page in Customize), the best first and Settings' order among equals.
-fn found(rows: &[Row], words: &str) -> Vec<(usize, &'static str)> {
+pub(crate) fn found(rows: &[Row], words: &str) -> Vec<(usize, &'static str)> {
     let mut out: Vec<(u32, usize, &'static str)> = Vec::new();
     for (g, rs) in sections(rows) {
         for r in rs {
@@ -1674,12 +1710,12 @@ fn found(rows: &[Row], words: &str) -> Vec<(usize, &'static str)> {
 /// The user's word, 22 Dec: "rearrange the settings so that they are in a nice order" and "change the setting pages
 /// names too cause they are too generic". Nothing the mood menu has is here (Theme, Extreme lyrics, the background).
 const GROUPS: &[(&str, &[&str])] = &[
-    ("Basics", &["Settings", crate::presets::ROW, crate::knobs::ROW, "Interface size", "Top buttons", crate::intro::ROW, "Cursor", "Agent", "3D race"]),
+    ("Basics", &["Settings", crate::presets::ROW, crate::knobs::ROW, "Interface size", "Top buttons", look::SHAPE, crate::spread::ROW, crate::intro::ROW, "Cursor", "Agent", "3D race"]),
     ("Home", &["Home", "Daily lines", crate::tiles::ROW, "Folders on the home screen", SEARCH_HOME, "Home-screen widget"]),
     ("Lyrics", &["Lyrics animation", "Lyrics size", "Lyrics alignment"]),
     ("Lyric extras", &["Song parts", "Romanize lyrics", crate::fonts::EMOJI_ROW, "Lyrics on the lock screen", "Lyrics overlay", "Overlay place", "Overlay see-through", "Overlay size", "Overlay animation", "Overlay font", "Overlay next line", "Overlay backing", "Overlay colour"]),
     ("Fonts", &["Lyrics font"]), // (its long list of faces fills a page by itself: never joined to another — joined)
-    ("Player", &["Show", "Visualiser", crate::place::ROW, "Timeline", "Volume slider", "Open the player when a song starts"]),
+    ("Player", &["Show", "Visualiser", crate::place::ROW, "Timeline", "Volume slider", crate::screen::WORDS, crate::plays::TAG, "Open the player when a song starts"]),
     ("Island", &["Island", "Island look", "Island size", "Island position", "Hold to move"]),
     ("Island style", &["Island beat", "Island cover", "Island glow", "Island background", "Island scene", "Island colour", "Island picture", "Island video", "Island brightness"]),
     ("Beat", &["Beat style", "Beat on the screen edges", "Edge look", "Edge size"]),
@@ -1691,7 +1727,7 @@ const GROUPS: &[(&str, &[&str])] = &[
     ("Voice", &["Hey NetherFlow", "Voice pack", "AI karaoke", "Lyrics timing"]),
     ("Discord", &["Discord status", "Listen together requests"]),
     ("Updates", &["Update", "Update notifications", "Privacy"]),
-    ("Mood menu", &["Mood", "Theme", "Background", "Background quality", "Background beat"]), // (only while searching: search_rows)
+    ("Mood menu", &["Mood", "Theme", "Glass", "Background", "Background quality", "Background beat"]), // (only while searching: search_rows)
 ];
 
 /// The pages as a panel shows them: one left with a single row joins the page before it (no page with one lonely row).
@@ -1902,8 +1938,8 @@ mod tests {
         const HIDDEN: &[&str] = &["Overlay place", "Overlay see-through", "Overlay size", "Overlay animation", "Overlay font", "Overlay next line", "Overlay backing", "Overlay colour", "Island colour", "Island picture", "Island video", "Island scene", "Island brightness", "Kept song starts"];
         let mut v: Vec<Row> = ROWS.iter().filter(|r| !HIDDEN.contains(&r.0)).map(|r| Row { label: r.0, kind: Kind::Seg(r.1), cur: String::new(), note: r.2.to_string(), live: true, soon: vec![] }).collect();
         v.push(row("Extreme lyrics", &["Off", "Music video"], "Off", true));
-        v.push(row("Mood", mood_names(), "Auto", true));
-        v.push(row("Background", BACKGROUNDS, "Smoke", true));
+        v.push(row("Mood", mood_names(), moods::MOOD, true));
+        v.push(row("Background", BACKGROUNDS, BACKGROUND, true));
         v.push(row("Background quality", BGQ_ROW, "On", true));
         v.push(row("Background beat", &["Off", "On"], "Off", true));
         // (and Customize's new choices with nothing switched on, last, as the search has them: knobs.rs)

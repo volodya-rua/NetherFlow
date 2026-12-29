@@ -2,7 +2,7 @@
 // Voice control (the page's listen, voiceAct and voiceDo), its voice pack and "Hey NetherFlow": the header's mic after
 // Search; while it listens, what it shows over the screen (.voice-ui: a ring that swells with your voice, then what it
 // heard and what it did); what's said done as the app's own presses. Without the voice pack it's Windows' own speech
-// recognition (voice/win.rs); with it, the mic's sound cut into a sentence (voice/hey.rs) and heard by Moonshine on this
+// recognition (voice/win.rs) — Linux has none: the pack is offered there —; with it, the mic's sound cut into a sentence (voice/mic.rs) and heard by Moonshine on this
 // computer (voice/moonshine.rs; the older pack's Whisper, voice/whisper.rs, times plain lyrics where its files are): what's
 // said never leaves it. What's said is read as the page reads it
 // (voice/said.rs). The tests never hear the real microphone: --mic <file.wav> is heard in its place, and an off-screen
@@ -21,8 +21,12 @@ use std::time::Duration;
 mod said;
 #[cfg(windows)]
 mod hey;
-#[cfg(windows)]
+#[cfg(not(target_os = "android"))]
+mod mic;
+#[cfg(not(target_os = "android"))]
 mod moonshine;
+#[cfg(target_os = "linux")]
+mod net;
 #[cfg(windows)]
 mod whisper;
 #[cfg(windows)]
@@ -40,8 +44,10 @@ mod win {
         crate::android::to_kotlin("listen", "1");
     }
     pub fn stop() {
-        if ASKED.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
+        let was = ASKED.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some((id, say)) = was {
             crate::android::to_kotlin("listen", "0");
+            say(super::Msg::Done(id, String::new(), "stopped".into()));
         }
     }
     /// What the phone's recogniser says (android.rs): "ready", "level <0–1>", "heard", "said <words>", "failed <why>".
@@ -64,21 +70,30 @@ mod win {
 }
 #[cfg(target_os = "android")]
 pub use win::heard as android_heard;
-// (another system: no speech recognition built for it yet — the mic isn't in the header there, and its Settings rows
-// say "not built yet")
-#[cfg(not(any(windows, target_os = "android")))]
+// (Linux has no speech recognition of its own: the voice pack, or nothing)
+#[cfg(target_os = "linux")]
 mod win {
     pub fn listen(id: u64, _: Vec<String>, _: String, say: super::Say) {
-        say(super::Msg::Done(id, String::new(), "language".into()))
+        say(super::Msg::Done(id, String::new(), "voice pack".into()))
     }
-    pub fn stop() {}
 }
-#[cfg(not(windows))]
+// (a phone's own recognition is all it has: no voice pack)
+#[cfg(target_os = "android")]
+mod mic {
+    pub fn stop() {
+        super::win::stop()
+    }
+    pub fn sentence(id: u64, _: String, _: std::sync::mpsc::Sender<super::Job>, _: Vec<String>, say: super::Say) {
+        say(super::Msg::Done(id, String::new(), "voice pack".into()))
+    }
+}
+#[cfg(target_os = "android")]
 mod moonshine {
     pub fn start(_: std::path::PathBuf, _: Option<std::path::PathBuf>) -> std::sync::mpsc::Sender<super::Job> {
         std::sync::mpsc::channel().0
     }
 }
+// ("Hey NetherFlow": Windows alone — its capture filter takes the music out of what the mic hears)
 #[cfg(not(windows))]
 mod hey {
     use super::{HeyMsg, Job, Msg, Say};
@@ -87,18 +102,18 @@ mod hey {
         say(Msg::HeyOff("no microphone".into()));
         channel().0
     }
-    pub fn sentence(id: u64, _: String, _: Sender<Job>, _: Vec<String>, say: Say) {
-        say(Msg::Done(id, String::new(), "no microphone".into()))
-    }
-    pub fn stop_sentence() {}
     pub fn chime() {}
 }
+/// The voice pack can be had here.
+const PACK: bool = cfg!(not(target_os = "android"));
 
 /// What a press of this part's does: Act::Voice(..) in a screen's `acts`, done in voice_act.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Act {
     /// The header's mic.
     Mic,
+    /// Listening ended, or what it last said put away: Back, Escape, a press on it.
+    Off,
     /// One of its questions answered: the button's value ("": closed, as Esc closes it).
     Answer(String),
     /// Words, as if they were heard (the tests' voicesay).
@@ -115,7 +130,10 @@ pub enum Msg {
     Level(f32),
     /// Which listening: the sentence is over, being worked out.
     Heard(u64),
-    /// Which listening: what was said ("": nothing — and why: "no microphone", "language", "voice pack", "nothing heard").
+    /// It was the microphone set for calls that heard it, or it no longer is (mic.rs).
+    Calls(bool),
+    /// Which listening: what was said ("": nothing — and why: "stopped", "nothing heard", "no microphone", "denied", "silent",
+    /// "language", "voice pack"; a phone's own: "none", "network", "busy", "in use", "service").
     Done(u64, String, String),
     /// A song said: which search, what was searched for, the songs found (twenty at most).
     Found(u64, String, Vec<Track>),
@@ -188,7 +206,7 @@ fn pack_here(d: &Path, p: &Pack) -> bool {
 
 // one of a pack's files here — its encoder also once rewritten for Windows' ML (moonshine.rs keeps only that copy)
 fn have(dir: &Path, name: &str, size: u64) -> bool {
-    std::fs::metadata(dir.join(name)).is_ok_and(|m| m.len() == size) || name == "encoder_model_int8.onnx" && dir.join(ENC).is_file()
+    std::fs::metadata(dir.join(name)).is_ok_and(|m| m.len() == size) || cfg!(windows) && name == "encoder_model_int8.onnx" && dir.join(ENC).is_file()
 }
 const ENC: &str = "encoder_win.onnx";
 
@@ -279,13 +297,26 @@ enum What {
 impl App {
     /// Once, as the app starts: "Hey NetherFlow" as it was left, the voice pack if it's here.
     pub fn voice_start(&mut self) {
-        self.voice.hey = self.store.get("netherflow.wake") == "On";
+        self.voice.hey = cfg!(windows) && self.store.get("netherflow.wake") == "On"; // (a store brought over from Windows: not elsewhere)
+        #[cfg(not(target_os = "android"))]
+        mic::CALLS.store(self.store.get("netherflow.voicemic") == "calls", std::sync::atomic::Ordering::Relaxed);
         let d = self.pack_dir();
         // (Standard got before Sharper became the one unpicked: still the user's pack, not a missing one)
         if self.store.get("netherflow.voicesize").is_empty() && d.as_ref().is_some_and(|d| pack_here(d, &PACKS[0])) {
             self.store.set("netherflow.voicesize", PACKS[0].1);
         }
         self.voice.ready = d.as_ref().is_some_and(|d| pack_here(d, self.pack()));
+        // (its folder here and not all of it: its download broke off, or the app was closed on it — the other pack, still
+        // here if this one was to take its place; else the mic offers it once more)
+        if !self.voice.ready && d.as_ref().is_some_and(|d| d.join(self.pack().1).is_dir()) {
+            match PACKS.iter().find(|p| d.as_ref().is_some_and(|d| pack_here(d, p))) {
+                Some(p) => {
+                    self.store.set("netherflow.voicesize", p.1);
+                    self.voice.ready = true;
+                }
+                None => self.store.set("netherflow.voiceoffer", ""),
+            }
+        }
         self.voice.lyr = d.as_ref().is_some_and(|d| LYR.3.iter().all(|f| d.join(f.0).is_file()));
         // (an older voice pack here — the Whisper one, its files not got for Lyrics timing, or a Moonshine one that isn't
         // the pinned one — and not the new: its update asked, once each time the app starts, never got unasked (the
@@ -305,6 +336,9 @@ impl App {
             // without a trip to Settings)
             Act::Mic if self.voice.hey && self.voice.ready => self.hey_pause(!self.voice.paused),
             Act::Mic => self.listen(),
+            Act::Off => {
+                self.voice_off();
+            }
             Act::Answer(v) => self.answered(&v),
             Act::Said(text) => self.voice_said(text, None),
             Act::LyrHint => {
@@ -327,6 +361,7 @@ impl App {
                     o.text = "Listening…".into();
                 }
             }
+            Msg::Calls(c) => self.store.set("netherflow.voicemic", if c { "calls" } else { "" }),
             Msg::Level(v) => self.voice.lv = v,
             Msg::Heard(n) if n == id && busy => {
                 if let Some(o) = &mut self.voice.over {
@@ -341,14 +376,11 @@ impl App {
                 if !text.trim().is_empty() {
                     return self.voice_said(text, was);
                 }
-                let (big, small) = match why.as_str() {
-                    "voice pack" => ("The voice pack didn't start", "Remove it in Settings › Voice pack, then get it again"),
-                    "denied" => ("The microphone isn't allowed", "Allow apps to use it: Windows Settings › Privacy › Microphone"),
-                    "language" | "no microphone" if cfg!(target_os = "android") => if why == "language" { ("This phone has no speech recognition for its language", "Tap the mic and try again") } else { ("The microphone isn't allowed", "Allow it: Android Settings › Apps › NetherFlow › Permissions") },
-                    "language" => ("Windows has no speech recognition for its language", "Tap the mic and try again"),
-                    "no microphone" => ("No microphone found", "Plug one in, or allow it: Windows Settings › Privacy › Microphone"),
-                    _ => ("Didn't catch that", "Tap the mic and try again"),
-                };
+                if why == "stopped" {
+                    self.voice.over = None; // (tapped again before anything was said: off, and no more words about it)
+                    return self.play_again(was);
+                }
+                let (big, small) = unheard(&why);
                 self.voice.over = Some(Over::new(big, small, Some(t + 2.6)));
                 self.play_again(was);
             }
@@ -356,14 +388,21 @@ impl App {
             // came from)
             Msg::Found(n, what, list) if n == self.voice.asked => {
                 self.note(format!("voice found {what:?} | songs {}", list.len()));
+                let was = self.voice.was.take();
                 match self.pl.play_list(&list, 0) {
                     Some(s) => {
                         (self.finder.picked, self.from) = (what.clone(), Some(View::Search));
                         self.start(s, 0.);
+                        self.voice_did(format!("Playing {what}"), None);
                     }
-                    None => self.say(format!("Nothing found for \"{what}\"")),
+                    None => {
+                        let why = if crate::net::offline() { "Couldn't search: no internet".into() } else { format!("Nothing found for \"{what}\"") };
+                        if self.voice.over.is_none() {
+                            self.say(&why); // (asked from a car or by an assistant: no box of voice's to say it in)
+                        }
+                        self.voice_did(why, was)
+                    }
                 }
-                self.voice_did(format!("Playing {what}"), None);
             }
             Msg::Getting(f) if self.voice.getting.is_some() => self.voice.getting = Some(f.max(0.001)),
             Msg::Got(r) => {
@@ -391,6 +430,7 @@ impl App {
                             self.voice.ready = self.pack_dir().is_some_and(|d| pack_here(&d, self.pack()));
                             self.wake_sync();
                         }
+                        self.store.set("netherflow.voiceoffer", ""); // (the mic offers it once more)
                         self.say_for("Couldn't get the voice pack: check the internet and try again", 6.);
                     }
                 }
@@ -439,7 +479,7 @@ impl App {
     /// built — the row stays dim and says "not built yet".
     pub fn voice_row(&self, label: &str) -> Option<String> {
         match label {
-            "Voice pack" if cfg!(windows) => Some(if self.voice.ready { self.pack().0.into() } else { String::new() }),
+            "Voice pack" if PACK => Some(if self.voice.ready { self.pack().0.into() } else { String::new() }),
             "Hey NetherFlow" if cfg!(windows) => Some(if self.voice.hey { "On" } else { "Off" }.into()),
             "Lyrics timing" if cfg!(windows) => Some(String::new()), // (what it offers is what it does: none of it "chosen")
             _ => None,
@@ -449,7 +489,7 @@ impl App {
     /// A choice pressed on one of its rows: done and kept (false: not one of its rows).
     pub fn voice_set(&mut self, _ctx: &egui::Context, label: &str, v: &str) -> bool {
         match label {
-            "Voice pack" if cfg!(windows) => {
+            "Voice pack" if PACK => {
                 self.voice.seen = true;
                 if self.voice.getting.is_none() {
                     if v == "Remove" {
@@ -516,6 +556,7 @@ impl App {
     pub fn voice_named(&self, name: &str, arg: &str) -> Option<Act> {
         match name {
             "voice" => Some(Act::Mic),
+            "voiceoff" => Some(Act::Off),
             "voiceanswer" => Some(Act::Answer(arg.into())),
             "voicesay" => Some(Act::Said(arg.into())),
             "lyrhint" => Some(Act::LyrHint),
@@ -566,7 +607,7 @@ impl App {
     /// The mic's shown: Settings › Mic button On — or Hey NetherFlow on, its glow and pause being the button's —, where
     /// there's speech recognition (the header; on a phone its top line and Search).
     pub fn voice_mic(&self) -> bool {
-        cfg!(any(windows, target_os = "android")) && !crate::phone::DEAF.load(std::sync::atomic::Ordering::Relaxed) && (self.store.get("netherflow.micbtn") == "On" || self.voice.hey)
+        !crate::phone::DEAF.load(std::sync::atomic::Ordering::Relaxed) && (self.store.get("netherflow.micbtn") == "On" || self.voice.hey)
     }
 
     /// The header's buttons with the mic after Search (the page's #voiceBtn), where there's speech recognition: the row
@@ -628,6 +669,7 @@ impl App {
         let mb = format!("{} MB", pack_mb(self.pack()));
         // (its buttons: 0 a link, 1 a pill, 2 a ghost one)
         match d {
+            Dlg::Offer if cfg!(target_os = "linux") => ("Voice control", format!("On Linux, voice control needs the voice pack: it hears English, on this computer alone. About {mb}, from Hugging Face."), mb.clone(), [("Not now", "no", 0), ("Get the voice pack", "get", 1)]),
             Dlg::Offer => ("Voice control", format!("The voice pack gets names right and keeps your voice on this computer. About {mb}."), mb.clone(), [("Use Windows'", "win", 0), ("Get the voice pack", "get", 1)]),
             Dlg::Note if cfg!(target_os = "android") => ("Voice control", "Your phone's speech recognition hears you, maybe online. NetherFlow keeps no recording.".into(), String::new(), [("Not now", "no", 0), ("Continue", "ok", 1)]),
             Dlg::Note => ("Voice control", "Windows' speech recognition hears you, maybe online. NetherFlow keeps no recording.".into(), String::new(), [("Not now", "no", 0), ("Continue", "ok", 1)]),
@@ -636,6 +678,16 @@ impl App {
             // (both alike: Legal — never turned on by a stray press)
             Dlg::Hey(_) => ("Turn on Hey NetherFlow?", "The mic stays on while NetherFlow is open, even minimized. It listens for its name on this computer; nothing is kept or sent. Let people near you know.".into(), String::new(), [("Not now", "no", 2), ("Turn it on", "on", 2)]),
         }
+    }
+
+    /// "Hey NetherFlow" is listening (its echo cancelling wants the speakers' sound running: mood.rs).
+    pub(crate) fn voice_hears(&self) -> bool {
+        self.voice.heyrun.is_some()
+    }
+
+    /// Listening, or working out what it heard.
+    pub(crate) fn voice_busy(&self) -> bool {
+        self.voice.busy
     }
 
     /// What the phone's sheet shows: what's being heard (its words, its hint), and a question open, with its words.
@@ -652,7 +704,10 @@ impl App {
         let (ctx, th, w, h) = (c.ctx.clone(), c.th, c.w, c.h);
         if let Some(o) = &mut self.voice.over {
             o.lv += (self.voice.lv - o.lv) * (c.dt / 0.08).min(1.); // (its ring eased, as the page's .08 s)
-            over_ui(ui, &c.p, &th, w, h, o);
+            let on = self.voice.busy || self.voice.armed.is_some();
+            if over_ui(ui, &c.p, &th, w, h, o) || on && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                acts.push(crate::Act::Voice(Act::Off)); // (a press on it, or Escape while it listens)
+            }
         }
         let Some((d, _)) = self.voice.ask else { return };
         // a question (.consent.name-prompt): it comes in as one layer (smooth.rs); Esc closes it; nothing under it takes a
@@ -703,21 +758,25 @@ impl App {
     // the mic tapped (the page's listen): the first time, what it asks; then one sentence heard
     fn listen(&mut self) {
         if self.voice.busy {
-            // (tapped again: that's all it says)
-            win::stop();
-            hey::stop_sentence();
-            return;
+            // (tapped again: a phone's is off, there and then; a computer's hears what's been said so far, if anything has)
+            if cfg!(target_os = "android") {
+                self.voice_off();
+            }
+            return mic::stop();
         }
         if self.voice.ask.is_some() {
             return;
         }
         let (t, pack) = (self.t, self.voice.ready);
-        // (the computer, once: the voice pack, or Windows' own)
-        if !cfg!(target_os = "android") && !pack && self.voice.getting.is_none() && self.store.get("netherflow.voiceoffer").is_empty() { // (no voice pack on a phone: its own recognition)
+        // (the computer: the voice pack, or Windows' own, once — on Linux, which has none, till the pack's here)
+        if PACK && !pack && (cfg!(target_os = "linux") || self.voice.getting.is_none() && self.store.get("netherflow.voiceoffer").is_empty()) {
+            if let Some(f) = self.voice.getting {
+                return self.say(format!("The voice pack is on its way: {:.0}%", 100. * f));
+            }
             return self.voice.ask = Some((Dlg::Offer, t));
         }
         // (the computer, once: hands free offered, with its own consent — the mic is where it was looked for, not Settings)
-        if pack && !self.voice.hey && self.store.get("netherflow.heyasked").is_empty() {
+        if cfg!(windows) && pack && !self.voice.hey && self.store.get("netherflow.heyasked").is_empty() {
             self.store.set("netherflow.heyasked", "1");
             return self.set_wake(true, true);
         }
@@ -727,12 +786,14 @@ impl App {
         }
         self.voice.busy = true;
         self.voice.id += 1;
+        self.voice.asked += 1; // (a song said before and still looked for: not played over what's said now)
         let id = self.voice.id;
         self.hey_send(HeyMsg::Hold(true));
         self.voice.lv = 0.;
-        self.voice.over = Some(Over::new(if pack { "Getting ready…" } else { "Listening…" }, HINT, None));
-        self.voice.was = self.now_playing();
-        self.pause_now(); // (so it hears you, not the song)
+        self.voice.over = Some(Over::new(if cfg!(target_os = "android") { "Listening…" } else { "Getting ready…" }, HINT, None));
+        self.voice.was = self.now_playing().or(self.voice.was.take());
+        self.pause_now(); // (so it hears you, not the song: out of the way at once, not with a pause's long fade)
+        self.eng.hush();
         let say = self.sayer();
         // (an off-screen run — the tests' — never hears the microphone: only a recording given with --mic)
         let Some(wav) = mic().or_else(|| (!self.o.offscreen).then(String::new)) else {
@@ -743,9 +804,33 @@ impl App {
             return win::listen(id, names, wav, say);
         }
         match self.whisper() {
-            Some(wh) => hey::sentence(id, wav, wh, CMDS.iter().map(|s| s.to_string()).chain(names).collect(), say),
+            Some(wh) => mic::sentence(id, wav, wh, CMDS.iter().map(|s| s.to_string()).chain(names).collect(), say),
             None => say(Msg::Done(id, String::new(), "voice pack".into())),
         }
+    }
+
+    /// Listening ended where it is, or what it last said put away, at once, whatever its threads are at: the song paused to
+    /// listen carries on, a song said and still looked for isn't played. Its question: closed. False: nothing of it was there.
+    pub fn voice_off(&mut self) -> bool {
+        if self.voice.ask.is_some() {
+            self.answered("");
+            return true;
+        }
+        if !self.voice.busy && self.voice.over.is_none() {
+            return false;
+        }
+        self.note("voice off".into());
+        if std::mem::take(&mut self.voice.busy) {
+            self.voice.id += 1; // (its answer, should one still come: dropped)
+            mic::stop();
+            self.hey_send(HeyMsg::Hold(false));
+        }
+        self.voice.asked += 1;
+        self.voice.over = None;
+        self.wake_disarm(true);
+        let was = self.voice.was.take();
+        self.play_again(was);
+        true
     }
 
     // its questions, answered
@@ -781,7 +866,7 @@ impl App {
         self.voice.over = Some(Over::new(&text, "", None));
         match self.voice_do(&text) {
             Did::Now(say, resume) => self.voice_did(say, was.filter(|_| resume)),
-            Did::Later => {} // (a song said: what it did, once it's found)
+            Did::Later => self.voice.was = was, // (a song said: what it did, once it's found — or none is)
         }
     }
 
@@ -1080,7 +1165,7 @@ impl App {
         if let Some(d) = self.pack_dir() {
             pack_drop(d, None); // (Whisper's files stay: they time plain lyrics, and Lyrics timing's row removes them)
         }
-        self.say("Voice pack removed: voice control uses Windows' own");
+        self.say(if cfg!(windows) { "Voice pack removed: voice control uses Windows' own" } else { "Voice pack removed" });
     }
 
     // Settings › Lyrics timing › Get: Whisper's files into the voice folder itself, each checked as the pack's are
@@ -1171,7 +1256,8 @@ impl App {
     // what it heard: after the chime, what you want; else "Hey NetherFlow…", or nothing to do (the page's wakeAct)
     fn wake_act(&mut self, text: String, armed: bool) {
         if armed {
-            if !text.is_empty() {
+            // (put away meanwhile — Escape, a press on it —: not done after all)
+            if !text.is_empty() && (self.voice.armed.is_some() || self.voice.over.is_some()) {
                 let was = self.voice.heywas.take();
                 self.wake_disarm(false);
                 self.voice_said(text, was);
@@ -1192,6 +1278,7 @@ impl App {
         // ("Hey NetherFlow" alone: listening for what you want, the music paused meanwhile)
         self.voice.heywas = self.now_playing();
         self.pause_now();
+        self.eng.hush();
         self.voice.armed = Some(self.t + 7.);
         self.hey_send(HeyMsg::Arm(true));
         self.voice.lv = 0.;
@@ -1204,6 +1291,29 @@ impl App {
             self.play_again(was);
         }
         self.hey_send(HeyMsg::Arm(false));
+    }
+}
+
+// why nothing was heard, in words, and what helps
+fn unheard(why: &str) -> (&'static str, &'static str) {
+    const PHONE: bool = cfg!(target_os = "android");
+    const WIN: bool = cfg!(windows);
+    match why {
+        "voice pack" => ("The voice pack didn't start", "Remove it in Settings › Voice pack, then get it again"),
+        "none" => ("This phone has no speech recognition", "Speech Services by Google adds it"),
+        "language" if PHONE => ("Your phone's speech recognition doesn't know its language", "Add the language in Android's speech settings"),
+        "network" => ("Your phone's speech recognition isn't online", "Check the internet and try again"),
+        "busy" => ("Your phone's speech recognition is busy", "Tap the mic and try again"),
+        "service" => ("Your phone's speech recognition can't use the microphone", "Allow it for the speech app: Android Settings › Apps"),
+        "in use" => ("The microphone is in use", "Try again once the other app is done"),
+        "no microphone" if PHONE => ("The microphone isn't allowed", "Allow it: Android Settings › Apps › NetherFlow › Permissions"),
+        "denied" => ("The microphone isn't allowed", "Allow apps to use it: Windows Settings › Privacy › Microphone"),
+        "language" => ("Windows has no speech recognition for its language", "Get the voice pack in Settings › Voice pack"),
+        "no microphone" if WIN => ("No microphone found", "Plug one in, or allow it: Windows Settings › Privacy › Microphone"),
+        "no microphone" => ("No microphone found", "Plug one in, or pick it in your sound settings"),
+        "silent" if WIN => ("Your microphone gives no sound", "Unmute it, or pick another: Windows Settings › System › Sound"),
+        "silent" => ("Your microphone gives no sound", "Unmute it, or pick another in your sound settings"),
+        _ => ("Didn't catch that", "Tap the mic and try again"),
     }
 }
 
@@ -1233,6 +1343,23 @@ fn pack_drop(d: PathBuf, keep: Option<&'static str>) {
     });
 }
 
+// a part of a file, or as much of it as came — asked for again, a moment later each time, while the connection fails it
+// (one that failed once lost the whole pack: 29 Dec); never while there's no internet, nor by a server that said till when
+fn part_of(url: &str, from: u64, last: u64) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+    let mut r = Err(String::new());
+    for wait in [0, 1, 2, 4, 8, 16] {
+        std::thread::sleep(Duration::from_secs(wait));
+        if wait > 0 && crate::net::offline() {
+            continue;
+        }
+        r = crate::net::part_in(url, from, last, 20, true);
+        if crate::net::told(url) || matches!(&r, Ok((code, _, b)) if *code < 500 && (*code != 206 || !b.is_empty())) {
+            break;
+        }
+    }
+    r
+}
+
 // the pack's files, each from its address a part at a time — exactly it (its size and SHA-256) or not kept at all; how
 // far it's got told as it goes. One that can't be got: by its name.
 fn fetch_pack(dir: &Path, p: &Pack, seen: &dyn Fn(f32)) -> Result<(), String> {
@@ -1253,7 +1380,7 @@ fn fetch_pack(dir: &Path, p: &Pack, seen: &dyn Fn(f32)) -> Result<(), String> {
             let mut h = ring::digest::Context::new(&ring::digest::SHA256);
             let mut n = 0u64;
             while n < size {
-                let (code, all, b) = crate::net::part(&url, n, (n + STEP).min(size) - 1)?;
+                let (code, all, b) = part_of(&url, n, (n + STEP).min(size) - 1)?;
                 if !(code == 206 || code == 200 && n == 0) || b.is_empty() || all.is_some_and(|a| a != size) {
                     return Err(format!("HTTP {code}"));
                 }
@@ -1288,7 +1415,7 @@ fn getting(n: usize) -> &'static [&'static str] {
 
 // what it shows while it listens, and then what it heard and did (.voice-ui): 460 wide at most, its foot 118 above the
 // window's; the ring on the left, the words beside it, its hint under them
-fn over_ui(ui: &mut egui::Ui, p: &egui::Painter, th: &Th, w: f32, h: f32, o: &Over) {
+fn over_ui(ui: &mut egui::Ui, p: &egui::Painter, th: &Th, w: f32, h: f32, o: &Over) -> bool {
     let bw = 460f32.min(w - 32.);
     let tw = bw - 42. - 38. - 16.;
     let white = Color32::WHITE;
@@ -1301,19 +1428,23 @@ fn over_ui(ui: &mut egui::Ui, p: &egui::Painter, th: &Th, w: f32, h: f32, o: &Ov
     let ch = r1 + 4. + r2;
     let r = Rect::from_min_size(pos2((w - bw) * 0.5, h - 118. - ch - 34.), vec2(bw, ch + 34.));
     p.add(RectShape::filled(r, 22., fade(th.a, 0.3)).with_blur_width(44.));
-    p.rect_filled(r, 22., ui::mix(ui::rgb(0x050505), th.a, 0.14));
-    p.rect_stroke(r, 22., Stroke::new(1., fade(th.a, 0.45)), StrokeKind::Inside);
-    ui.interact(r, egui::Id::unique("voice-ui"), Sense::CLICK); // (a press on it is its own)
+    if !crate::themes::look::slab(p, th, r, 22., 1.) {
+        p.rect_filled(r, 22., ui::mix(ui::rgb(0x050505), th.a, 0.14));
+        p.rect_stroke(r, 22., Stroke::new(1., fade(th.a, 0.45)), StrokeKind::Inside);
+    }
+    let pressed = ui.interact(r, egui::Id::unique("voice-ui"), Sense::CLICK).clicked();
     let (x, y) = (r.left() + 21., r.top() + 17.);
     let ring = pos2(x + 19., y + ch * 0.5);
     if o.lv > 0.005 {
         p.circle_filled(ring, 19. + o.lv * 14., fade(th.a, 0.32)); // (it swells with your voice)
     }
     p.circle_filled(ring, 19., th.a);
+    crate::themes::look::dome(p, ring, 19., 999.);
     p.galley(pos2(x + 54., y + (r1 - tg.size().y) * 0.5), tg, white);
     if let Some(g) = hg {
         p.galley(pos2(x + 54., y + r1 + 4. + (r2 - g.size().y) * 0.5), g, white);
     }
+    pressed
 }
 
 // a question's words (.consent p: the system's face, 14 px on lines of 1.7 — Import's dialogs' para), `bold` in them bold
@@ -1332,10 +1463,9 @@ pub(crate) fn pill(ui: &mut egui::Ui, p: &egui::Painter, th: &Th, id: &str, righ
     let r = Rect::from_min_size(pos2(right - bw, cy - bh * 0.5), vec2(bw, bh));
     let hr = ui::hit(ui, id, r, words); // (the page's pills: no hover of their own)
     if ghost {
-        p.rect_stroke(r, 999., Stroke::new(1., th.a), StrokeKind::Inside);
-        t.paint(p, pos2(r.left() + 14., cy), Align2::LEFT_CENTER);
+        ui::Txt { col: crate::themes::look::ghost(p, th, r), ..t }.paint(p, pos2(r.left() + 14., cy), Align2::LEFT_CENTER);
     } else {
-        p.rect_filled(r, 999., th.a);
+        crate::themes::look::pill(p, th, r);
         t.paint(p, r.center(), Align2::CENTER_CENTER);
     }
     (r.left(), hr.clicked())
@@ -1355,6 +1485,18 @@ mod tests {
         assert_eq!(getting(37), ["Getting… 37%"]);
         assert_eq!(LYR_GET[0], format!("Get | {} MB", pack_mb(&LYR)), "Lyrics timing's row says its size as the page rounds it");
         assert!(LYR.3.iter().all(|f| f.2.len() == 64 && f.1 > 0));
+    }
+
+    // the packs got from where they really are, as the app gets them (by hand: NETHERFLOW_VOICE_GET=<folder>)
+    #[test]
+    #[ignore]
+    fn the_real_pack() {
+        let d = PathBuf::from(std::env::var_os("NETHERFLOW_VOICE_GET").expect("NETHERFLOW_VOICE_GET=<folder>"));
+        for p in PACKS.iter().rev() {
+            let t0 = std::time::Instant::now();
+            let r = fetch_pack(&d.join(p.1), p, &|f| eprintln!("{} {:.0}% at {:.1} s", p.0, 100. * f, t0.elapsed().as_secs_f32()));
+            assert_eq!(r, Ok(()), "{}", p.0);
+        }
     }
 
     #[test]

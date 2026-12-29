@@ -20,15 +20,15 @@ pub(crate) fn pill(ui: &mut egui::Ui, p: &Painter, th: &Th, id: &str, x: f32, cy
     let r = if ghost { Rect::from_min_size(pos2(x, cy - 18.4), vec2(tw + 32. + if ic.is_some() { 23. } else { 0. }, 36.8)) } else { Rect::from_min_size(pos2(x, cy - 19.4), vec2(tw + 40., 38.8)) };
     let hr = ui::hit(ui, id, r, words); // (the page's pills: no hover of their own)
     if ghost {
-        p.rect_stroke(r, 999., Stroke::new(1., th.a), StrokeKind::Inside);
+        let ink = crate::themes::look::ghost(p, th, r);
         let mut tx = r.left() + 14.;
         if let Some((icons, ic)) = ic {
-            icons.paint(p, ic, pos2(tx + 7.5, cy), 15., th.a);
+            icons.paint(p, ic, pos2(tx + 7.5, cy), 15., ink);
             tx += 23.;
         }
-        t.paint(p, pos2(tx, cy), Align2::LEFT_CENTER);
+        ui::Txt { col: ink, ..t }.paint(p, pos2(tx, cy), Align2::LEFT_CENTER);
     } else {
-        p.rect_filled(r, 999., th.a);
+        crate::themes::look::pill(p, th, r);
         t.paint(p, r.center(), Align2::CENTER_CENTER);
     }
     (r, hr.clicked())
@@ -57,8 +57,12 @@ pub(crate) fn name_in(ui: &mut egui::Ui, th: &Th, r: Rect, value: &mut String, h
 /// corners rounded by `round`, as the canvas's CSS has them) — each module whole pixels, on whole pixels (grid).
 pub fn code(p: &Painter, r: Rect, modules: &[Vec<bool>], round: f32) {
     p.rect_filled(r, round, Color32::WHITE);
+    code_on(p, r, modules, Color32::from_rgb(0x0b, 0x0b, 0x0d));
+}
+
+/// The code alone, on a light ground there already (the magazine's page: spread/together.rs).
+pub fn code_on(p: &Painter, r: Rect, modules: &[Vec<bool>], dark: Color32) {
     let (o, m) = grid(r, modules.len(), p.pixels_per_point());
-    let dark = Color32::from_rgb(0x0b, 0x0b, 0x0d);
     for (y, row) in modules.iter().enumerate() {
         // (a run of dark modules side by side: one box)
         let mut x = 0;
@@ -283,7 +287,7 @@ impl App {
             p.rect_stroke(panel, 18., Stroke::new(1., th.ink(0.14)), StrokeKind::Inside);
         } else {
             let px = [panel.min.x * ppp, panel.min.y * ppp, panel.width() * ppp, panel.height() * ppp];
-            p.add(gfx::Layer::new(None, vec![gfx::Pane { rect: px, prm: [18. * ppp, 1., 0., 2. + 0.4 * (1. - k)], tint: [self.pal[0][0], self.pal[0][1], self.pal[0][2], 0.72] }]).callback(c.s));
+            p.add(gfx::Layer::new(None, vec![gfx::Pane { rect: px, prm: [18. * ppp, 1., 0., 2. + 0.4 * (1. - k)], tint: [self.pal[0][0], self.pal[0][1], self.pal[0][2], 0.72], ..Default::default() }]).callback(c.s));
         }
         ui.interact(panel, egui::Id::unique("together-panel"), Sense::CLICK | Sense::DRAG); // (nothing under it takes its presses)
         // (the wheel over your emojis' row going round is the row's: swipe.rs)
@@ -539,7 +543,7 @@ impl App {
         }
         let okr = Rect::from_min_size(pos2(r.right() - 29. - ok.css_width(&p) - 40., y), vec2(ok.css_width(&p) + 40., 38.8));
         let hit = ui::hit(ui, "share-copy", okr, "Copy link");
-        p.rect_filled(okr, 999., th.a); // (a pill: no hover)
+        crate::themes::look::pill(&p, &th, okr); // (a pill: no hover)
         ok.paint(&p, okr.center(), Align2::CENTER_CENTER);
         if hit.clicked() {
             acts.push(crate::Act::People(Act::SheetCopy));

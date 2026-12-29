@@ -1470,11 +1470,11 @@ fn op_shadow(p: vec3f, l: vec3f, n: i32) -> f32 { // (soft: how near the way to 
   return clamp(s, 0., 1.);
 }
 fn op_sky(rd: vec3f, sun: vec3f) -> vec3f {
-  var c = mix(vec3f(.88, .74, .55), vec3f(.04, .15, .44), pow(smoothstep(-.02, .45, rd.y), .55));
+  var c = mix(vec3f(.95, .5, .26), vec3f(.03, .08, .3), pow(smoothstep(-.02, .45, rd.y), .5));
   let sd = max(dot(rd, sun), 0.);
   return c + vec3f(1., .85, .6) * (pow(sd, 8.) * .4 + pow(sd, 400.) * 6.);
 }
-// Ops: a desert compound in the afternoon, in 3D from a slowly drifting camera — a sandstone wall in courses with
+// Ops: a desert compound in the day's last light, in 3D from a slowly drifting camera — a sandstone wall in courses with
 // arches through it (each block's worn edges catching the low sun, grime splashed up from the sand, streaks down
 // from the cornice), ribbed steel shutters in the middle one, plank crates in front, palms, a town with its windows, a
 // dome and a tower in the dusty haze beyond, thin high cloud; hard sunlight with soft-edged shadows, the warm light
@@ -1492,7 +1492,7 @@ fn scene(uv: vec2f, t: f32, fc: vec2f) -> vec3f {
   let fw = normalize(vec3f(.4 + sin(T * .04 + .9) * .4, 1.75, 10.) - ro);
   let rt = normalize(cross(vec3f(0., 1., 0.), fw));
   let rd = normalize(p.x * rt + p.y * cross(fw, rt) + 1.5 * fw);
-  let sun = normalize(vec3f(-.7, .5, -.5));
+  let sun = normalize(vec3f(-.86, .2, -.3));
   let steps = select(select(48, 72, g.qf > .5), 110, g.qf > 1.5);
   let tg = select(60., -ro.y / rd.y, rd.y < -.0001); // (where the ray meets the sand)
   var tt = max(0., (.6 - ro.z) / rd.z); // (nothing stands nearer than the crates)
@@ -1577,7 +1577,7 @@ fn scene(uv: vec2f, t: f32, fc: vec2f) -> vec3f {
     let spec = pow(max(dot(nm, hh), 0.), mix(60., 8., rough)) * (1. - rough) * (.5 + fre);
     // (sunlight; the sky's blue from above; the sunlit sand's warm light thrown back up into the shade)
     let bounce = vec3f(.34, .24, .14) * clamp(.5 - .5 * nm.y, 0., 1.) * (.5 + .5 * exp(-q.y * .4));
-    col = alb * (vec3f(1., .86, .64) * 3.4 * nl * sh + vec3f(.3, .42, .62) * .34 * (nm.y * .4 + .6) * ao + bounce * ao) + vec3f(1., .9, .7) * spec * sh;
+    col = alb * (vec3f(1., .56, .27) * 4.6 * nl * sh + vec3f(.26, .36, .66) * .34 * (nm.y * .4 + .6) * ao + bounce * ao * .7) + vec3f(1., .75, .45) * spec * sh;
     if (m > 1.5 && m < 2.5) { col += op_sky(reflect(rd, nm), sun) * (.04 + .96 * fre) * (1. - rough) * .35 * ao; } // (the sky in the steel)
     // (the dusty air: thicker low down, so the far town is paler at its foot than at its top)
     let ky = rd.y * .12;
@@ -1620,11 +1620,11 @@ fn scene(uv: vec2f, t: f32, fc: vec2f) -> vec3f {
     let snm = normalize(vec3f(-dx * 14., -(dl - d) * 6., 1.));
     let sl = clamp(dot(snm, normalize(vec3f(-.6, .45, .5))), 0., 1.);
     let rim = clamp((d - dl) * 3. + .4, 0., 1.) * (1. - smoothstep(.4, 1.2, dens));
-    let sm = (mix(vec3f(.3, .33, .38), vec3f(.55, .55, .56), smoothstep(.15, 1.4, dens)) * (.6 + .55 * sl) + vec3f(1., .85, .65) * rim * .3) * .6;
+    let sm = (mix(vec3f(.2, .19, .28), vec3f(.5, .4, .4), smoothstep(.15, 1.4, dens)) * (.6 + .55 * sl) + vec3f(1., .6, .35) * rim * .4) * .6;
     col = mix(col, sm, smoothstep(.04, .75, dens) * .88);
   }
   col += vec3f(1., .85, .55) * tracer;
-  col *= .95 * (1. - smoothstep(.55, 1.4, length(p * vec2f(.8, 1.))) * .5) * (1. + g.bass * .35); // (a little dimmed: the lyrics read over it)
+  col *= .36 * (1. - smoothstep(.55, 1.4, length(p * vec2f(.8, 1.))) * .5) * (1. + g.bass * .35); // (dim: the lyrics read over it)
   col = col * (2.51 * col + .03) / (col * (2.43 * col + .59) + .14); // (filmic)
   return pow(clamp(col, vec3f(0.), vec3f(1.)), vec3f(1. / 2.2));
 }

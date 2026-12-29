@@ -4,5 +4,5 @@ use super::*;
 
 pub(super) const TABLE: &[Knob] = &[
     // (its rows from before, with today's value: an empty profile's on a computer)
-    Knob { door: Door::Moods, ..row("Mood", "Auto") },
+    Knob { door: Door::Moods, ..row("Mood", crate::moods::MOOD) },
 ];

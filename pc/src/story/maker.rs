@@ -71,8 +71,8 @@ impl Form<'_> {
             let lk = look::button(&self.p, &th, b, B::Seg, sel, over, live);
             let k = crate::screen::css(&ctx, egui::Id::unique(("story-sel", name, *c)), sel, 0.2, crate::island::EASE);
             if lk.is_none() {
-                self.p.rect_filled(b, 999., fade(th.a, 0.12 * k + 0.05 * over));
-                self.p.rect_stroke(b, 999., Stroke::new(1., ui::mix(if live { th.hair() } else { th.ink(0.07) }, th.a, k)), StrokeKind::Inside);
+                self.p.rect_filled(b, crate::themes::look::ends(b), fade(th.a, 0.12 * k + 0.05 * over));
+                self.p.rect_stroke(b, crate::themes::look::ends(b), Stroke::new(1., ui::mix(if live { th.hair() } else { th.ink(0.07) }, th.a, k)), StrokeKind::Inside);
             }
             let col = lk.as_ref().map_or(ui::mix(if live { th.ink } else { th.ink(0.3) }, th.a, k), |l| l.ink);
             if !(face && crate::fonts::chip(&self.p, c, b, col)) {
@@ -103,6 +103,7 @@ impl Form<'_> {
         let knob = pos2(track.left() + tw * k, y);
         self.p.circle_filled(knob, 8., th.a);
         self.p.circle_stroke(knob, 8., Stroke::new(1.5, th.bg));
+        look::dome(&self.p, knob, 8., 999.);
         txt(&format!("{}{unit}", v.round()), 11., Fam::Mono, th.ink(0.75)).paint(&self.p, pos2(self.x + self.w, y), Align2::RIGHT_CENTER);
         let hit = Rect::from_min_max(pos2(x0 - r, y - 14.), pos2(x0 + tw + r, y + 14.)).intersect(self.clip);
         if hit.height() > 0. {
@@ -255,7 +256,9 @@ impl App {
                 s.lines_scroll -= std::mem::take(&mut wheel); // (the wheel over the lines scrolls them, not the list)
             }
             s.lines_scroll = s.lines_scroll.clamp(0., (all - box_r.height()).max(0.));
-            f.p.rect_stroke(box_r, 12., Stroke::new(1., th.hair()), StrokeKind::Inside);
+            if !look::piece(&f.p, box_r, 12., Color32::TRANSPARENT, 0., 1.) {
+                f.p.rect_stroke(box_r, 12., Stroke::new(1., th.hair()), StrokeKind::Inside);
+            }
             let inner = box_r.shrink(1.).intersect(clip);
             let pl = p.with_clip_rect(inner);
             let fw = lbl("From", th.ink).css_width(&p);

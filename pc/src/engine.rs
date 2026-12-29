@@ -72,6 +72,7 @@ pub struct Clock {
     pub r: f64, // (its speed, as the engine says it: a podcast's — the song's seconds each second)
     sought: Option<(f64, Instant)>, // (a seek the engine hasn't reached yet: where, and when it was asked)
     fading: Option<Instant>, // (a pause's fade out under way: the engine's word that it still plays passed over — the clock stays where pause was pressed)
+    fade: f64, // (…and how long it takes)
 }
 
 impl Clock {
@@ -220,13 +221,21 @@ impl Engine {
         c.t = c.now();
         // (Play pressed in a pause's fade out: the engine carries on from where the fade had got to, not from the pause —
         // the clock goes there too, not jumping at its next word)
-        if let Some(e) = c.fading.filter(|_| on).map(|at| at.elapsed().as_secs_f64()).filter(|&e| e < netherflow_sound::FADE_OUT) {
+        if let Some(e) = c.fading.filter(|_| on).map(|at| at.elapsed().as_secs_f64()).filter(|&e| e < c.fade) {
             c.t += e * c.r;
         }
         c.at = Some(Instant::now());
         c.playing = on;
-        c.fading = (!on && fade).then(Instant::now);
+        (c.fading, c.fade) = ((!on && fade).then(Instant::now), netherflow_sound::FADE_OUT);
         self.send(json!({ "op": if on { "play" } else { "pause" }, "id": id, "fade": fade }));
+    }
+
+    /// The pause just pressed, hurried — in a mix both songs': a microphone's about to listen.
+    pub fn hush(&mut self) {
+        self.p[0].fade = netherflow_sound::HUSH;
+        for id in 0..2 {
+            self.send(json!({ "op": "pause", "id": id, "fade": "quick" }));
+        }
     }
 
     pub fn seek(&mut self, id: usize, t: f64) {

@@ -93,6 +93,13 @@ pub const MOODS: [Mood; 73] = [
     Mood { name: "Bloom", bg: 0x02040a, a: 0x8fc2ff, b: 0xffb38a, ink: 0xf4f8ff, fx: [1., 1., 1., 1.] },
 ];
 
+/// The mood with none picked (the user's word, 29 Dec: "default mood to RISE"; Auto till then).
+pub const MOOD: &str = "Rise";
+/// The place of the mood kept as `v`: none kept, the default's; Auto, or one that isn't: Ember's, under the song's own.
+pub fn kept(v: &str) -> usize {
+    find(if v.is_empty() { MOOD } else { v }).unwrap_or(0)
+}
+
 /// A mood's place by its name; Wildfire's and Horizon's, as kept from before they were one with Rise (the three looked
 /// the same), Rise's; Afterimage's, as it was called, Glass Tiles's; Nobody's and Crossfade's (renamed 19 Dec with their
 /// backgrounds), Afterglow's and Beams's; Soul II's (22 Dec), Soul's.
@@ -428,6 +435,7 @@ mod tests {
         assert!(find("Rise").is_some() && [find("Wildfire"), find("Horizon")] == [find("Rise"); 2] && find("Afterimage") == find("Glass Tiles"));
         assert!(find("Nobody").is_some() && find("Nobody") == find("Afterglow") && find("Crossfade") == find("Beams"));
         assert_eq!((find("Ember"), find("Auto"), find("")), (Some(0), None, None));
+        assert_eq!((MOODS[kept("")].name, kept("Auto"), MOODS[kept("Tide")].name), ("Rise", 0, "Tide"));
     }
 
     #[test]

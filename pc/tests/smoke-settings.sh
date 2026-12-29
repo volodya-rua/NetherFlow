@@ -8,8 +8,26 @@ NET0=$NET
 rm -rf "$T/ps0"
 NET="$NET0 --profile $T/ps0"
 go "settings,look,set:Settings=Advanced,look" 2.8 \
-    'plain: Settings, Presets, Customize, Tiles, Update, Privacy, Interface size, Top buttons, Opening animation, Daily lines, Search on Home, Show, Layout, Hide controls, Frosted background, Frosted panels, Animations when paused, Paused screen, Lyrics animation, Volume slider, Lyrics size, Song parts, Double-click to pause, Autoplay, Smooth mix, Sync, Liked songs offline, Island' \
-    'plain: Settings, Presets, Customize, Tiles, Update, Update notifications, Privacy, Interface size, Top buttons, Opening animation, Home, Daily lines, Search on Home, Show, Layout, Hide controls, Frosted background, Frosted panels, Animations when paused, Paused screen, Lyrics animation, Lyrics font, Emoji font, Beat style, Beat on the screen edges, Timeline, Volume slider, Lyrics size, Lyrics alignment, Song parts, Romanize lyrics, Lyrics overlay, Skip back / forward, Double-click to pause, Autoplay, Open the player when a song starts, Instant start, Kept song starts, AI karaoke, Voice pack, Mic button, Hey NetherFlow, Lyrics timing, Smooth mix, Sync, Download music videos, Liked songs offline, Imported playlists, Folders on the home screen, Discord status, Listen together requests, Island, Island look, Island glow, Island size, Island beat, Island cover, Island background, Island position, Hold to move, Cursor, Drive mode, Keyboard focus'
+    'plain: Settings, Presets, Customize, Tiles, Update, Privacy, Interface size, Top buttons, Button shape, Panels, Opening animation, Daily lines, Search on Home, Show, Layout, Hide controls, Frosted background, Frosted panels, Animations when paused, Paused screen, Lyrics animation, Volume slider, Play button words, Quality tag, Lyrics size, Song parts, Double-click to pause, Autoplay, Smooth mix, Sync, Liked songs offline, Island' \
+    'plain: Settings, Presets, Customize, Tiles, Update, Update notifications, Privacy, Interface size, Top buttons, Button shape, Panels, Opening animation, Home, Daily lines, Search on Home, Show, Layout, Hide controls, Frosted background, Frosted panels, Animations when paused, Paused screen, Lyrics animation, Lyrics font, Emoji font, Beat style, Beat on the screen edges, Timeline, Volume slider, Play button words, Quality tag, Lyrics size, Lyrics alignment, Song parts, Romanize lyrics, Lyrics overlay, Skip back / forward, Double-click to pause, Autoplay, Open the player when a song starts, Instant start, Kept song starts, AI karaoke, Voice pack, Mic button, Hey NetherFlow, Lyrics timing, Smooth mix, Sync, Download music videos, Liked songs offline, Imported playlists, Folders on the home screen, Discord status, Listen together requests, Island, Island look, Island glow, Island size, Island beat, Island cover, Island background, Island position, Hold to move, Cursor, Drive mode, Keyboard focus'
+
+# the words that turn round the play button: Off,
+# kept after a restart — and On, nothing's kept
+rm -rf "$T/pw0"
+NET="$NET0 --profile $T/pw0"
+go "set:Play button words=Off,look" 2.5
+grep -q '"netherflow.playwords":"Off"' "$T/pw0/store.json" || { echo "FAILED, run $n: the play button's words not kept Off"; exit 1; }
+go "look,set:Play button words=On,look" 2.5
+! grep -q '"netherflow.playwords":"Off"' "$T/pw0/store.json" || { echo "FAILED, run $n: the play button's words still Off"; exit 1; }
+NET=$NET0
+
+# the tag after the song's name (Quality tag): a file of your own told as what it is; Off, and kept so after a restart
+rm -rf "$T/qt0"
+python -c "import sys, wave; w = wave.open(sys.argv[1], 'wb'); w.setnchannels(2); w.setsampwidth(3); w.setframerate(96000); w.writeframes(bytes(6 * 96000)); w.close()" "$T/hi.wav"
+NET="$NET0 --profile $T/qt0 $T/hi.wav"
+go "look,set:Quality tag=Off,look" 2.5 'now your own file, WAV, 24 bit, 96 kHz, lossless | tag Offline file | WAV 24/96 | here true | lossless true' 'kHz, lossless | tag -'
+grep -q '"netherflow.qtag":"Off"' "$T/qt0/store.json" || { echo "FAILED, run $n: the quality tag not kept Off"; exit 1; }
+NET=$NET0
 
 # what home shows by the welcome (Home, under Interface size): Songs picked, kept after a restart; None, then Albums and
 # songs again
@@ -64,7 +82,7 @@ NET=$NET0
 # page: Skip back / forward, its own since panels end over the bar's time); a word nothing has says so; Esc clears the
 # words first, the next Esc shuts the panel
 go "settings,set:Settings=Advanced,look,key:ctrl+f,type:skip,look,look,key:Enter,look,look,look,look,look,key:ctrl+f,type:zzzz,look,look,key:Escape,look,look" 9.5 \
-    'find settings "" | found 64' 'find settings "skip" | found 2' 'page 1/1 Found' 'swipe settings | page 18/23 Skip back / forward' 'find settings "zzzz" | found 0'
+    'find settings "" | found 68' 'find settings "skip" | found 2' 'page 1/1 Found' 'swipe settings | page 20/25 Skip back / forward' 'find settings "zzzz" | found 0'
 [ "$(sed -n '/^do key:Escape/,$p' "$T/log" | grep -c 'panel None')" = 0 ] || { echo "FAILED, run $n: the first Esc closed Settings with words in its search line"; exit 1; }
 go "settings,look,key:ctrl+f,type:zzzz,look,key:Escape,look,key:Escape,look" 5 'find settings "zzzz" | found 0' 'find settings "" | found' 'panel None'
 # (a found row's section on a small line of its own over its name, never on the name's line, where a long name runs)

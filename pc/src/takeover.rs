@@ -720,9 +720,7 @@ impl App {
     fn takeover_settings(&mut self, ctx: &egui::Context) {
         ctx.set_zoom_factor(settings::zoom(self.ui_size()));
         self.folders = self.store.get("netherflow.folders") == "On";
-        if let Some(i) = moods::find(self.store.get("netherflow.mood")) {
-            self.mood = i;
-        }
+        self.mood = moods::kept(self.store.get("netherflow.mood"));
         if let Ok(v) = self.store.get("netherflow.vol").parse::<f32>() {
             self.vol = v.clamp(0., 3.);
             self.apply_volume();
@@ -794,8 +792,8 @@ impl App {
     /// what came. It fades in, .4 s; Esc is Not now (or closes it); nothing under it takes a press or a key.
     pub fn takeover_over(&mut self, ui: &mut egui::Ui, c: &Cx, acts: &mut Vec<crate::Act>) {
         let Some(show) = self.takeover.shown.clone() else { return };
-        if !self.about_agreed() {
-            return;
+        if !self.about_agreed() || self.insta_due() {
+            return; // (one at a time: about.rs)
         }
         let (ctx, th, w, h) = (c.ctx.clone(), c.th, c.w, c.h);
         let p = c.p.clone(); // (it comes in as one layer: smooth.rs)

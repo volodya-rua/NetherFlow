@@ -11,7 +11,7 @@
 //! lyrics and the timeline take their new room themselves (place_room).
 
 use crate::island::edit::pill;
-use crate::screen::{css_to, Cx};
+use crate::screen::{css, css_to, Cx};
 use crate::ui::{fade, lbl, txt, Fam};
 use crate::{icons, App};
 use eframe::egui::emath::TSTransform;
@@ -237,7 +237,8 @@ fn ready(name: &str) -> Parts {
 pub struct State {
     now: Option<(Parts, [f32; 2])>, // (as kept — with the window it was designed in —, read when first needed)
     grows: bool,                    // (Split: its parts larger in a larger window, as everything about the song is in one place there)
-    drawn: [Option<(Rect, f32)>; N], // (where each part was last drawn, and how much of it showed: place_grounds)
+    drawn: [Option<(Rect, f32)>; N], // (where each part is drawn this frame, and how much of it shows: place_grounds)
+    boxes: Boxes,                   // (the boxes behind them)
     was: Option<(Parts, f64)>,      // (the layout before, and when it changed: the parts glide from it)
     show: f32,                      // (0 the app's own; 1 a layout's, or on the way from one)
     home: bool,                     // (home this frame: its stage stays where it is — place_in)
@@ -283,20 +284,108 @@ pub fn scale() -> f32 {
     AT.get().scaling
 }
 
-// parts near one another as one: what a panel under them covers
-fn joined(parts: impl Iterator<Item = Rect>) -> Vec<Rect> {
-    let mut out: Vec<Rect> = Vec::new();
-    for mut r in parts {
-        while let Some(i) = out.iter().position(|o| o.expand2(vec2(18., 12.)).intersects(r.expand2(vec2(18., 12.)))) {
-            r = r.union(out.swap_remove(i));
-        }
-        out.push(r);
-    }
-    out
+/// The boxes behind the controls (Settings › Frosted background): one round each group of parts, as large as what's in it.
+#[derive(Default)]
+struct Boxes {
+    ink: [Option<Rect>; N],            // (what's really drawn of a part, where that isn't its own place, on the screen, with its air: place_ink)
+    live: [Option<Live>; N],           // (each group's, or that of a piece put apart, as it is)
+    ties: Vec<(usize, usize, f32, bool)>, // (two that stand in one, or did a moment ago: how far they run into one another, 0 … 1, and whether they still do)
+    win: Vec2,
 }
 
-// a shape moved and sized: its words set again at their new size
-fn moved(ctx: &egui::Context, s: &mut Shape, tf: TSTransform) {
+/// One of them: what it's to be, and what's still between that and what it is, dying away on a spring (its four sides, each how
+/// far and how fast). `at`, `k`: a point of its part on the screen and the part's scale — what moves the part moves it along.
+#[derive(Clone, Copy)]
+struct Live {
+    at: Pos2,
+    k: f32,
+    to: Rect,
+    off: [[f32; 2]; 4],
+}
+
+impl Live {
+    fn sides(r: Rect) -> [f32; 4] {
+        [r.min.x, r.min.y, r.max.x, r.max.y]
+    }
+    fn now(&self) -> Rect {
+        let v = Self::sides(self.to);
+        let [a, b, c, d]: [f32; 4] = std::array::from_fn(|i| v[i] + self.off[i][0]);
+        Rect::from_min_max(pos2(a, b), pos2(c, d))
+    }
+    fn still(&self) -> bool {
+        self.off == [[0.; 2]; 4]
+    }
+    /// `dt` on: its part at `at`, `k` large, and `to` what it's to be from now on (`snap`: at once).
+    fn step(&mut self, at: Pos2, k: f32, to: Rect, dt: f32, snap: bool) {
+        let (z, was, want) = (k / self.k, Self::sides(self.to), Self::sides(to));
+        for i in 0..4 {
+            let (from, on) = if i % 2 == 0 { (self.at.x, at.x) } else { (self.at.y, at.y) };
+            let [x, v] = self.off[i];
+            let x = on + (was[i] - from) * z + x * z - want[i];
+            // (critically damped: no bounce; opening a little quicker than closing)
+            let w = if (i < 2) == (x > 0.) { 15. } else { 11. };
+            let (a, e) = (v + w * x, (-w * dt).exp());
+            let (x, v) = ((x + a * dt) * e, (v - w * a * dt) * e);
+            self.off[i] = if snap || x.abs() < 0.15 && v.abs() < 3. { [0.; 2] } else { [x, v] };
+        }
+        (self.at, self.k, self.to) = (at, k, to);
+    }
+}
+
+/// One of the boxes as it's drawn: where, how much of it shows, the four nearest it, and the ties gfx::Pane's `near` ends with (points).
+#[derive(Clone, Copy)]
+pub struct Ground {
+    pub r: Rect,
+    pub op: f32,
+    pub near: [Option<Rect>; 4],
+    pub tie: [[f32; 4]; 3],
+}
+
+impl Ground {
+    pub fn alone(r: Rect) -> Self {
+        Ground { r, op: 1., near: [None; 4], tie: [[0.; 4]; 3] }
+    }
+}
+
+/// How far round it a part's box goes: 18 at the sides; over and under it 6 (the buttons are round, with air of their own), 8
+/// for words, 12 for the cover; the carry line's own 10.
+const fn air(part: usize) -> Vec2 {
+    match part {
+        COVER => vec2(18., 12.),
+        TITLE | ARTIST | FROM => vec2(18., 8.),
+        SONG => vec2(10., 10.),
+        _ => vec2(18., 6.),
+    }
+}
+
+/// Which boxes stand in one: those near one another — and those that did (`with`) till they're well apart; `whole`: all of
+/// them; `gliding`: the parts on their way from one layout to another, none comes into another's then, it only passes.
+fn together(own: &[Rect], with: impl Fn(usize, usize) -> bool, whole: bool, gliding: bool) -> Vec<(Vec<usize>, Rect)> {
+    let mut sets: Vec<(Vec<usize>, Rect)> = Vec::new();
+    for (i, &r) in own.iter().enumerate() {
+        let (mut set, mut r) = (vec![i], r);
+        while let Some(j) = sets.iter().position(|(s, o)| {
+            let was = s.iter().any(|&a| set.iter().any(|&b| with(a, b)));
+            let d = if was { vec2(8., 10.) } else { vec2(3., 6.) };
+            whole || (was || !gliding) && o.expand2(d).intersects(r.expand2(d))
+        }) {
+            let (s, o) = sets.swap_remove(j);
+            r = r.union(o);
+            set.extend(s);
+        }
+        set.sort_unstable();
+        sets.push((set, r));
+    }
+    sets
+}
+
+/// How far apart two boxes are (below 0: that deep in one another).
+fn gap(a: Rect, b: Rect) -> f32 {
+    (b.left() - a.right()).max(a.left() - b.right()).max((b.top() - a.bottom()).max(a.top() - b.bottom()))
+}
+
+// a shape moved and sized: its words set again at their new size, a pane of glass where it's drawn already (look.rs, there)
+pub(crate) fn moved(ctx: &egui::Context, s: &mut Shape, tf: TSTransform) {
     match s {
         Shape::Vec(v) => v.iter_mut().for_each(|s| moved(ctx, s, tf)),
         Shape::Text(t) if (tf.scaling - 1.).abs() > 1e-3 && t.galley.rows.len() == 1 => {
@@ -313,6 +402,7 @@ fn moved(ctx: &egui::Context, s: &mut Shape, tf: TSTransform) {
             t.underline.width *= k;
             t.galley = ctx.fonts_mut(|f| f.layout_job(job));
         }
+        Shape::Callback(_) => {}
         s => s.transform(tf),
     }
 }
@@ -333,13 +423,20 @@ impl App {
     /// The frame's start of the song's page and home (screen.rs): how far the parts are from the app's own places.
     pub fn place_frame(&mut self, ctx: &egui::Context, home: bool) {
         self.place.seen = self.place.own;
+        (self.place.drawn, self.place.boxes.ink) = ([None; N], [None; N]);
         (self.place.own, self.place.at, self.place.home) = ([None; N], [None; N], home);
         self.place.done.clear();
         self.place.glide = glide_of(&self.knob(GLIDE_ROW));
         if home || self.page.is_some() || self.panel.is_some() || self.menu.is_some() {
             (self.place.open, self.place.grab) = (false, None);
         }
-        self.place.show = if self.place_parts().0 == [None; N] && self.place.was.is_none() { 0. } else { 1. };
+        // (a page of the magazine open where a part is put — Split's, a Design's moved up —: the app's own places meanwhile)
+        let win = ctx.viewport_rect().size();
+        let g = crate::spread::Geo::of(win.x, win.y, 0.);
+        let page = Rect::from_min_max(pos2(0., g.t), pos2(win.x, g.b));
+        let free = self.spread.on.is_none() || self.place_home(page, win) == page;
+        let mine = css(ctx, egui::Id::unique("place-page"), free, 0.35, crate::island::EASE);
+        self.place.show = if self.place_parts().0 == [None; N] && self.place.was.is_none() { 0. } else { mine };
         if let Some((_, t)) = self.place.was {
             if self.t - t < self.place_glide() && crate::cursor::motion() {
                 ctx.request_repaint();
@@ -508,17 +605,111 @@ impl App {
         });
     }
 
-    /// What the panel behind the controls covers (screen.rs, plate): the parts under the timeline as they were just drawn —
-    /// the whole bar as one, in the app's own layout —, and how much of it shows: none halfway from one layout to another.
-    pub fn place_grounds(&self) -> (Vec<Rect>, f32) {
-        let way = |k: f32| (2. * k.clamp(0., 1.) - 1.).abs();
-        let turn = self.place.was.map_or(1., |(_, t)| way(((self.t - t) / self.place_glide()) as f32));
-        // (a group's while any piece of it goes with it; a piece of its own, its own where it is)
-        let apart = |k: usize| self.place.now.is_some_and(|(p, _)| p[k].is_some());
-        let groups = [BUTTONS, SONG, ACTIONS, TIME].into_iter().filter(|&g| (0..N).any(|k| group(k) == Some(g) && !apart(k)));
-        let pieces = (0..N).filter(|&k| group(k).is_some() && apart(k));
-        let parts = groups.chain([VOLUME]).chain(pieces).filter_map(|k| self.place.drawn[k]).filter(|x| x.1 > 0.2);
-        (joined(parts.map(|x| x.0)), way(self.place.show) * turn)
+    /// What's really drawn of a part, where that isn't its own place (between its place_in and place_out): a title's letters with
+    /// their accents, the play button without its words; the song's: its line under the artist's.
+    pub fn place_ink(&mut self, part: usize, r: Rect) {
+        self.place.boxes.ink[part] = Some(to(r).expand2(air(part)));
+    }
+
+    /// The boxes behind the controls (screen.rs, plate): round what was just drawn of each group of parts — the whole bar one, in
+    /// the app's own layout —, on their way to it on a spring. Two that come near one another run together like drops and stand
+    /// as one; coming apart, the same way back.
+    pub fn place_grounds(&mut self, ctx: &egui::Context, win: Vec2, dt: f32) -> Vec<Ground> {
+        let piece = |k: usize| group(k).is_some();
+        let apart = |k: usize| if piece(k) { self.place_apart(k) } else { self.place.now.is_some_and(|(p, _)| p[k].is_some()) }; // (a piece on its way home, too)
+        let gliding = self.place.was.is_some();
+        let whole = self.place.show < 0.5 || !gliding && !(BUTTONS..=VOLUME).any(apart) && !(0..N).any(|k| piece(k) && apart(k));
+        // (come home, one still stands in its own till its group's has it whole)
+        let lands = |k: usize| self.place.boxes.live[k].zip(group(k).and_then(|g| self.place.boxes.live[g])).is_some_and(|(l, g)| l.now() != g.now());
+        // what's in each: a group's pieces that go with it, or a part by itself; as far over its middle as under it
+        let mut own: Vec<(usize, Rect, f32)> = Vec::new(); // (whose, round what's in it, how much of that shows)
+        for g in (BUTTONS..=VOLUME).chain((0..N).filter(|&k| piece(k) && (apart(k) || lands(k)))) {
+            let mine = (0..N).filter(|&k| if k == g { piece(k) || k == VOLUME } else { group(k) == Some(g) && !apart(k) });
+            let shown = mine.filter_map(|k| {
+                let (r, op) = self.place.drawn[k].filter(|x| x.1 > 0.2)?;
+                Some((self.place.boxes.ink[k].unwrap_or(r.expand2(air(k))), op))
+            });
+            let Some((r, op)) = shown.reduce(|a, b| (a.0.union(b.0), a.1.max(b.1))) else { continue };
+            let r = if g == SONG { self.place.boxes.ink[SONG].map_or(r, |i| i.union(r)) } else { r };
+            let mid = self.place.drawn[g].filter(|_| !piece(g)).map_or(r.center().y, |d| d.0.center().y);
+            let half = (mid - r.top()).max(r.bottom() - mid);
+            own.push((g, Rect::from_x_y_ranges(r.x_range(), mid - half..=mid + half), ((op - 0.2) / 0.6).clamp(0., 1.)));
+        }
+        let was = std::mem::take(&mut self.place.boxes.ties);
+        let tie = |a: usize, b: usize| was.iter().find(|t| (t.0, t.1) == (own[a.min(b)].0, own[a.max(b)].0));
+        let sets = together(&own.iter().map(|o| o.1).collect::<Vec<_>>(), |a, b| tie(a, b).is_some_and(|t| t.3), whole, gliding);
+        // each on its way to the one it stands in
+        let snap = !crate::cursor::motion() || self.place.boxes.win != win;
+        self.place.boxes.win = win;
+        let mut live = [None; N];
+        let mut ties = Vec::new();
+        for (set, r) in &sets {
+            for &i in set {
+                let g = own[i].0;
+                let d = self.place.drawn[g].map_or(*r, |d| d.0);
+                let k = self.place.own[g].map_or(1., |o| d.width() / o.width().max(1.));
+                let at = match g { BUTTONS | SONG => d.left_center(), ACTIONS | VOLUME => d.right_center(), _ => d.center() }; // (the side its words don't move)
+                let mut l = self.place.boxes.live[g].unwrap_or(Live { at, k, to: own[i].1, off: [[0.; 2]; 4] });
+                l.step(at, k.max(0.05), *r, dt, snap);
+                live[g] = Some(l);
+            }
+        }
+        for b in 0..own.len() {
+            for a in 0..b {
+                let one = sets.iter().any(|(s, _)| s.contains(&a) && s.contains(&b));
+                let v = tie(a, b).map_or(0., |t| t.2);
+                let v = if snap { f32::from(u8::from(one)) } else if one { (v + dt / 0.18).min(1.) } else { (v - dt / 0.35).max(0.) };
+                if one || v > 0. {
+                    ties.push((own[a].0, own[b].0, v, one));
+                }
+            }
+        }
+        if live.iter().flatten().any(|l: &Live| !l.still()) || ties.iter().any(|t| t.2 != f32::from(u8::from(t.3))) {
+            ctx.request_repaint();
+        }
+        // what's drawn: one box where they've all come to it, each by itself on the way, with the four nearest it
+        let room = Rect::from_min_max(pos2(6., 6.), (win - vec2(6., 6.)).to_pos2()); // (inside the window, 6 clear of its edges: its corners and its hairline seen)
+        let mut out: Vec<(usize, Rect, f32)> = Vec::new();
+        for (set, _) in &sets {
+            let op = set.iter().map(|&i| own[i].2).fold(0., f32::max);
+            for &i in set {
+                let r = live[own[i].0].map_or(own[i].1, |l| l.now()).intersect(room);
+                if r.is_positive() && !out.iter().any(|o| o.1 == r) {
+                    out.push((own[i].0, r, op));
+                }
+            }
+        }
+        // (how softly two run into one another, in points: the more they've already covered one another the less)
+        let soft = |a: usize, b: usize| {
+            let v = ties.iter().find(|t| (t.0, t.1) == (out[a].0.min(out[b].0), out[a].0.max(out[b].0))).map_or(0., |t| t.2);
+            let q = (-gap(out[a].1, out[b].1) / 24.).clamp(0., 1.);
+            36. * v * (1. - q * q * (3. - 2. * q))
+        };
+        let all = (0..out.len()).map(|i| {
+            let mut by: Vec<usize> = (0..out.len()).filter(|&j| j != i && gap(out[i].1, out[j].1) < 64.).collect();
+            by.sort_by(|&a, &b| gap(out[i].1, out[a].1).total_cmp(&gap(out[i].1, out[b].1)));
+            let n: [Option<usize>; 4] = std::array::from_fn(|k| by.get(k).copied());
+            let two = |a: Option<usize>, b: Option<usize>| a.zip(b).map_or(0., |(a, b)| soft(a, b));
+            let first: f32 = (0..4).filter(|&k| n[k].is_some_and(|a| a < i)).map(|k| (1 << k) as f32).sum();
+            let tie = [n.map(|k| two(Some(i), k)), [two(n[0], n[1]), two(n[0], n[2]), two(n[0], n[3]), two(n[1], n[2])], [two(n[1], n[3]), two(n[2], n[3]), first, 0.]];
+            Ground { r: out[i].1, op: out[i].2, near: n.map(|k| k.map(|a| out[a].1)), tie }
+        });
+        let all = all.collect();
+        (self.place.boxes.live, self.place.boxes.ties) = (live, ties);
+        all
+    }
+
+    /// None behind them now (Frosted background off).
+    pub fn place_no_grounds(&mut self) {
+        self.place.boxes = Boxes::default();
+    }
+
+    /// Where the song's words are to end (in the part's own places): its box's side as the last frame had it — closed round the
+    /// name before still, or on its way to this one. None: no box, or the words not in it (come home, not yet).
+    pub fn place_words(&self) -> Option<f32> {
+        let apart = [TITLE, ARTIST, FROM].iter().any(|&k| self.place_apart(k) || self.place.boxes.live[k].is_some());
+        let (l, own) = (self.place.boxes.live[SONG].filter(|_| !apart)?, self.place.own[SONG]?);
+        Some(own.left() + (l.now().right() - 12. - l.at.x) / l.k)
     }
 
     /// The lyrics' size in their room, of the one they have in the app's own.
@@ -730,9 +921,11 @@ impl App {
         let title = lbl(ROW, th.a);
         let wide = title.width(&p) + 20. + widths.iter().sum::<f32>() + 8. * 4. + 36.;
         let bar = Rect::from_min_size(pos2((win.x - wide) / 2., 12.), vec2(wide, 50.));
-        crate::pages::shadow(&p, bar, 16., 20., 60., 0.5);
-        p.rect_filled(bar, 25., fade(th.bg, 0.97));
-        p.rect_stroke(bar, 25., Stroke::new(1., th.hair()), StrokeKind::Inside);
+        if !crate::themes::look::slab(&p, &th, bar, 25., 1.) {
+            crate::pages::shadow(&p, bar, 16., 20., 60., 0.5);
+            p.rect_filled(bar, 25., fade(th.bg, 0.97));
+            p.rect_stroke(bar, 25., Stroke::new(1., th.hair()), StrokeKind::Inside);
+        }
         ui.interact(bar, egui::Id::unique("layout-bar"), Sense::click_and_drag());
         let mut x = bar.left() + 20.;
         title.paint(&p, pos2(x, bar.center().y), Align2::LEFT_CENTER);
@@ -768,6 +961,11 @@ impl App {
         };
         let frames: Vec<String> = (0..N).filter(|_| self.place.open).filter_map(|i| Some(at(i, self.place.at[i]?))).collect();
         let frames = if frames.is_empty() { String::new() } else { format!(" | frames{}", frames.join(",")) };
+        // (the boxes behind the controls, each with what's in it)
+        let holds = |g: usize| (0..N).filter(|&k| group(k) == Some(g) && self.place.now.is_none_or(|(p, _)| p[k].is_none())).filter_map(|k| self.place.drawn[k].filter(|d| d.1 > 0.2).map(|d| self.place.boxes.ink[k].map_or(d.0, |i| i.shrink2(air(k))))).reduce(Rect::union);
+        let lrtb = |r: Rect| format!("{:.0} {:.0} {:.0} {:.0}", r.left(), r.right(), r.top(), r.bottom());
+        let boxes: Vec<String> = (0..N).filter_map(|g| Some(format!("{} {} holds {}", PARTS[g], lrtb(self.place.boxes.live[g]?.now()), lrtb(holds(g).or(self.place.drawn[g].map(|d| d.0))?)))).collect();
+        let frames = if boxes.is_empty() { frames } else { format!("{frames} | boxes {}", boxes.join(", ")) };
         format!("   layout {} | design {} |{}{frames}", self.place_row(ROW).unwrap_or_default(), self.place.open, (0..N).filter_map(of).collect::<Vec<_>>().join(","))
     }
 }
@@ -792,6 +990,25 @@ mod tests {
         assert!((1440. - c.y - 68.).abs() < 0.01 && (c.x + 80. - 2560. * (1230. / 1280.)).abs() < 0.1, "{c:?}");
         assert_eq!(Put::read(&json!([1, 0.5])), None);
         assert_eq!(Put::read(&json!([9, 0.5, 0.5, 99., 0.1, 0.1, true])).unwrap().k, SIZES.1);
+    }
+
+    // a pane of glass is drawn where its part has gone, and with the controls as they hide; its shape, the whole window, stays
+    #[test]
+    fn a_pane_goes_with_its_part() {
+        let tf = TSTransform::from_translation(vec2(300., -40.)) * TSTransform::from_scaling(1.5);
+        let (r, win) = (Rect::from_min_size(pos2(100., 400.), vec2(90., 36.)), Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.)));
+        AT.set(tf);
+        assert_eq!(crate::themes::look::there(r), tf.mul_rect(r));
+        crate::themes::look::hiding(0.5, 14.);
+        assert_eq!(crate::themes::look::there(r), tf.mul_rect(r).translate(vec2(0., 7.)));
+        crate::themes::look::hiding(0., 0.);
+        AT.set(TSTransform::IDENTITY);
+        assert_eq!(crate::themes::look::there(r), r);
+        let pane = || Shape::Callback(egui::PaintCallback { rect: win, callback: std::sync::Arc::new(()) });
+        let mut s = Shape::Vec(vec![pane(), Shape::rect_filled(r, 0., Color32::WHITE)]);
+        moved(&egui::Context::default(), &mut s, tf);
+        let Shape::Vec(v) = s else { panic!() };
+        assert!(matches!(&v[0], Shape::Callback(c) if c.rect == win) && matches!(&v[1], Shape::Rect(b) if b.rect == tf.mul_rect(r)));
     }
 
     // a Design layout from a code: kept as it is, each part as the app keeps one; anything else dropped and counted
@@ -865,15 +1082,47 @@ mod tests {
         assert!(ready("Minimal")[SONG].unwrap().off && !ready("Minimal")[BUTTONS].unwrap().off);
     }
 
-    // moved and sized: its presses go where it's drawn, and back
-    // (the panel behind the controls: one bar where they stand in a row, one each where they're apart)
+    // the boxes behind the controls: those near one another stand in one, and stay in it till they're well apart; the whole bar
+    // one in the app's own layout; none comes into another's while the parts glide past
     #[test]
-    fn near_parts_share_a_ground() {
-        let r = |x: f32, w: f32| Rect::from_min_size(pos2(x, 900.), vec2(w, 100.));
-        assert_eq!(joined([r(40., 322.), r(990., 156.), r(384., 600.)].into_iter()), vec![Rect::from_min_max(pos2(40., 900.), pos2(1146., 1000.))]);
-        assert_eq!(joined([r(40., 100.), r(600., 100.)].into_iter()).len(), 2);
+    fn near_parts_share_a_box() {
+        let r = |x: f32, w: f32| Rect::from_min_size(pos2(x, 900.), vec2(w, 80.));
+        let own = [r(40., 322.), r(366., 156.), r(700., 200.)];
+        let n = |with: bool, whole, gliding, own: &[Rect]| together(own, |_, _| with, whole, gliding).len();
+        assert_eq!((n(false, false, false, &own), n(false, true, false, &own), n(false, false, true, &own)), (2, 1, 3));
+        let s = together(&own, |_, _| false, false, false);
+        assert!(s.iter().any(|(s, b)| *s == [0, 1] && *b == own[0].union(own[1])), "{s:?}");
+        let off = [r(40., 322.), r(374., 156.)]; // (12 apart: they wouldn't come together, but those that stood in one still do)
+        assert_eq!((n(false, false, false, &off), n(true, false, false, &off), n(true, false, true, &off)), (2, 1, 1));
+        assert_eq!(n(true, false, false, &[r(40., 322.), r(384., 156.)]), 2, "well apart");
+        assert_eq!((gap(own[0], own[1]), gap(own[0], own[0])), (4., -80.));
     }
 
+    // a box goes along with its part as it's moved, at once; a longer song's name opens it on a spring, all the way, with no
+    // jump and never past it
+    #[test]
+    fn a_box_follows_what_is_in_it() {
+        let (a, b) = (Rect::from_min_size(pos2(40., 900.), vec2(300., 84.)), Rect::from_min_size(pos2(40., 900.), vec2(520., 96.)));
+        let mut l = Live { at: a.left_center(), k: 1., to: a, off: [[0.; 2]; 4] };
+        l.step(a.left_center() + vec2(50., -20.), 1., a.translate(vec2(50., -20.)), 0.016, false);
+        assert_eq!(l.now(), a.translate(vec2(50., -20.)), "dragged: with it");
+        let mut l = Live { at: a.left_center(), k: 1., to: a, off: [[0.; 2]; 4] };
+        let mut last = a.right();
+        for n in 0..120 {
+            l.step(b.left_center(), 1., b, 1. / 60., false);
+            let r = l.now().right();
+            assert!(r >= last - 1e-3 && r <= b.right() + 1e-3 && r - last < 40., "frame {n}: {last} to {r}");
+            last = r;
+            if n == 40 {
+                assert!(b.right() - r < 1., "open after {} s", 41. / 60.);
+            }
+        }
+        assert!(l.still() && l.now() == b);
+        l.step(b.left_center(), 1., a, 0.016, true);
+        assert_eq!(l.now(), a, "less motion: at once");
+    }
+
+    // moved and sized: its presses go where it's drawn, and back
     #[test]
     fn a_moved_parts_presses_go_with_it() {
         let r = Rect::from_min_size(pos2(10., 20.), vec2(30., 40.));

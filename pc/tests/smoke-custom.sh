@@ -122,7 +122,7 @@ NET="$NET0 --profile $T/cz"
 go "set:Customize=Open,look,look" 3 '   customize '
 at=$(cz_last | sed 's/.* | back //')
 [[ "$at" =~ ^[0-9]+:[0-9]+$ ]] || cz_fail "no place for Back: $at"
-go "set:Customize=Open,look,click:$at,look,look" 4 'settings 28 rows' 'panel Some(Settings)'
+go "set:Customize=Open,look,click:$at,look,look" 4 'settings 32 rows' 'panel Some(Settings)'
 go "set:Customize=Open,look,set:Mood menu=Open,look,key:Escape,set:Customize=Open,look,set:Sound panel=Open,look" 5 'panel Some(Moods)' 'panel Some(Eq)'
 
 # Settings' search finds Customize's new choices, and opens Customize at the one found (none yet: that run waits for them)

@@ -125,13 +125,20 @@ fn soft_at(uv: vec2f) -> vec3f {
   return vec4f(mix(old, nw, a) + glow, 1.);
 }
 
-struct PI { @location(0) rect: vec4f, @location(1) prm: vec4f, @location(2) tint: vec4f };
+struct PI { @location(0) rect: vec4f, @location(1) prm: vec4f, @location(2) tint: vec4f, @location(3) near0: vec4f, @location(4) near1: vec4f, @location(5) near2: vec4f, @location(6) near3: vec4f, @location(7) tie: vec4f, @location(8) tie2: vec4f, @location(9) tie3: vec4f };
 struct GO {
   @builtin(position) pos: vec4f,
   @location(0) px: vec2f,
   @location(1) @interpolate(flat) rect: vec4f,
   @location(2) @interpolate(flat) prm: vec4f,
   @location(3) @interpolate(flat) tint: vec4f,
+  @location(4) @interpolate(flat) near0: vec4f,
+  @location(5) @interpolate(flat) near1: vec4f,
+  @location(6) @interpolate(flat) near2: vec4f,
+  @location(7) @interpolate(flat) near3: vec4f,
+  @location(8) @interpolate(flat) tie: vec4f,
+  @location(9) @interpolate(flat) tie2: vec4f,
+  @location(10) @interpolate(flat) tie3: vec4f,
 };
 
 @vertex fn vs_glass(@builtin(vertex_index) vi: u32, pi: PI) -> GO {
@@ -145,12 +152,58 @@ struct GO {
   o.rect = pi.rect;
   o.prm = pi.prm;
   o.tint = pi.tint;
+  o.near0 = pi.near0;
+  o.near1 = pi.near1;
+  o.near2 = pi.near2;
+  o.near3 = pi.near3;
+  o.tie = pi.tie;
+  o.tie2 = pi.tie2;
+  o.tie3 = pi.tie3;
   return o;
 }
 
 fn sdr(p: vec2f, b: vec2f, r: f32) -> f32 {
   let q = abs(p) - b + r;
   return length(max(q, vec2f(0.))) + min(max(q.x, q.y), 0.) - r;
+}
+
+// The boxes behind the player's controls (place.rs, place_grounds): each is drawn as one shape with the four nearest it (near0 …
+// near3), its edge running over into theirs as drops do (how softly, px: tie, into each of them; tie2 and tie3.xy, those into
+// one another — 01 02 03 12, 13 23); every pixel by the one box it's nearest to, and all of them make the same of it — no
+// seam where they meet.
+fn box_d(px: vec2f, r: vec4f, rad: f32) -> f32 {
+  let hb = .5 * r.zw;
+  return sdr(px - r.xy - hb, hb, min(rad, min(hb.x, hb.y)));
+}
+fn melt(a: vec4f, b: vec4f, m: f32, k: vec4f) -> f32 {
+  let h = max(k - abs(a - b) - (min(a, b) - m), vec4f(0.)) / max(k, vec4f(1e-6));
+  return .25 * dot(h * h, k);
+}
+// (how far px is from the whole shape; from this box, and from the four)
+struct Joint { d: f32, own: f32, near: vec4f };
+fn joint(px: vec2f, i: GO) -> Joint {
+  let own = box_d(px, i.rect, i.prm.x);
+  var n = vec4f(1e6);
+  if (i.near0.z > 0.) { n.x = box_d(px, i.near0, i.prm.x); }
+  if (i.near1.z > 0.) { n.y = box_d(px, i.near1, i.prm.x); }
+  if (i.near2.z > 0.) { n.z = box_d(px, i.near2, i.prm.x); }
+  if (i.near3.z > 0.) { n.w = box_d(px, i.near3, i.prm.x); }
+  let m = min(own, min(min(n.x, n.y), min(n.z, n.w)));
+  return Joint(m - melt(vec4f(own), n, m, i.tie) - melt(n.xxxy, n.yzwz, m, i.tie2) - melt(n.yzyz, n.wwww, m, vec4f(i.tie3.xy, 0., 0.)), own, n);
+}
+// (another's pixel: nearer to it, or as near and that one drawn first — tie3.z: 1, 2, 4, 8)
+fn others(j: Joint, i: GO) -> bool {
+  let first = vec4f(vec4u(u32(i.tie3.z)) & vec4u(1u, 2u, 4u, 8u));
+  return any(j.near < vec4f(j.own)) || dot(select(vec4f(0.), vec4f(1.), j.near == vec4f(j.own)), first) > 0.;
+}
+// (how much each of the five counts there)
+struct Shares { own: f32, near: vec4f };
+fn shares(j: Joint) -> Shares {
+  let m = min(j.own, min(min(j.near.x, j.near.y), min(j.near.z, j.near.w)));
+  let o = exp((m - j.own) / (9. * g.ppp));
+  let n = exp((m - j.near) / (9. * g.ppp));
+  let sum = o + dot(n, vec4f(1.));
+  return Shares(o / sum, n / sum);
 }
 
 // a bare frost's backdrop at px: blurred b px (a CSS blur's, in pixels) in all — the blurred copy's own ~10 points and 5 × 5
@@ -179,7 +232,10 @@ fn frosted(px: vec2f, rect: vec4f, b: f32) -> vec3f {
   let hb = .5 * i.rect.zw;
   let r = min(i.prm.x, min(hb.x, hb.y));
   let p = i.px - (i.rect.xy + hb);
-  let d = sdr(p, hb, r);
+  let alone = i.near0.z <= 0.;
+  let at = select(floor(i.px) + .5, i.px, alone); // (the same place, to the last bit, for each of them)
+  let j = joint(at, i);
+  let d = j.d;
   let uv = i.px / g.res;
   let kind = i.prm.w;
   let s = g.ppp;
@@ -189,18 +245,24 @@ fn frosted(px: vec2f, rect: vec4f, b: f32) -> vec3f {
   if (i.prm.z < 0.) {
     return vec4f(mix(frosted(i.px, i.rect, -i.prm.z), i.tint.rgb, i.tint.a) * aa, aa);
   }
+  if (!alone && others(j, i)) { return vec4f(0.); }
   // a panel: the page's colour over the blurred backdrop, a hairline in the ink, a deep soft shadow under it
   var c = mix(soft, i.tint.rgb, i.tint.a);
   var hair = .14;
   if (i.prm.y > 1.5) {
     // (the player's bars — prm.y 2: the page's colour deep at the top, the backdrop coming through towards the foot; the
     // hairline lit from above, fine and clear at the top, quiet at the foot)
-    let v = clamp(p.y / max(hb.y, 1.) * .5 + .5, 0., 1.);
+    var v = clamp(p.y / max(hb.y, 1.) * .5 + .5, 0., 1.);
+    if (!alone) {
+      let w = shares(j);
+      let hs = vec4f(i.near0.w, i.near1.w, i.near2.w, i.near3.w);
+      v = w.own * clamp((at.y - i.rect.y) / max(i.rect.w, 2.), 0., 1.) + dot(w.near, clamp((at.y - vec4f(i.near0.y, i.near1.y, i.near2.y, i.near3.y)) / max(hs, vec4f(2.)), vec4f(0.), vec4f(1.)));
+    }
     c = mix(soft, i.tint.rgb, clamp(i.tint.a + mix(.2, -.16, v), 0., 1.));
     hair = mix(.34, .12, v);
   }
   c = mix(c, g.ink.rgb, (1. - smoothstep(0., 1.2 * s, depth)) * hair);
-  let ds = sdr(p - vec2f(0., 30. * s), hb, r);
+  let ds = joint(at - vec2f(0., 30. * s), i).d;
   let sa = (1. - smoothstep(-40. * s, 40. * s, ds)) * .6 * (1. - i.prm.z); // (prm.z 1: no shadow, its owner draws its own)
   // (coming in, as the page's panels do: faded by its kind's fraction — 2 whole … 2.4 gone)
   let fo = select(1., clamp(1. - (kind - 2.) * 2.5, 0., 1.), kind < 2.5);

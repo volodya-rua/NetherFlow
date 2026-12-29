@@ -271,7 +271,7 @@ impl App {
             y += 39.6;
             let hr = ui::hit(ui, &format!("trip-mi{i}"), ir, words);
             let on = ctx.animate_bool_with_time_and_easing(egui::Id::unique(("trip-mi-h", i)), hr.hovered(), crate::cursor::secs(0.2), ease); // (.mi's background, .2 s)
-            p.rect_filled(ir, 10., fade(th.hair(), on));
+            crate::themes::look::band(&p, &th, ir, 10., on);
             self.icons.paint(&p, &icons::CAR, pos2(ir.left() + 19., ir.center().y), 16., th.a);
             txt(words, 11., Fam::Mono, th.ink).max(ir.width() - 50.).paint(&p, pos2(ir.left() + 40., ir.center().y), Align2::LEFT_CENTER);
             if hr.clicked() {
@@ -488,7 +488,7 @@ impl App {
         let exit = lbl("Exit", white).size(14.);
         let ew = exit.width(&p) + 56.;
         let er = Rect::from_min_size(pos2(x1 - 140. * (1. - self.full_k) - ew, y0), vec2(ew, top_h));
-        p.rect_stroke(er, 999., Stroke::new(2., fade(white, 0.35)), StrokeKind::Inside);
+        p.rect_stroke(er, crate::themes::look::ends(er), Stroke::new(2., fade(white, 0.35)), StrokeKind::Inside);
         exit.paint(&p, er.center(), Align2::CENTER_CENTER);
         if ui::hit(ui, "dv-exit", er, "Exit").clicked() {
             acts.push(crate::Act::Trip(Act::Exit));
@@ -581,20 +581,17 @@ impl App {
             }
         }
 
-        // ---------- the small buttons: back, Like, Speak (where there's speech recognition), forward ----------
+        // ---------- the small buttons: back, Like, Speak, forward ----------
         let jump = self.jump();
         let skip = format!("{jump} s");
         let can_like = cur.as_ref().is_some_and(|t| t.ep.is_empty()); // (a podcast's episode, an audiobook's chapter: no liking it)
         let liked = can_like && cur.as_ref().is_some_and(|t| self.lib.is_liked(&t.id));
-        let mut small: Vec<(&str, String, &'static Icon, String, bool, crate::Act)> = vec![
+        let small: Vec<(&str, String, &'static Icon, String, bool, crate::Act)> = vec![
             ("dv-back", format!("Back {jump} seconds"), &DV_BACK, skip.clone(), false, crate::Act::Skip(-(jump as f64))),
             ("dv-like", "Like this song".into(), if liked { &DV_LIKED } else { &DV_LIKE }, "Like".into(), false, crate::Act::Like),
             ("dv-voice", "Speak: a song, or what to do".into(), &DV_MIC, "Speak".into(), false, crate::Act::Voice(crate::voice::Act::Mic)),
             ("dv-fwd", format!("Forward {jump} seconds"), &DV_FWD, skip, true, crate::Act::Skip(jump as f64)),
         ];
-        if !cfg!(windows) {
-            small.remove(2);
-        }
         // (24 in from each end, 12 apart; a phone too narrow for that: closer — 6 apart, 10 in at least — so none is cut off)
         let inner: Vec<f32> = small.iter().map(|s| 18. + 8. + lbl(&s.3, white).size(14.).width(&p)).collect();
         let n = inner.len() as f32;
@@ -612,7 +609,7 @@ impl App {
                 pb.multiply_opacity(0.35);
             }
             let (bg, col) = if like && liked { (fade(th.a, 0.24), th.a) } else { (fade(white, 0.08), white) };
-            pb.rect_filled(r, 999., bg);
+            pb.rect_filled(r, crate::themes::look::ends(r), bg);
             let (ix, wx) = if words_first { (r.right() - pd - 9., r.left() + pd) } else { (r.left() + pd + 9., r.left() + pd + 18. + 8.) };
             self.icons.paint(&pb, ic, pos2(ix, r.center().y), 18., col);
             lbl(&words, col).size(14.).paint(&pb, pos2(wx, r.center().y), Align2::LEFT_CENTER);

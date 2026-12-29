@@ -460,8 +460,8 @@ impl App {
     /// Sing's bar over the timeline while it's on (screen.rs, with the player's bar: it goes with Hide controls): the mic,
     /// "Voice" and its slider, how much stays, how far the AI's got, Get AI karaoke, Done.
     pub fn sing_bar(&mut self, ui: &mut egui::Ui, c: &Cx, acts: &mut Vec<crate::Act>) {
-        if !self.sing.on || self.home || self.pl.current.is_none() {
-            return;
+        if !self.sing.on || self.home || self.pl.current.is_none() || self.spread.on.is_some() {
+            return; // (nor over a page, which reaches down to the timeline: spread.rs)
         }
         let (p, th) = (&c.p, c.th);
         let v = self.sing_voice();
@@ -494,8 +494,9 @@ impl App {
             p.rect_filled(bar, 26., fade(th.bg, 0.92));
             p.rect_stroke(bar, 26., Stroke::new(1., th.hair()), egui::StrokeKind::Inside);
         } else {
-            let (k, bg) = (ui.ctx().pixels_per_point(), self.pal[0]);
-            let pane = crate::gfx::Pane { rect: [bar.min.x * k, bar.min.y * k, bar.width() * k, bar.height() * k], prm: [26. * k, 1., 1., crate::island::hide_pane(self.hide_k())], tint: [bg[0], bg[1], bg[2], 0.78] };
+            let (k, bg, at) = (ui.ctx().pixels_per_point(), self.pal[0], crate::themes::look::there(bar));
+            let (rect, kind) = ([at.min.x * k, at.min.y * k, at.width() * k, at.height() * k], crate::island::hide_pane(self.hide_k()));
+            let pane = if crate::themes::look::glass() { crate::themes::look::frost_pane(rect, 26. * k, kind, bg) } else { crate::gfx::Pane { rect, prm: [26. * k, 1., 1., kind], tint: [bg[0], bg[1], bg[2], 0.78], ..Default::default() } };
             p.add(crate::gfx::Layer::new(None, vec![pane]).callback(ui.max_rect()));
         }
         ui.interact(bar, egui::Id::unique("sing-bar"), Sense::CLICK); // (nothing under it takes its presses)
@@ -517,6 +518,7 @@ impl App {
         let knob = pos2(sl.left() + 8. + (sw - 16.) * f, cy);
         p.add(egui::epaint::RectShape::filled(Rect::from_center_size(knob, vec2(16., 16.)), 8., fade(th.a, 0.6)).with_blur_width(12.));
         p.circle_filled(knob, 8., th.a);
+        crate::themes::look::dome(p, knob, 8., 999.);
         x += 2. + sw + 2. + 12.;
         pct.paint(p, pos2(x + bw - 1.32, cy), Align2::RIGHT_CENTER); // (on the right of its 3.2 em, its spacing after it)
         x += bw + 12.;

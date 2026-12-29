@@ -2,7 +2,6 @@
 // The themes' cards on top of the mood menu (the page's skinCards and .skin-card): NetherFlow's own look and each
 // theme, three to a row, each its own little picture — its colours, its pattern, its icon, its name in its own face;
 // the one on ringed in the accent and glowing. A theme on: its note under them, in the moods' place.
-use super::SKINS;
 use crate::icons::{Icon, P::*};
 use crate::screen::Cx;
 use crate::ui::{fade, rgb, txt, Fam};
@@ -10,7 +9,7 @@ use crate::{Act, App};
 use eframe::egui::{self, epaint::RectShape, pos2, vec2, Color32, FontFamily, FontId, Galley, Painter, Pos2, Rect, Sense, Stroke, StrokeKind};
 use std::sync::Arc;
 use vello_cpu::color::{AlphaColor, Srgb};
-use vello_cpu::kurbo::{Affine, BezPath, Point, Rect as KRect, RoundedRect, Shape as _};
+use vello_cpu::kurbo::{Affine, BezPath, Point, Rect as KRect, RoundedRect, Shape as _, Stroke as KStroke};
 use vello_cpu::peniko::{Extend, Gradient};
 
 // (the page's SKIN_ICONS, 30 px in a 34 px box, stroke 1.7, round ends)
@@ -28,9 +27,13 @@ static TACTICAL: Icon = i24(&[S("M3.5 9V3.5H9M15 3.5h5.5V9M20.5 15v5.5H15M9 20.5
 static OPS: Icon = i24(&[S("M12 2.5V9M12 15v6.5M2.5 12H9M15 12h6.5"), FC(12., 12., 1.3)]);
 static REDLINE: Icon = i24(&[S("M3.5 17a8.5 8.5 0 1 1 17 0"), W("M17.2 9.6l1.2-1.2M12 5.5V4M6.8 9.6 5.6 8.4", 1.4), FC(12., 17., 1.5)]);
 static NEEDLE: Icon = i24(&[W("m12 17 5.2-5", 2.)]);
+// (Glass: a cut stone, the light through it in its colours)
+static STONE: Icon = i24(&[S("M6.6 4h8.8l4.1 4.8-8.5 11L2.5 8.8z")]);
+static CUTS: Icon = i24(&[W("M2.5 8.8h17M9.6 4 8.2 8.8 11 19.8l2.8-11L12.4 4", 1.)]);
+static RAYS: [(Icon, u32); 3] = [(i24(&[W("m15.4 14.6 6 1.6", 1.3)]), 0xff5f7a), (i24(&[W("m14.9 15.4 5.4 3.4", 1.3)]), 0x8dffbf), (i24(&[W("m14.3 16.2 4.3 4.6", 1.3)]), 0x7fb2ff)];
 
 /// The cards, in the page's order: NetherFlow's own look, then the themes.
-const CARDS: [&str; 7] = ["NetherFlow", "Stickman", "Spider", "Blocks", "Tactical", "Ops", "Redline"];
+const CARDS: [&str; 8] = ["NetherFlow", "Stickman", "Spider", "Blocks", "Tactical", "Ops", "Redline", super::GLASS];
 
 // a card's name: its face (a family built in), italic, size, letter spacing (ems), in capitals, colour; its icon's colour
 fn look(k: usize) -> (&'static str, bool, f32, f32, bool, u32, u32) {
@@ -41,7 +44,8 @@ fn look(k: usize) -> (&'static str, bool, f32, f32, bool, u32, u32) {
         3 => ("Press Start 2P", false, 8., 0.06, false, 0xf2efe8, 0xf2efe8),
         4 => ("Anton", false, 17., 0.06, true, 0xece8e1, 0xff4655),
         5 => ("Black Ops One", false, 14., 0.04, true, 0xf0a830, 0x4cff4c),
-        _ => ("Unbounded", false, 12., 0.02, true, 0xffffff, 0xffffff),
+        6 => ("Unbounded", false, 12., 0.02, true, 0xffffff, 0xffffff),
+        _ => ("Cormorant Garamond", true, 19., 0.01, false, 0xf3f6ff, 0xf3f6ff),
     }
 }
 
@@ -62,14 +66,14 @@ fn corner(k: usize) -> f32 {
 }
 
 /// A card's picture behind its icon and name (its .sk-* background), w × h pixels at `s` pixels a point: drawn on the
-/// processor once a size, as the page's CSS paints it. Premultiplied RGBA.
-fn backdrop(k: usize, w: u16, h: u16, s: f64) -> Vec<u8> {
+/// processor once a size, as the page's CSS paints it (`square`: to its very corners). Premultiplied RGBA.
+fn backdrop(k: usize, w: u16, h: u16, s: f64, square: bool) -> Vec<u8> {
     let (fw, fh) = (w as f64 / s, h as f64 / s); // (in the page's pixels)
     let col = |c: u32, a: f32| AlphaColor::<Srgb>::from_rgba8((c >> 16) as u8, (c >> 8) as u8, c as u8, (a * 255.).round() as u8);
     let mut cx = vello_cpu::RenderContext::new(w, h);
     cx.set_transform(Affine::scale(s));
-    let r = corner(k) as f64;
-    let shape: BezPath = if k == 4 {
+    let r = if square { 0. } else { corner(k) as f64 };
+    let shape: BezPath = if k == 4 && !square {
         // (Tactical: two corners cut, top right and bottom left, 10 px)
         let mut b = BezPath::new();
         for (x, y) in [(0., 0.), (fw - 10., 0.), (fw, 10.), (fw, fh), (10., fh), (0., fh - 10.)] {
@@ -125,12 +129,32 @@ fn backdrop(k: usize, w: u16, h: u16, s: f64) -> Vec<u8> {
             paint(&mut cx, Gradient::new_linear(a, b).with_stops([(0., col(0x0f1923, 1.)), (0.6, col(0x0f1923, 1.)), (1., col(0x2a1a24, 1.))]));
         }
         5 => paint(&mut cx, Gradient::new_linear((0., 0.), (0., fh)).with_stops([(0., col(0x1b2733, 1.)), (1., col(0x4c3a2a, 1.))])),
-        _ => {
+        6 => {
             // (carbon: stripes at 45°, 2 px and 2 px; a red glow from below its right)
             let (d, p) = ((0.5f64).sqrt(), 4.);
             paint(&mut cx, Gradient::new_linear((0., fh), (d * p, fh - d * p)).with_extend(Extend::Repeat).with_stops([(0., col(0x17181c, 1.)), (0.5, col(0x17181c, 1.)), (0.5, col(0x0b0c0e, 1.)), (1., col(0x0b0c0e, 1.))]));
             let r = ((0.7 * fw).powi(2) + (1.2 * fh).powi(2)).sqrt() as f32;
             paint(&mut cx, Gradient::new_radial((0.7 * fw, 1.2 * fh), r).with_stops([(0., col(0xff1e2d, 0.4)), (0.6, col(0xff1e2d, 0.))]));
+        }
+        _ => {
+            // (Glass, till its card is a real piece of it — theme_cards —, and where no graphics card draws: a band of
+            // colours on near black, bent in a slab lying over it, its rim lit from the top left)
+            let slab = RoundedRect::new(0.14 * fw, 0.12 * fh, 0.86 * fw, 0.88 * fh, 0.14 * fh).to_path(0.1);
+            let band = |x: f64| Gradient::new_linear((x, 0.), (x + fw, fh)).with_stops([(0.2, col(0xff5f7a, 0.)), (0.38, col(0xff5f7a, 0.6)), (0.5, col(0x7fb2ff, 0.8)), (0.62, col(0x8dffbf, 0.6)), (0.8, col(0x8dffbf, 0.))]);
+            for (x, lit) in [(0., 0.), (0.24 * fw, 0.07)] {
+                if lit > 0. {
+                    cx.push_clip_layer(&slab);
+                }
+                cx.set_paint(col(0x0a0c12, 1.));
+                cx.fill_rect(&all);
+                paint(&mut cx, band(x));
+                cx.set_paint(col(0xffffff, lit));
+                cx.fill_rect(&all);
+            }
+            cx.pop_layer();
+            cx.set_stroke(KStroke::new(1.));
+            cx.set_paint(Gradient::new_linear((0.14 * fw, 0.12 * fh), (0.86 * fw, 0.88 * fh)).with_stops([(0., col(0xffffff, 0.9)), (0.45, col(0xffffff, 0.15)), (1., col(0xffffff, 0.5))]));
+            cx.stroke_path(&slab);
         }
     }
     cx.pop_layer();
@@ -169,7 +193,7 @@ impl App {
         let (ctx, th, ppp) = (c.ctx.clone(), c.th, c.ppp);
         let rows = self.card_rows();
         let cw = (w - 12.) / 3.;
-        let on = self.theme().map_or("NetherFlow", |s| s.name);
+        let on = self.theme_name();
         let mut ry = y + 2.;
         for (r, rh) in rows.iter().enumerate() {
             for i in 0..3 {
@@ -182,7 +206,7 @@ impl App {
                 }
                 let picked = *name == on;
                 // (its words: the page's SKINS note — NetherFlow's, its moods), as the page's title over the card too
-                let note = SKINS.iter().find(|s| s.name == *name).map_or("NetherFlow's own look: the moods, and every background", |s| s.note);
+                let note = Self::theme_says(name);
                 let hr = ui.interact(seen, egui::Id::unique(("skin-card", k)), Sense::click()).on_hover_text(note);
                 crate::ui::keyring(ui, &hr, name);
                 if hr.hovered() {
@@ -193,7 +217,7 @@ impl App {
                 let pc = &crate::ui::whole(pc, at, b); // (lifted: whole, never cut at the menu's top — ui.rs)
                 let round = corner(k);
                 if picked {
-                    pc.add(RectShape::filled(b, round, fade(th.a, 0.35)).with_blur_width(18.)); // (its glow)
+                    crate::ui::whole(pc, b, b.expand(9.)).add(RectShape::filled(b, round, fade(th.a, 0.35)).with_blur_width(18.)); // (its glow: whole over the list's top)
                 }
                 // its picture, made once a size
                 let (pw, ph) = ((b.width() * ppp).round().max(1.) as u16, (b.height() * ppp).round().max(1.) as u16);
@@ -202,7 +226,7 @@ impl App {
                     Some(j) => cards[j].2.id(),
                     None => {
                         cards.retain(|x| x.0 != k);
-                        let img = egui::ColorImage::from_rgba_premultiplied([pw as usize, ph as usize], &backdrop(k, pw, ph, ppp as f64));
+                        let img = egui::ColorImage::from_rgba_premultiplied([pw as usize, ph as usize], &backdrop(k, pw, ph, ppp as f64, false));
                         let t = ctx.load_texture("skin-card", img, egui::TextureOptions::LINEAR);
                         let id = t.id();
                         cards.push((k, [pw, ph], t));
@@ -210,17 +234,23 @@ impl App {
                     }
                 };
                 pc.image(tex, Rect::from_min_size(crate::icons::snap(b.min, ppp), vec2(pw as f32, ph as f32) / ppp), Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), Color32::WHITE); // (each of its pixels on one of the screen's)
+                let real = k == 7 && !self.still; // (Glass: a piece of it, over your own background)
+                if real {
+                    super::look::sample(pc, b, round, lift * 0.5);
+                }
                 let (stroke, width) = if picked { (th.a, 2.) } else { (Color32::from_white_alpha(26), 1.) };
-                if k != 4 {
+                if real && !picked {
+                    // (its own rim)
+                } else if k != 4 {
                     pc.rect_stroke(b, round, Stroke::new(width, stroke), StrokeKind::Inside);
                 } else {
                     let cut = [(0., 0.), (b.width() - 10., 0.), (b.width(), 10.), (b.width(), b.height()), (10., b.height()), (0., b.height() - 10.)].map(|(x, y)| b.min + vec2(x, y));
                     pc.add(egui::Shape::closed_line(cut.to_vec(), Stroke::new(width, stroke)));
                 }
                 // its icon, 30 px in a 34 px box 12 px from its top
-                let (face, it, size, ls, up, ncol, icol) = look(k);
+                let (face, it, size, ls, up, ncol, _) = look(k);
                 let ic = pos2(b.center().x, b.top() + 12. + 17.);
-                self.card_icon(pc, k, ic, rgb(icol));
+                self.card_icon(pc, k, ic, 1.);
                 // its name, 7 px under it (Redline's small word under that)
                 let shown = if up { name.to_uppercase() } else { name.to_string() };
                 let ny = b.top() + 12. + 34. + 7.;
@@ -244,7 +274,9 @@ impl App {
             ry += rh + 6.;
         }
         let line_y = ry - 6. + 10. + 0.5;
-        pc.hline(x0..=x0 + w, line_y, Stroke::new(1., fade(super::look::panel_ink().unwrap_or(th.ink), 0.14))); // (a light panel's own ink: look.rs)
+        if !self.glass() { // (its row right under them has its own: settings.rs)
+            pc.hline(x0..=x0 + w, line_y, Stroke::new(1., fade(super::look::panel_ink().unwrap_or(th.ink), 0.14))); // (a light panel's own ink: look.rs)
+        }
         let mut hgt = line_y + 0.5 + 4. - y;
         if let Some(g) = self.theme_note(pc, w) {
             pc.galley(pos2(x0 + 8., y + hgt + 2. + 4.), g.clone(), th.ink(0.75));
@@ -265,26 +297,38 @@ impl App {
         true
     }
 
-    // (a card's icon: Spider's with a red shadow, Blocks' a face a colour, Redline's needle red)
-    fn card_icon(&mut self, p: &Painter, k: usize, c: Pos2, col: Color32) {
-        let ic = &mut self.icons;
+    /// Card k's picture alone, to its very corners, `s` pixels a point (the mood menu as a page: spread/moods.rs).
+    pub(crate) fn theme_picture(ctx: &egui::Context, k: usize, [w, h]: [u16; 2], s: f64) -> egui::TextureHandle {
+        ctx.load_texture("skin-card", egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], &backdrop(k, w, h, s, true)), egui::TextureOptions::LINEAR)
+    }
+
+    /// A card's icon, `s` times its size (Spider's with a red shadow, Blocks' a face a colour, Redline's needle red).
+    pub(crate) fn card_icon(&mut self, p: &Painter, k: usize, c: Pos2, s: f32) {
+        let (ic, col) = (&mut self.icons, rgb(look(k).6));
         match k {
-            0 => ic.paint_logo(p, c - vec2(0., 3.), 34.), // (NetherFlow's own: the logo, in its own colours; up a little, its drips clear of the name)
-            1 => ic.paint(p, &STICKMAN, c, 30., col),
+            0 => ic.paint_logo(p, c - vec2(0., 3. * s), 34. * s), // (NetherFlow's own: the logo, in its own colours; up a little, its drips clear of the name)
+            1 => ic.paint(p, &STICKMAN, c, 30. * s, col),
             2 => {
-                ic.paint(p, &SPIDER, c + vec2(2., 2.), 30., rgb(0xff2d55));
-                ic.paint(p, &SPIDER, c, 30., col);
+                ic.paint(p, &SPIDER, c + vec2(2., 2.) * s, 30. * s, rgb(0xff2d55));
+                ic.paint(p, &SPIDER, c, 30. * s, col);
             }
             3 => {
                 for (part, h) in [(&B_TOP, 0x74b83c), (&B_LEFT, 0x8a5a2c), (&B_RIGHT, 0x664020), (&B_RIM, 0x5c9a2c)] {
-                    ic.paint(p, part, c, 30., rgb(h));
+                    ic.paint(p, part, c, 30. * s, rgb(h));
                 }
             }
-            4 => ic.paint(p, &TACTICAL, c, 30., col),
-            5 => ic.paint(p, &OPS, c, 30., col),
+            4 => ic.paint(p, &TACTICAL, c, 30. * s, col),
+            5 => ic.paint(p, &OPS, c, 30. * s, col),
+            6 => {
+                ic.paint(p, &REDLINE, c, 30. * s, col);
+                ic.paint(p, &NEEDLE, c, 30. * s, rgb(0xff1e2d));
+            }
             _ => {
-                ic.paint(p, &REDLINE, c, 30., col);
-                ic.paint(p, &NEEDLE, c, 30., rgb(0xff1e2d));
+                ic.paint(p, &CUTS, c, 30. * s, fade(col, 0.55));
+                ic.paint(p, &STONE, c, 30. * s, col);
+                for (ray, h) in &RAYS {
+                    ic.paint(p, ray, c, 30. * s, rgb(*h));
+                }
             }
         }
     }
@@ -293,3 +337,12 @@ impl App {
 /// The cards' own state: their pictures (by card and size).
 pub type Made = Vec<(usize, [u16; 2], egui::TextureHandle)>;
 
+#[cfg(test)]
+mod tests {
+    // the cards, the mood page's and Settings' Theme go by one another's places: the same names, in the same order
+    #[test]
+    fn the_cards_are_the_themes() {
+        assert_eq!(super::CARDS.as_slice(), crate::settings::theme_names());
+        assert!(super::CARDS.iter().skip(1).all(|n| *n == super::super::GLASS || super::super::SKINS.iter().any(|s| s.name == *n)));
+    }
+}

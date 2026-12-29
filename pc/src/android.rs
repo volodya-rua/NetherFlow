@@ -557,7 +557,7 @@ fn run(mut l: Box<Life>, mut card: Option<Card>, me: u32) -> ! {
             raw.events.append(&mut press);
             for (k, d) in take() {
                 match k.as_str() {
-                    "stage" | "line" | "hud" | "disc" | "dim" => app.phone_in(&ctx, &k, &d),
+                    "stage" | "line" | "hud" | "disc" | "dim" | "small" => app.phone_in(&ctx, &k, &d),
                     "touch" => {
                         let mut n = d.split(' ').filter_map(|x| x.parse::<f32>().ok());
                         let pos = egui::pos2(n.next().unwrap_or(0.), n.next().unwrap_or(0.));
@@ -701,7 +701,7 @@ fn draw(c: &mut Card, ctx: &egui::Context, deltas: &mut egui::TexturesDelta, sha
     }
     let mut cmds = r.update_buffers(&rs.device, &rs.queue, &mut enc, &prims, &screen);
     if !read {
-        crate::gfx::Gfx::frost(&rs.device, &mut enc, &mut r.callback_resources); // (Kotlin's frosted panels: Frost.kt)
+        crate::gfx::Gfx::frost(&rs.device, &mut enc, &mut r.callback_resources, ppp); // (Kotlin's frosted panels: Frost.kt)
     }
     drop(r);
     worked(began.elapsed().as_secs_f32());
@@ -736,7 +736,7 @@ fn draw(c: &mut Card, ctx: &egui::Context, deltas: &mut egui::TexturesDelta, sha
         });
         rs.renderer.read().render(&mut pass.forget_lifetime(), &prims, &screen);
         if read {
-            crate::gfx::Gfx::frost_screen(&rs.device, &mut enc, &mut rs.renderer.write().callback_resources, &view, want); // (Kotlin's frosted panels: Frost.kt)
+            crate::gfx::Gfx::frost_screen(&rs.device, &mut enc, &mut rs.renderer.write().callback_resources, &view, want, ppp, [0.; 4]); // (Kotlin's frosted panels: Frost.kt)
         }
     }
     cost.2 += asked.elapsed().as_secs_f32();
@@ -817,8 +817,8 @@ fn heard(app: &mut crate::App, ctx: &egui::Context, k: &str, d: &str, _inset: &m
         }
         // (something frosted on screen, or nothing now: Frost.kt — its blurred copy made at once)
         "frost" => {
-            crate::gfx::FROST.store(d == "1", Relaxed);
-            if d != "1" {
+            crate::gfx::FROST.store(d.parse().unwrap_or(0), Relaxed);
+            if d == "0" {
                 *lock(&FROSTED) = Default::default();
             }
             crate::gfx::COMING.store(true, Relaxed);
@@ -896,7 +896,7 @@ pub fn to_kotlin(kind: &str, data: &str) -> bool {
 }
 // The frost Rust has read back (gfx.rs, frost_out) to Core.frost — its pixels lent, copied there before it returns —, and
 // another pass soon while one's still on its way.
-static FROSTED: std::sync::Mutex<([u32; 2], [f32; 4], Vec<u8>)> = std::sync::Mutex::new(([0; 2], [0.; 4], Vec::new())); // (what Kotlin was last handed)
+static FROSTED: std::sync::Mutex<([[u32; 2]; 2], [f32; 4], Vec<u8>)> = std::sync::Mutex::new(([[0; 2]; 2], [0.; 4], Vec::new())); // (what Kotlin was last handed)
 fn frost_out(rs: &egui_wgpu::RenderState, ctx: &egui::Context) {
     let mut r = rs.renderer.write();
     let owed = crate::gfx::Gfx::frost_out(&rs.device, &mut r.callback_resources, |size, px, tone| {
@@ -910,8 +910,8 @@ fn frost_out(rs: &egui_wgpu::RenderState, ctx: &egui::Context) {
         let r = (|| -> jni::errors::Result<()> {
             // SAFETY: px outlives the call, and Kotlin copies it out before returning
             let b = unsafe { env.new_direct_byte_buffer(px.as_ptr() as *mut u8, px.len()) }?;
-            let [w, h] = size.map(|x| x as i32);
-            let took = env.call_static_method(class_of(class), "frost", "(Ljava/nio/ByteBuffer;IIFFFF)Z", &[JValue::Object(&*b), JValue::Int(w), JValue::Int(h), JValue::Float(tone[0]), JValue::Float(tone[1]), JValue::Float(tone[2]), JValue::Float(tone[3])])?.z()?;
+            let [[w, h], [w2, h2]] = size.map(|s| s.map(|x| x as i32));
+            let took = env.call_static_method(class_of(class), "frost", "(Ljava/nio/ByteBuffer;IIIIFFFF)Z", &[JValue::Object(&*b), JValue::Int(w), JValue::Int(h), JValue::Int(w2), JValue::Int(h2), JValue::Float(tone[0]), JValue::Float(tone[1]), JValue::Float(tone[2]), JValue::Float(tone[3])])?.z()?;
             if took {
                 last.0 = size;
                 last.1 = tone;
@@ -943,8 +943,8 @@ pub extern "system" fn Java_io_github_volodya_1rua_netherflow_Core_nativeSend(mu
     let (Ok(k), Ok(d)) = (env.get_string(&kind).map(String::from), env.get_string(&data).map(String::from)) else { return };
     if !(k == "stage" || k == "line" || k == "voice" && d.starts_with("level")) { // (many a second)
         // (a route names what's connected, a link maybe a friend and their code, a box what's typed in it — a session's or
-        // Sync's code: nobody else's)
-        let said = if k == "route" || k == "link" { "" } else { d.split('=').next().unwrap_or("") };
+        // Sync's code; what's been said to the mic: nobody else's)
+        let said = if k == "route" || k == "link" { "" } else { d.split(if k == "voice" { ' ' } else { '=' }).next().unwrap_or("") };
         log(&format!("from Kotlin: {k} {}", said.chars().take(120).collect::<String>()));
     }
     match (k.as_str(), d.split_once(' ')) {

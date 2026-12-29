@@ -80,7 +80,7 @@ echo "ok $n: Listen together, a guest's pick and Next"
 
 # Audius: the equalizer's quality line says what plays, as the page words it (from there the second time it's played)
 lgo la-au "search,type:crystal orchard,look,look,look,result:0,look,look,look,result:0,look,look,look,look,look,look,look,look,eq,look" 8.5 \
-    'status ◆ full song | Audius 320 kbps' "now MP3 at 320 kbps: the artist's own upload, on Audius"
+    'status ◆ full song | Audius 320 kbps' "now from Audius, MP3 at 320 kbps | tag Audius | MP3 320 | here false | lossless false"
 # Audius, saved songs: one saved from the artist's own upload there — its MP3 straight from Audius (the stand-in's
 # tune.mp3, byte for byte) —, read back at the next start and played from this device
 lgo la-as "search,type:crystal orchard,look,look,look,save:0,look,look,look,look,look,look" 6 'said Saved for offline: Crystal Orchard' 'saved 1 | Crystal Orchard whole'

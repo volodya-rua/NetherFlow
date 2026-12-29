@@ -263,7 +263,7 @@ impl App {
         use crate::people::together::Role;
         let alone = self.people.tg.role == Role::Off && self.people.tg.coming == Role::Off;
         let waits = !crate::phone::on() && (self.radio_waiting() || self.saved.waits());
-        let busy = self.playing || mixing || waits || self.saved.coming() || self.casting() || self.cast.looking || !self.phone.own.bt.is_empty() || crate::phone::tv();
+        let busy = self.playing || mixing || waits || self.saved.coming() || self.casting() || self.cast.looking || !self.phone.own.bt.is_empty() || crate::phone::tv() || self.voice_hears();
         self.eng.rest(alone && !busy && self.wake_at().is_none());
     }
 }

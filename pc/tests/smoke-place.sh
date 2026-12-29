@@ -21,6 +21,12 @@ python -I tests/place-dragged.py "$T/log" || { echo "FAILED, run $n: the parts w
 # (kept, and Esc shuts the designer) the window as small as it goes (960 wide): every part still in it
 go "$play,size:900x600,look,look,set:Layout=Design,look,key:Escape,look" 7.5 'layout Design | design true |' 'layout Design | design false |' 'Volume 480,'
 grep '^   layout' "$T/log" | tail -n 1 | grep -q 'design false .*Volume 480,' || { echo "FAILED, run $n: Esc should shut the designer, and the song's page stay"; grep '^   layout' "$T/log" | tail -n 2; exit 1; }
+# (the boxes behind the controls: each as large as what's in it, in every layout and with the next song's name too)
+rm -rf "$T/pl9"
+NET="$NET0 --profile $T/pl9"
+go "set:Frosted background=On,$play,rest:1,look,set:Layout=Centered,rest:1.6,look,set:Layout=Split,rest:1.6,look,set:Layout=Minimal,rest:1.6,look,next,rest:2,look" 14 'layout Split | design false |' '| boxes '
+python -I tests/place-boxes.py "$T/log" 5 || { echo "FAILED, run $n: a box behind the controls should hold what's in it"; grep '^   layout' "$T/log" | tail -n 5; exit 1; }
+NET="$NET0 --profile $T/pl0"
 go "set:Layout=Classic,look,set:Layout=Design,look" 3 'layout Classic | design false |' # (no song yet: home — nothing to lay out)
 grep -q '"netherflow.layout"' "$T/pl0/store.json" && { echo "FAILED, run $n: Classic should keep nothing"; exit 1; }
 # Each piece of the page a part of its own (lane 1D): a button dragged up into the middle (Play, caught by it) — pressed

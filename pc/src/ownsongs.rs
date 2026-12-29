@@ -106,6 +106,7 @@ fn keep_cover(id: &str, from: &Path) -> bool {
     let clear = im.color().has_alpha() && im.to_rgba8().pixels().any(|p| p[3] < 255);
     let mut out = std::io::Cursor::new(Vec::new());
     let ok = if clear { im.write_to(&mut out, image::ImageFormat::Png).is_ok() } else { image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92).encode_image(&im.to_rgb8()).is_ok() };
+    crate::screen::bare(id, false);
     ok && std::fs::write(to, out.into_inner()).is_ok()
 }
 
@@ -627,7 +628,7 @@ impl App {
         let cw = lbl("Cancel", th.ink).width(&p);
         let cancel = link(ui, &p, "own-cancel", pos2(okr.left() - 24. - cw, okr.center().y), "Cancel", th.ink);
         let okh = ui::hit(ui, "own-ok", okr, "Save");
-        p.rect_filled(okr, 999., th.a);
+        crate::themes::look::pill(&p, &th, okr);
         ok.paint(&p, okr.center(), Align2::CENTER_CENTER);
         self.own.edit = Some(e);
         let _ = txt; // (the page's serif face is the fields' own font above)

@@ -17,9 +17,10 @@ pub struct Th {
 }
 
 impl Th {
-    /// The ink, part see-through.
+    /// The ink, part see-through — in Glass a little less: words lie on what shows through it (a hairline as ever; more and
+    /// more from there on, so nothing that fades steps).
     pub fn ink(&self, k: f32) -> Color32 {
-        fade(self.ink, k)
+        fade(self.ink, if crate::themes::look::glass() { k + (1. - k) * 0.3 * ((k - 0.14) / 0.26).clamp(0., 1.) } else { k })
     }
     /// A hairline, a quiet fill: the ink at 14 %.
     pub fn hair(&self) -> Color32 {
@@ -543,7 +544,7 @@ pub fn keyring(ui: &Ui, r: &Response, name: &str) {
     let a = ring_colour(ctx);
     let at = crate::place::from(r.rect);
     if at.is_positive() && a != Color32::TRANSPARENT {
-        let round = if at.height() <= 44. { at.height() * 0.5 } else { 12. } + 3.; // (a pill's, a disc's: round; a row's: its corners)
+        let round = if at.height() <= 44. { crate::themes::look::ends(at).min(at.height() * 0.5) } else { 12. } + 3.; // (a pill's, a disc's: round — or a box's —; a row's: its corners)
         ui.painter().rect_stroke(at.expand(3.), round, egui::Stroke::new(2., a), egui::StrokeKind::Outside);
     }
     keys_note(ctx, r, name);
@@ -685,7 +686,7 @@ pub fn round(ui: &mut Ui, th: &Th, id: &str, c: Pos2, d: f32, name: &str, on: bo
     let h = crate::screen::css(ui.ctx(), egui::Id::unique((id, "h")), r.hovered() || keys, 0.2, crate::island::EASE); // (.icon-btn's .2 s, CSS's ease)
     // (square in some themes: themes/look.rs)
     if h > 0. {
-        crate::themes::look::round_back(ui.painter(), c, d, fade(th.hair(), h));
+        crate::themes::look::round_back(ui.painter(), th, c, d, h);
     }
     (r, th.ink(0.72 + 0.28 * h))
 }
@@ -708,7 +709,7 @@ pub fn pill(ui: &mut Ui, th: &Th, id: &str, r: Rect, name: &str) -> Response {
     let keys = tabbing(ui.ctx()) && ui.ctx().memory(|m| m.has_focus(hr.id));
     let h = crate::screen::css(ui.ctx(), egui::Id::unique((id, "h")), hr.hovered() || keys, 0.2, crate::island::EASE);
     if h > 0. {
-        crate::themes::look::pill_back(ui.painter(), r, fade(th.hair(), h));
+        crate::themes::look::pill_back(ui.painter(), th, r, h);
     }
     hr
 }

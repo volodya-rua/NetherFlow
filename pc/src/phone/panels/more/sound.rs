@@ -38,6 +38,7 @@ impl App {
         let (naming, renaming) = (self.eq.naming.clone(), self.eq.renaming.is_some());
         let add = self.tap(Act::Eq(eq::Act::Name(if naming.is_some() { None } else { Some(self.eq_new_name()) })));
         chips.push(json!({ "t": "+ Add", "on": naming.is_some() && !renaming, "do": add }));
+        let at = b.len();
         b.push(json!({ "k": "chips", "items": chips }));
         if let Some(name) = self.eq.menu.clone() {
             b.extend(self.eq_menu_blocks(&name, &mine, &shown));
@@ -46,6 +47,15 @@ impl App {
             b.push(json!({ "k": "input", "id": "eqname", "v": n, "hint": "Name it", "do": "eqname", "live": true, "focus": true }));
             let (word, icon) = if renaming { ("Rename", "CHECK") } else { ("Add", "PLUS") }; // (Rename's box: the same, its button so named)
             b.push(btns(vec![json!({ "t": word, "icon": icon, "do": self.tap(Act::Eq(eq::Act::Keep)), "main": true }), btn("Cancel", "X", self.tap(Act::Eq(eq::Act::Name(None))))]));
+        }
+        if self.experimental() {
+            // (its page has little room: what's asked first, then the presets, what's playing under them — Spread.kt)
+            let presets = b.remove(at);
+            b.push(presets);
+            if !now.is_empty() {
+                let note = b.remove(1);
+                b.push(note);
+            }
         }
         if !mine.is_empty() {
             b.push(text(crate::phone::or_tv("Hold a preset for more.", "Hold OK on a preset for more."), "note"));

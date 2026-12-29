@@ -69,6 +69,10 @@ object Images {
         return Want(key, art, px, out).also { pool.execute(it) }
     }
     fun drop(w: Want?) { if (w != null) { w.on = false; pool.remove(w) } }
+    // (those that didn't come asked for once more: the terms agreed to — none's asked of the internet before. Told by way of
+    // Ui: what the screens read is made before Rust starts, never here — this may be made first on Rust's thread, by `warm`,
+    // while a screen is being composed, and that screen could read nothing made since it began: the app stopped)
+    fun again() = Core.main.post { none.evictAll(); Ui.covers++ }
 
     // (a finger down, or a page gliding — Motion.kt says so at each of its pictures —: warming waits, the pictures keep their time)
     @Volatile var touched = false
@@ -92,6 +96,21 @@ object Images {
             val key = "$px $art"
             if (held[key] == null) make(art, -px)?.let { held.put(key, it); Thread.sleep(16) }
         }
+    }
+
+    /** A cover's lower half as one colour, from its small copy (on a thread that may wait); none: 0. */
+    fun foot(art: String): Int = try {
+        Core.nativeCover(art, 160)?.let { b ->
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(b, 0, b.size, o)
+            o.inJustDecodeBounds = false; o.inSampleSize = (minOf(o.outWidth, o.outHeight) / 12).coerceAtLeast(1)
+            BitmapFactory.decodeByteArray(b, 0, b.size, o)?.let { m ->
+                val y = m.height / 2; val px = IntArray(m.width * (m.height - y)); m.getPixels(px, 0, m.width, 0, y, m.width, m.height - y)
+                android.graphics.Color.rgb(px.sumOf { android.graphics.Color.red(it) } / px.size, px.sumOf { android.graphics.Color.green(it) } / px.size, px.sumOf { android.graphics.Color.blue(it) } / px.size)
+            }
+        } ?: 0
+    } catch (e: Throwable) {
+        0
     }
 
     // (`px` less than none: only one kept on the device, never asked of the internet)
@@ -119,7 +138,7 @@ fun Cover(art: String, across: Dp, modifier: Modifier = Modifier, icon: String =
     val px = Images.size(with(LocalDensity.current) { wide.roundToPx() })
     val pic = remember(art, px) { mutableStateOf(Images.have(art, px)) }
     val seen = remember(art, px) { Animatable(if (pic.value != null) 1f else 0f) }
-    if (pic.value == null) DisposableEffect(art, px) {
+    if (pic.value == null) DisposableEffect(art, px, Ui.covers) {
         val w = Images.ask(art, px, pic)
         onDispose { Images.drop(w) }
     }

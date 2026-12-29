@@ -655,6 +655,13 @@ impl App {
         self.extreme.seen
     }
 
+    /// Whether they, or a music video, are what's seen behind the app's panels and not the backdrop alone (as the last frame
+    /// had it): glass then has their own light in it, none of the mood's (screen.rs, glass.wgsl).
+    pub fn extreme_covers(&self) -> bool {
+        let e = &self.extreme;
+        e.mv.shown || e.shown && e.line.is_some()
+    }
+
     /// Their place: over the backdrop, under everything else (screen.rs, after the backdrop).
     pub fn extreme_under(&mut self, p: &egui::Painter) {
         self.extreme.mv.at = Some(p.add(egui::Shape::Noop)); // (the music video, under them: mv.rs)
@@ -785,7 +792,7 @@ impl App {
             self.note(format!("extreme cover in: {}", k.lines().next().unwrap_or("")));
             return;
         }
-        if key == e.cover_for {
+        if key == e.cover_for || !crate::net::agreed() {
             return;
         }
         (e.cover_for, e.cover) = (key.clone(), None);

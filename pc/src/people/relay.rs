@@ -263,7 +263,9 @@ fn settle<C>(n: usize, rx: mpsc::Receiver<(usize, Result<C, String>)>, pick: imp
 // connected to one relay on this topic (the page's tgMqtt: 7 s at most, then it gives up), what comes given to `on` as
 // it comes, from a thread of its own (NetherFlow's own is told the topic in its address too)
 fn line(url: &str, topic: &str, on: On) -> Result<Conn, String> {
-    let url = net::at(&if url == NF_RELAY { format!("{url}?t={}", net::enc(topic)) } else { url.to_string() })?;
+    line_to(&net::at(&if url == NF_RELAY { format!("{url}?t={}", net::enc(topic)) } else { url.to_string() })?, topic, on)
+}
+fn line_to(url: &str, topic: &str, on: On) -> Result<Conn, String> {
     let (scheme, rest) = url.split_once("://").ok_or("a bad address")?;
     let secure = matches!(scheme, "wss" | "https");
     let (hostport, path) = rest.split_once('/').map_or((rest, "/".to_string()), |(h, p)| (h, format!("/{p}")));
@@ -481,7 +483,7 @@ mod tests {
             let on: On = Arc::new(move |ev| {
                 let _ = tx.send(matches!(ev, Ev::Dropped));
             });
-            let c = line(&format!("ws://127.0.0.1:{port}/mqtt"), "nf2/test", on).expect("the stand-in relay's line up");
+            let c = line_to(&format!("ws://127.0.0.1:{port}/mqtt"), "nf2/test", on).expect("the stand-in relay's line up");
             c.publish(b"hello".to_vec());
             assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(true), "dropped — not a message, not stuck waiting for it");
         }

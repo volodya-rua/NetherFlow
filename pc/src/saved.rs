@@ -367,7 +367,7 @@ fn site(t: &Track) -> Option<String> {
 }
 // whether that site rests still, by what it said of this file, or its host of all of them
 fn rests(j: &Job) -> bool {
-    !net::behind(|| net::refused_for(&j.t.ep)).is_zero()
+    net::behind(|| !net::refused_for(&j.t.ep).is_zero() || site(&j.t).is_some_and(|s| !net::refused_for(&s).is_zero()))
 }
 
 /// A size as the page says it: "12 MB", "1.4 GB".
@@ -507,6 +507,9 @@ fn give_up(part: &Path, e: &End) {
     }
 }
 
+// (why a podcast's host, or an archive's, won't send a file: its no is a no — not asked again)
+const REFUSED: &str = "its host won't give it";
+
 // A stream's every byte into a file, a megabyte at a time (one long answer comes at the song's own speed); how many
 // came. Only what the stream's own host sends is written: nothing is recorded, nothing is changed. `again`: its address
 // asked for afresh (an upload's: they're good for hours, not for ever). What a try before left (left_of) is carried on
@@ -553,6 +556,9 @@ fn whole(url: &str, to: &Path, came: &dyn Fn(u64, u64), stop: &AtomicBool, again
                     (url, asked) = (u, asked + 1);
                     continue;
                 }
+            }
+            if code == 403 && !id {
+                return Err(End::Failed(REFUSED.into()));
             }
         }
         let mut b = &b[..];
@@ -754,11 +760,12 @@ fn fetch_audius(t: &Track, a: &crate::ahead::Au, dir: &Path, seat: &Seat, came: 
 
 // a saved song's cover, to keep beside it (one that doesn't come: saved without it)
 fn cover_of(t: &Track) -> Option<Vec<u8>> {
-    Some(search::art_url(&t.art, 600)).filter(|u| !u.is_empty()).and_then(|u| net::bytes(&u).ok())
+    let u = search::art_url(&t.art, 600);
+    crate::screen::cover_kept(&u).or_else(|| if u.is_empty() || crate::screen::resting(&u) { None } else { net::bytes(&u).ok() })
 }
 
 // An episode, a book's chapter, a concert's song (the page's fetchEpisode): its own file from its own host, whole —
-// tried twice more, 3 s and then 6 s on, when its host stops or fails; a page sent in its place isn't kept. No
+// tried twice more, 3 s and then 6 s on, when its host stops or fails (not when it says no); a page sent in its place isn't kept. No
 // lyrics; a concert the Archive keeps for streaming only is never saved.
 // (the kinds an episode's file is kept as, by its address's ending — else mp3)
 const EP_KINDS: &[&str] = &["mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav", "flac"];
@@ -784,14 +791,18 @@ fn episode(t: &Track, dir: &Path, seat: &Seat, came: &dyn Fn(u64, u64)) -> End {
     let part = dir.join(format!("{file}.{}.part", seat.n));
     let mut tries = 0;
     let size = loop {
+        let sent = Instant::now();
         match whole(&t.ep, &part, came, &seat.stop, &|| None) {
-            Ok(size) => break size,
+            Ok(size) => {
+                net::answered(&show, sent);
+                break size;
+            }
             Err(e) => {
                 give_up(&part, &e);
                 if matches!(e, End::Busy) {
-                    net::said_no(&show, None, 600);
+                    net::said_no(&show, net::told_for(&t.ep).as_deref(), 600);
                 }
-                if matches!(e, End::Stopped | End::NoNet | End::Busy) || tries == 2 {
+                if matches!(e, End::Stopped | End::NoNet | End::Busy) || matches!(&e, End::Failed(why) if why == REFUSED) || tries == 2 {
                     return e;
                 }
                 tries += 1;
@@ -2098,6 +2109,34 @@ mod tests {
         }
         let t0 = Instant::now();
         assert!(matches!(episode(&ep("ep:one", one), &dir, &seat(5), &|_, _| {}), End::Busy) && net::refused_since(&show, t0));
+        // (one that says when to come back: its show rests as long, not the ten minutes of one that doesn't)
+        let soon = "https://soon.example/one.mp3";
+        stream::fake::host(soon, |_, s| drop(std::io::Write::write_all(s, b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+        let t = ep("ep:soon", soon);
+        assert!(matches!(episode(&t, &dir, &seat(6), &|_, _| {}), End::Busy));
+        let left = net::behind(|| net::refused_for(&site(&t).unwrap())).as_secs_f64();
+        assert!((20. ..=30.).contains(&left), "{left}");
+        // (its site answers what's asked later: over — not what was sent before it said no, nor within the time it said itself)
+        let rest = |s: &str| net::behind(|| !net::refused_for(s).is_zero());
+        net::said_no("a show", None, 600);
+        net::answered("a show", t0);
+        assert!(rest("a show"));
+        net::answered("a show", Instant::now());
+        net::answered(&site(&t).unwrap(), Instant::now());
+        assert!(!rest("a show") && rest(&site(&t).unwrap()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // an episode its host says no to: asked for once, not twice more
+    #[test]
+    fn a_refused_episode_is_asked_for_once() {
+        let url = "https://refused.example/one.mp3";
+        stream::fake::host(url, |_, s| drop(std::io::Write::write_all(s, b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+        let dir = std::env::temp_dir().join(format!("netherflow-refused-{}", std::process::id()));
+        let t = Track { id: "ep:refused".into(), ep: url.into(), artist: "The Show".into(), ..Default::default() };
+        let seat = Seat { line: Default::default(), n: 1, stop: Default::default(), on: Default::default() };
+        assert!(matches!(episode(&t, &dir, &seat, &|_, _| {}), End::Failed(_)));
+        assert_eq!(stream::fake::asked(url).len(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 

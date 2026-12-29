@@ -51,7 +51,8 @@ class Pal(private val bg_: State<Color>, private val a_: State<Color>, private v
     val a get() = a_.value
     val b get() = b_.value
     val ink get() = ink_.value
-    fun ink(k: Float) = ink_.value.copy(alpha = k)
+    /** The ink, part see-through — in Glass a little less: words lie on what shows through it. */
+    fun ink(k: Float) = ink_.value.copy(alpha = if (glassy > 0) k + (1 - k) * 0.3f * ((k - 0.14f) / 0.26f).coerceIn(0f, 1f) else k)
     fun bg(k: Float) = bg_.value.copy(alpha = k)
     fun a(k: Float) = a_.value.copy(alpha = k)
     /** (a TV) The colours of a row the remote's on (Tv.kt fills it): the ground's, or a theme's own; `base`: as they were. */

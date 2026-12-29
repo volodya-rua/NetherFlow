@@ -25,7 +25,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 /// Settings › Opening animation (the user's word, 28 Dec: "give an option to skip the opening animation"), kept under KEY:
-/// Off, the app opens straight on home, a phone's too; About's button and its key play it all the same.
+/// Off, the app opens straight on home, a phone's too; About's line plays it all the same.
 pub const ROW: &str = "Opening animation";
 pub const KEY: &str = "netherflow.intro";
 
@@ -41,7 +41,6 @@ pub(crate) static RS: Of<egui_wgpu::RenderState> = Of::new(); // (also the Cover
 static GPU: Of<Gpu> = Of::new();
 static MAKING: AtomicBool = AtomicBool::new(false);
 static SOFT: AtomicBool = AtomicBool::new(false); // (software graphics: never, unless a test asks)
-static DOWN: AtomicBool = AtomicBool::new(false); // (I held down: input())
 static DAY: AtomicU8 = AtomicU8::new(0); // (--intro-day 1, --intro-night 2; 0: the clock's)
 
 struct St {
@@ -125,7 +124,8 @@ fn plays(asked: bool, test: bool, off: bool) -> bool {
     asked || !(test || off)
 }
 
-/// About's "Play the intro", its key (I: AGAIN) and the start's: from its beginning, where it plays already too.
+/// About's "Play the intro" and the start's: from its beginning, where it plays already too. (No key does it: the user's
+/// word, 29 Dec.)
 pub fn play_now() {
     if SOFT.load(Relaxed) && !NOW.load(Relaxed) {
         return;
@@ -160,12 +160,6 @@ fn fresh() -> St {
     St { asked: Some(Instant::now()), t0: None, skip: None, calm: !crate::cursor::motion(), day, last: None, steady: 0 }
 }
 
-/// The key that plays the start again (screen.rs, About's button beside it): I, nothing held with it.
-pub const AGAIN: egui::Key = egui::Key::I;
-fn again(e: &egui::Event) -> bool {
-    matches!(e, egui::Event::Key { key: AGAIN, modifiers, .. } if !modifiers.any())
-}
-
 /// Whether it still covers the app — playing (or dark, its program being made) till the room starts to dissolve, not
 /// skipped: home's parts held at their start till then, so they come in as it goes, at every start and each time it's
 /// played again (pages.rs, home_in).
@@ -186,26 +180,12 @@ pub fn log() -> Vec<String> {
 /// The window's input, before the app sees it: while it plays, a press of any key, button or finger skips it, and
 /// nothing reaches the app beneath (not even that press's release).
 pub fn input(raw: &mut egui::RawInput) {
-    // (I held down: Windows says it again and again, and each comes here as a fresh press — egui marks the repeats only
-    // after this — so whether it's down is kept here, from its press to its release, the intro playing or not)
-    let mut first = false;
-    for e in &raw.events {
-        match e {
-            egui::Event::Key { key: AGAIN, pressed: true, .. } => first |= !DOWN.swap(true, Relaxed) && again(e),
-            egui::Event::Key { key: AGAIN, pressed: false, .. } | egui::Event::WindowFocused(false) => DOWN.store(false, Relaxed),
-            _ => {}
-        }
-    }
     let mut s = st();
     if s.asked.is_none() {
         return;
     }
-    // (its own key, I, plays it from the beginning again — held down, its repeats do nothing; any other press skips it)
-    let restart = first;
-    let press = raw.events.iter().any(|e| !again(e) && matches!(e, egui::Event::Key { pressed: true, .. } | egui::Event::PointerButton { pressed: true, .. } | egui::Event::Touch { .. }));
-    if restart {
-        *s = fresh();
-    } else if press && s.skip.is_none() {
+    let press = raw.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. } | egui::Event::PointerButton { pressed: true, .. } | egui::Event::Touch { .. }));
+    if press && s.skip.is_none() {
         s.skip = Some(Instant::now());
     }
     raw.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::PointerButton { .. } | egui::Event::Touch { .. } | egui::Event::Text(_) | egui::Event::MouseWheel { .. } | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)));
@@ -718,46 +698,17 @@ mod tests {
     }
 
     #[test]
-    fn its_key_plays_it_again_from_the_start_and_any_other_skips_it() {
-        // (as the window gives them: a key held down is a press again and again, none marked a repeat — egui does that later)
-        let key = |key, pressed, modifiers| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
-        let (none, wait) = (egui::Modifiers::NONE, || std::thread::sleep(std::time::Duration::from_millis(5)));
-        let feed = |e: egui::Event| {
-            let mut raw = egui::RawInput { events: vec![e], ..Default::default() };
-            input(&mut raw);
-            assert!(raw.events.is_empty(), "nothing reaches the app beneath while it plays");
-        };
-        DOWN.store(false, Relaxed);
-        play_now();
-        let first = st().asked;
-        wait();
-        feed(key(AGAIN, true, none)); // (I: from its beginning again, not skipped)
-        let s = st().asked;
-        assert!(s.is_some() && s != first && st().skip.is_none());
-        wait();
-        feed(key(AGAIN, true, none)); // (I held down: its repeats neither skip nor restart, till it's let go)
-        feed(key(AGAIN, true, none));
-        assert!(st().asked == s && st().skip.is_none());
-        feed(key(AGAIN, false, none));
-        feed(key(AGAIN, true, egui::Modifiers::SHIFT)); // (Shift+I is another press: skipped)
-        feed(key(AGAIN, false, egui::Modifiers::SHIFT));
-        assert!(st().skip.is_some());
-        feed(key(AGAIN, true, none)); // (skipping, I plays it again)
-        assert!(st().skip.is_none() && covers());
-        feed(key(AGAIN, false, none));
-        feed(key(egui::Key::Space, true, none));
-        assert!(st().skip.is_some() && !covers());
-        // (I held from home — its first press played it, screen.rs —: its repeats once it plays do nothing either)
+    fn any_press_skips_it() {
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
         *st() = St { asked: None, t0: None, skip: None, calm: false, day: false, last: None, steady: 0 };
-        let mut raw = egui::RawInput { events: vec![key(AGAIN, true, none)], ..Default::default() };
+        let mut raw = egui::RawInput { events: vec![key(egui::Key::I)], ..Default::default() };
         input(&mut raw);
-        assert_eq!(raw.events.len(), 1, "not playing: the app has it");
+        assert!(raw.events.len() == 1 && st().asked.is_none(), "not playing: the app has the press, and no key plays it");
         play_now();
-        let s = st().asked;
-        wait();
-        feed(key(AGAIN, true, none));
-        assert!(st().asked == s);
-        feed(key(AGAIN, false, none));
+        assert!(covers());
+        input(&mut raw);
+        assert!(raw.events.is_empty(), "nothing reaches the app beneath while it plays");
+        assert!(st().skip.is_some() && !covers());
         *st() = St { asked: None, t0: None, skip: None, calm: false, day: false, last: None, steady: 0 };
     }
 

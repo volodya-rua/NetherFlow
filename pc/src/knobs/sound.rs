@@ -29,15 +29,16 @@ pub(super) const TABLE: &[Knob] = &[
     Knob { door: Door::Sound, ..row("Audio profile", "Off") },
     // (new: the equalizer's curve, the app's presets shown, the panel's pages — eq.rs; the phone's Sound sheet draws the
     // shade, the colour and the points: phone/panels/more/sound.rs)
-    pc_look("Curve look", "netherflow.k.sound.curve", Kind::Seg(&["Soft glow", "Plain line"]), "Soft glow", "The equalizer's curve."),
+    // (the Experimental page has its own curve, bent words under it, all of it on one page: spread/sound.rs)
+    Knob { when: CLASSIC, ..pc_look("Curve look", "netherflow.k.sound.curve", Kind::Seg(&["Soft glow", "Plain line"]), "Soft glow", "The equalizer's curve.") },
     pc_look("Curve shape", "netherflow.k.sound.shape", Kind::Seg(&["Smooth", "Straight"]), "Smooth", "Straight: a line from point to point."),
-    Knob { kt: true, ..look("Shade under the curve", "netherflow.k.sound.shade", Kind::Seg(&["35 %", "Off", "60 %"]), "35 %", "") },
+    Knob { kt: true, when: CLASSIC, ..look("Shade under the curve", "netherflow.k.sound.shade", Kind::Seg(&["35 %", "Off", "60 %"]), "35 %", "") },
     Knob { kt: true, ..look("Curve colour", "netherflow.k.sound.colour", Kind::Seg(&["Mood highlight", "Secondary", "Ink", "Yours"]), "Mood highlight", "The curve, its shade and its points.") },
     Knob { kt: true, ..look("Curve points", "netherflow.k.sound.points", Kind::Seg(&["Normal", "Small", "Big"]), "Normal", "") },
     pc_look("Values over points", "netherflow.k.sound.values", Kind::Seg(&["Shown", "When pointed", "Hidden"]), "Shown", "Each band's dB over its point."),
-    pc_look("Graph height", "netherflow.k.sound.height", Kind::Seg(&["Normal", "Tall"]), "Normal", ""),
+    Knob { when: CLASSIC, ..pc_look("Graph height", "netherflow.k.sound.height", Kind::Seg(&["Normal", "Tall"]), "Normal", "") },
     look("Built-in presets", "netherflow.k.sound.builtins", Kind::Ticks(&crate::eq::NAMES), crate::eq::ALL_SHOWN, "The app's presets in the Sound panel. Untick the ones you never use."),
-    pc_look("Sound page order", "netherflow.k.sound.order", Kind::Order(&crate::eq::PAGES), "Presets and bands | Headphones | Sound", "The Sound panel's pages. Press one to move it a place earlier."),
-    pc_look("Sound opens on", "netherflow.k.sound.opens", Kind::Seg(&["The one you left", "The first"]), "The one you left", "The first: the first in your page order."),
-    pc_look("Sound under a theme", "netherflow.k.sound.theme", Kind::Seg(&["The app's panel", "The theme's"]), "The app's panel", "With a theme on: the Sound panel in the app's look, or the theme's own."),
+    Knob { when: CLASSIC, ..pc_look("Sound page order", "netherflow.k.sound.order", Kind::Order(&crate::eq::PAGES), "Presets and bands | Headphones | Sound", "The Sound panel's pages. Press one to move it a place earlier.") },
+    Knob { when: CLASSIC, ..pc_look("Sound opens on", "netherflow.k.sound.opens", Kind::Seg(&["The one you left", "The first"]), "The one you left", "The first: the first in your page order.") },
+    Knob { when: CLASSIC, ..pc_look("Sound under a theme", "netherflow.k.sound.theme", Kind::Seg(&["The app's panel", "The theme's"]), "The app's panel", "With a theme on: the Sound panel in the app's look, or the theme's own.") },
 ];

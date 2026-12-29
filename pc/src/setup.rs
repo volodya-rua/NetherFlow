@@ -954,7 +954,7 @@ impl eframe::App for Setup {
         // the backdrop: one of the app's own (pick_bg), in Ember's colours; a frosted card on the right
         let card = Rect::from_min_max(pos2(s.min.x + 330., s.min.y + 28.), pos2(s.max.x - 28., s.max.y - 28.));
         let g = crate::gfx::Globals { c0: crate::ui::rgbf(BG), c1: crate::ui::rgbf(A), c2: crate::ui::rgbf(B), f: [1., 1., 1., 1.], ink: crate::ui::rgbf(0xf6ede4), time: t + 40., dither: 0.006, oct: 7., qf: 3., grain: 0.04, gy: -0.36, ppp, ..Default::default() };
-        let pane = crate::gfx::Pane { rect: px(card), prm: [22. * ppp, 1., 0., 2.], tint: { let c = crate::ui::rgbf(BG); [c[0], c[1], c[2], 0.55] } };
+        let pane = crate::gfx::Pane { rect: px(card), prm: [22. * ppp, 1., 0., 2.], tint: { let c = crate::ui::rgbf(BG); [c[0], c[1], c[2], 0.55] }, ..Default::default() };
         let p = ui.painter().clone();
         p.add(crate::gfx::Layer::new(Some(crate::gfx::Backdrop { scene: self.bg, globals: g, res: 1., max_px: f32::INFINITY, direct: false, draw: true, vis: None, pic: None, sharp: None, soft: None, pick: false, wait: false }), vec![pane]).callback(s));
         // (the whole window drags by its empty places)

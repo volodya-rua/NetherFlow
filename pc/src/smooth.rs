@@ -49,6 +49,7 @@ pub fn toast(a: f64, b: f64) -> f32 {
 // ---------- the regions ----------
 
 struct Out {
+    key: u64, // (what it showed: opened again as it closes, it comes back from where it is)
     shapes: Vec<ClippedShape>,
     dims: Vec<ClippedShape>, // (a dim under what went: faded by itself, never shrunk)
     pic: Option<Arc<Target>>,
@@ -59,6 +60,7 @@ struct Out {
     sp: Spring,          // (how open it still is: closing on the spring, from where it was)
     from: Option<Pos2>,  // (the press it opened from: it closes back into it)
     a: f32,              // (how much of it is seen now)
+    rows: f32,           // (its rows' clock as it began to go: one cut short as it came hadn't all of them in)
 }
 
 struct Run {
@@ -71,6 +73,8 @@ struct Run {
     sp: Spring,         // (how open what comes is: on the spring)
     from: Option<Pos2>, // (the press it grows from: none — from its middle)
     a0: f32,            // (how much of it was seen as it began: one turned back mid-way)
+    rows: f32,          // (… its rows' clock then, and how much of what's in it still was: Out's)
+    held: f32,
     grow: Option<(Rect, f32, bool)>, // (a page opened from a folder: the folder's place and corners — back: shrinking into it)
     began: f64, // (the time it began at, and how many frames it has been drawn in: the tests' log of how long each change took — took)
     frames: u32,
@@ -299,20 +303,28 @@ pub fn end(ui: &egui::Ui, name: &'static str, key: u64, from: ShapeIdx, look: Lo
         let prev = reg.run.take();
         let k = prev.as_ref().map_or(1., |r| r.seen);
         let went = reg.from;
-        if pop && key != 0 {
-            reg.from = tap; // (opened — or one in place of another — by a press: it grows out of it)
-        }
         let (dims, old) = if pop { split(std::mem::take(&mut reg.last), win) } else { (Vec::new(), std::mem::take(&mut reg.last)) };
-        // (a turn back mid-way: what goes keeps where what came had got to, and how fast; what comes back, where it went)
-        let turned = prev.as_ref().filter(|_| pop && was == 0).and_then(|r| r.out.as_ref());
-        let (sp, a0) = turned.map_or((Spring::at(0.), 0.), |o| (o.sp, o.a));
+        // (a turn back mid-way: what goes keeps where what came had got to, and how fast; what comes back, where it went, out
+        // of the place it was going into. Shut again isn't one: nothing comes back)
+        let turned = prev.as_ref().filter(|_| pop && key != 0).and_then(|r| r.out.as_ref()).filter(|o| o.key == key);
+        if pop && key != 0 {
+            reg.from = turned.map_or(tap, |o| o.from); // (opened — or one in place of another — by a press: it grows out of it)
+        }
+        let (sp, a0, rows, held) = turned.map_or((Spring::at(0.), 0., 0., 0.), |o| (o.sp, o.a, o.rows, o.held().0));
+        let turned = turned.is_some();
         let out_sp = prev.as_ref().filter(|_| pop).map_or(Spring::at(1.), |r| r.sp);
-        let out = (!blank(&old) || !dims.is_empty()).then(|| Out { at: middle(&old, win, ppp), rect: bounds(&old, win, ppp), shapes: old, dims, pic: None, gen: st.gen, k, sp: out_sp, from: went, a: k });
+        // (one still closing as another comes — a press on another's button closes the first as it goes down, opens the next as
+        // it's let go —, or as what came goes again: the one there's more of on the screen goes on closing. What's shut by a
+        // press beside it is still drawn on that frame, as nothing's: never seen, never what goes)
+        let under = prev.as_ref().filter(|r| pop && r.look == look && !turned).and_then(|r| r.out.as_ref()).map_or(0., |o| o.a * o.sp.x);
+        let more = under <= 0. || k * out_sp.x > under;
+        let out = (more && (!blank(&old) || !dims.is_empty())).then(|| Out { key: was, at: middle(&old, win, ppp), rect: bounds(&old, win, ppp), shapes: old, dims, pic: None, gen: st.gen, k, sp: out_sp, from: went, a: k, rows: prev.as_ref().map_or(9., |r| r.rows + r.t as f32) });
+        let out = out.or_else(|| prev.filter(|r| pop && r.look == look && !turned).and_then(|r| r.out));
         CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if folder.is_some() || st.opened.is_some_and(|o| o.0 == name) {
             st.opened = folder.filter(|g| !g.2).map(|g| (name, g.0, g.1));
         }
-        reg.run = Some(Run { start: frame, t: 0., back: look == Look::Home || back, look, out, seen: 0., sp, from: reg.from, a0, grow: folder, began: st.now, frames: 0 });
+        reg.run = Some(Run { start: frame, t: 0., back: look == Look::Home || back, look, out, seen: 0., sp, from: reg.from, a0, rows, held, grow: folder, began: st.now, frames: 0 });
     }
     let Some(run) = reg.run.as_mut() else {
         reg.last = shapes;
@@ -393,10 +405,17 @@ pub fn end(ui: &egui::Ui, name: &'static str, key: u64, from: ShapeIdx, look: Lo
             // (what's in it: row by row, top to bottom, the first with the drop — rows about 30 ms apart, a fifth of a
             // second from the first to the last at most —, each risen into place over it as the drop swells)
             let b = bounds(&body, win, ppp);
-            let mut inn = grow(run.sp.x, run.from, b, a, 0.);
+            let c = 1. - (1. - run.held) * (1. - motion::settle(run.t, ROW));
+            // (one that came back: its corners by its last row, as when it closes — Out::held)
+            let last = if run.rows > 0. { motion::settle(run.rows as f64 + run.t - later(b.0) as f64, ROW).min(c) } else { 0. };
+            let mut inn = grow(run.sp.x, run.from, b, a, last);
             if let Some(d) = inn.2.as_mut() {
-                d.wave = Some((run.t as f32, (b.0.height() / 44. * 0.03).min(0.2)));
-                (d.body, d.out) = (a * (1. - d.c(1.)), 48. * d.c(0.));
+                *d = d.filled((run.rows + run.t as f32, later(b.0)), c);
+                // (in place of another, frosted: at its left it has what stands on that one there, a cover's colour; at its
+                // right, clear of its scroll bar, nothing ever stands)
+                if run.out.is_some() && body.iter().any(|s| held(&s.shape)) {
+                    d.fill.x = b.0.right() - 2.5;
+                }
                 inn.0 = a * d.c(0.);
             }
             let rows_in = inn.2.is_none_or(|d| d.c(1.) >= 1.);
@@ -406,7 +425,13 @@ pub fn end(ui: &egui::Ui, name: &'static str, key: u64, from: ShapeIdx, look: Lo
                     o.a = ((o.sp.x - 0.02) / 0.3).clamp(0., 1.).min(o.a);
                     // (what's in it folds back with the sheet into the press, fading as it goes — seen till the sheet is
                     // about a third of its size, about .2 s —; the drop, shrinking, after: about 70 % of the opening)
-                    (grow(o.sp.x, o.from, o.rect, o.a, ((o.sp.x - 0.15) / 0.45).clamp(0., 1.)), o.sp.x > 0.01)
+                    let (c, last) = o.held();
+                    let mut g = grow(o.sp.x, o.from, o.rect, o.a, last);
+                    if let Some(d) = g.2.as_mut() {
+                        *d = d.filled((o.rows, later(o.rect.0)), c);
+                        g.0 = o.a * d.c(0.);
+                    }
+                    (g, o.sp.x > 0.01)
                 }
                 None => ((0., TSTransform::IDENTITY, None), false),
             };
@@ -439,12 +464,14 @@ pub fn end(ui: &egui::Ui, name: &'static str, key: u64, from: ShapeIdx, look: Lo
         faded(&mut d, a, TSTransform::IDENTITY);
         put.push(d.shape);
     }
-    // each drop's shadow, deepening as it lifts — the panel's own (in its picture) taking over as what's in it comes
+    // each drop's shadow, deepening as it lifts — the panel's own (in its picture) taking over as what's in it comes (a
+    // sheet of glass has a light one: its drop too, never a dark band round it as it comes)
+    let dark = if crate::themes::look::glass() { 48. } else { 120. };
     for d in [inn.2, out.2].into_iter().flatten() {
         let s = d.a * d.lift * (1. - d.c(1.));
         if s > 0.004 {
             let r = d.r.translate(vec2(0., 3. + 15. * d.lift));
-            put.push(Shape::Rect(egui::epaint::RectShape::filled(r, d.rad, Color32::from_black_alpha((120. * s) as u8)).with_blur_width(16. + 40. * d.lift)));
+            put.push(Shape::Rect(egui::epaint::RectShape::filled(r, d.rad, Color32::from_black_alpha((dark * s) as u8)).with_blur_width(16. + 40. * d.lift)));
         }
     }
     // what goes: drawn once into a picture on the change's first frame (in place of its own drawing that frame — the
@@ -465,7 +492,7 @@ pub fn end(ui: &egui::Ui, name: &'static str, key: u64, from: ShapeIdx, look: Lo
             }
         }
         if let (Some(t), true) = (&o.pic, seen_out > 0.002) {
-            put.push(shown(t, out.0, out.1, win, out.2, ppp));
+            put.push(shown(t.id, out.0, out.1, win, out.2, ppp));
             if run.grow.is_some_and(|g| g.2) {
                 over_in = put.pop(); // (back into a folder: what goes over what comes)
             }
@@ -479,7 +506,7 @@ pub fn end(ui: &egui::Ui, name: &'static str, key: u64, from: ShapeIdx, look: Lo
         match picture(ctx, body, size, None) {
             Some((cb, t)) => {
                 over.push(cb);
-                over.push(shown(&t, inn.0, tf, win, inn.2, ppp));
+                over.push(shown(t.id, inn.0, tf, win, inn.2, ppp));
                 drawn = true;
             }
             None => each = true,
@@ -595,7 +622,7 @@ fn a_dim(c: &ClippedShape, win: Rect) -> bool {
     !matches!(c.shape, Shape::Callback(_) | Shape::Noop) && c.shape.visual_bounding_rect().intersect(c.clip_rect).intersect(win).area() > 0.8 * win.area()
 }
 
-// (a drop: its shape on the screen (a rounded rect), where at rest its colour is taken from (one point of the picture),
+// (a drop: its shape on the screen (a rounded rect; `own`: the panel's own corners there), where at rest its colour is taken from (one point of the picture),
 // `a` of it seen, its body (that colour) `body` at most; what's in it is the picture itself, over it — seen `out` past
 // the drop's edge: its shadow —, coming in row by row down it, each row faded in and risen `rise` px into place: `wave`,
 // the seconds since its first row began and how much later its last does (none: all rows at once, `c` of the way);
@@ -605,6 +632,7 @@ fn a_dim(c: &ClippedShape, win: Rect) -> bool {
 struct Blob {
     r: Rect,
     rad: f32,
+    own: f32,
     fill: Pos2,
     a: f32,
     c: f32,
@@ -619,23 +647,48 @@ struct Blob {
 
 // (a page's picture as a drop: square, no body, all of it in, `a` of it seen)
 fn sheet(r: Rect, a: f32) -> Blob {
-    Blob { r, rad: 0., fill: r.center(), a, c: 1., wave: None, rise: 0., lift: 0., body: 0., out: 0., gone: false, shade: 1. }
+    Blob { r, rad: 0., own: 0., fill: r.center(), a, c: 1., wave: None, rise: 0., lift: 0., body: 0., out: 0., gone: false, shade: 1. }
 }
 
 /// A row's own coming in: a critically damped spring's response, in seconds (what's in a panel, one row after another).
 const ROW: f32 = 0.3;
 
+/// How far past a panel's edge its shadow goes at most, in points: a box's 40 down and half its blur of 120 (pages.rs), a
+/// frosted pane's room (post.wgsl), a sheet of glass's (glass.wgsl). A drop is seen that far out all the way: cut nearer —
+/// 48, once — a panel had a dark box round it till it had opened (the user's word, 30 Dec).
+const REACH: f32 = 120.;
+
 impl Blob {
-    // (how much of what's in it is in, `f` of the way down it)
+    // (how much of what's in it is in, `f` of the way down it: as its row's clock has it, `c` at most)
     fn c(&self, f: f32) -> f32 {
-        self.wave.map_or(self.c, |(t, later)| motion::settle((t - later * f.clamp(0., 1.)) as f64, ROW))
+        self.wave.map_or(1., |(t, later)| motion::settle((t - later * f.clamp(0., 1.)) as f64, ROW)).min(self.c)
     }
+
+    // (a drop with its rows by `wave`, `c` of each in at most; its body where the last isn't)
+    fn filled(mut self, wave: (f32, f32), c: f32) -> Self {
+        (self.wave, self.c) = (Some(wave), c);
+        self.body = self.a * (1. - self.c(1.));
+        self
+    }
+}
+
+impl Out {
+    // (how much of what's in it is still in as it closes; and of its last row)
+    fn held(&self) -> (f32, f32) {
+        let c = ((self.sp.x - 0.15) / 0.45).clamp(0., 1.);
+        (c, motion::settle((self.rows - later(self.rect.0)) as f64, ROW).min(c))
+    }
+}
+
+// (how much later a panel's last row comes in than its first)
+fn later(r: Rect) -> f32 {
+    (r.height() / 44. * 0.03).min(0.2)
 }
 
 // (what opens, `p` of the way open, at rest in `rect` with its corners' radius, `a` of it seen and `c` of what's in it:
 // from a press, a drop a fifth of its size there, round, swelling to it as its corners relax — never squarer than its
 // own —, what's in it rising in over it, its shadow with it; from nothing pressed, the same from 92 % about its middle,
-// its own corners all the way)
+// its own corners all the way; as it closes, rounder as what's in it goes)
 fn grow(p: f32, from: Option<Pos2>, (rect, own): (Rect, f32), a: f32, c: f32) -> (f32, TSTransform, Option<Blob>) {
     let (at, k) = match from {
         Some(at) => (at, 1. - 0.8 * (1. - p)),
@@ -643,10 +696,11 @@ fn grow(p: f32, from: Option<Pos2>, (rect, own): (Rect, f32), a: f32, c: f32) ->
     };
     let tf = about(at, k); // (exactly 1 at rest)
     let r = tf.mul_rect(rect);
-    let round = if from.is_some() { (1. - p).clamp(0., 1.).powf(1.5) * r.width().min(r.height()) / 2. } else { 0. };
-    let rad = round.max(own * k);
+    let round = if from.is_some() { (1. - p).clamp(0., 1.).powf(1.5) * (1. - c) * r.width().min(r.height()) / 2. } else { 0. };
+    let own = own * k;
+    let rad = round.max(own);
     let fill = Pos2::new(rect.left() + 4., rect.center().y); // (its edge, half way down: the panel's own ground)
-    (a * c, tf, Some(Blob { r, rad, fill, a, c, wave: None, rise: 10., lift: p.clamp(0., 1.), body: a * (1. - c), out: 48. * c, gone: false, shade: 1. }))
+    (a * c, tf, Some(Blob { r, rad, own, fill, a, c, wave: None, rise: 10., lift: p.clamp(0., 1.), body: a * (1. - c), out: REACH, gone: false, shade: 1. }))
 }
 
 // (how much of a pose is seen: what's in it, or its drop)
@@ -680,31 +734,58 @@ pub(crate) fn faded(s: &mut ClippedShape, o: f32, tf: TSTransform) {
 
 // (a picture shown: the whole window's, faded, moved — or a drop: its body one colour of the picture, then the
 // picture in its shape, each point of it from where it is at rest; the edge feathered a pixel)
-fn shown(t: &Target, o: f32, tf: TSTransform, win: Rect, blob: Option<Blob>, ppp: f32) -> Shape {
+fn shown(id: TextureId, o: f32, tf: TSTransform, win: Rect, blob: Option<Blob>, ppp: f32) -> Shape {
     let col = |o: f32| {
         let v = (o.clamp(0., 1.) * 255.).round() as u8;
         Color32::from_rgba_premultiplied(v, v, v, v)
     };
-    let mut m = Mesh::with_texture(t.id);
+    let mut m = Mesh::with_texture(id);
     let Some(d) = blob else {
         m.add_rect_with_uv(tf.mul_rect(win), Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)), col(o));
         return Shape::mesh(m);
     };
     let on = |q: Pos2| Pos2::new((q.x - win.min.x) / win.width(), (q.y - win.min.y) / win.height());
     let inv = tf.inverse();
+    // (where the picture itself is, the window's own edge moved with it: past it there's only its last row or column, again and
+    // again — under a panel by the window's foot, a dark band as it came. What's seen past a drop's edge ends there, faded
+    // out: the nearer to the window's own edge the less, and at rest not at all)
+    let pic = tf.mul_rect(win);
+    let gap = [pic.left() - win.left(), pic.top() - win.top(), win.right() - pic.right(), win.bottom() - pic.bottom()];
+    let fade = |at: f32, long: f32| if long > 0. { (at / long).clamp(0., 1.) } else { 1. };
+    // (a page's whole picture, come inside the window's edges — it rises in, or comes from a little smaller —: its straight edges
+    // the same, over twice as far as they've come)
+    let page = d.rad <= 0. && d.r == pic;
+    let rise = if page && !d.gone { d.rise * (1. - d.c(0.)) } else { 0. };
+    // (a drop rounder than its panel: the picture in the drop's own shape alone — the panel's corners, and the shade round
+    // them, stood out past it like a box. `q`: how much is seen past it)
+    let q = if d.out > 0. { (1. - (d.rad - d.own) / 12.).clamp(0., 1.) } else { 0. };
     // (its body — one colour of the picture —, then what's in it, the picture itself: row by row down its rounded shape,
     // each row as far in as the wave has brought it — what goes: as far gone —, under its place by what it still has to
     // rise (a rounded drop's, within its shape; a page's, moved down itself: nothing from past its picture's edge); the
     // round sides feathered; how much is seen is the drop's own, `o` its first row's)
-    for (body, by) in [(true, 0.), (false, d.out)] {
-        if (if body { d.body } else { o }) <= 0. {
+    for (body, by, part) in [(true, 0., 1.), (false, d.out, q), (false, 0., 1. - q)] {
+        if (if body { d.body } else { o }) * part <= 0. {
             continue;
         }
-        let r = d.r.expand(by);
-        let rad = (d.rad + by).clamp(0., r.width().min(r.height()) / 2.);
+        let r = if by > 0. { d.r.expand(by).intersect(pic) } else { d.r };
+        if !r.is_positive() {
+            continue; // (the window made smaller under a panel that closes: its place lies past the window's new edge)
+        }
+        let near = [d.r.left() - r.left(), d.r.top() - r.top(), r.right() - d.r.right(), r.bottom() - d.r.bottom()];
+        let [fl, ft, fr, fb]: [f32; 4] = std::array::from_fn(|i| match page {
+            true => (2. * (gap[i] + if i == 1 { rise } else { 0. })).max(0.),
+            false if near[i] < by - 0.1 => near[i].min(2. * gap[i]).min(4. * (by - near[i])).max(0.), // (from nothing on, as its end comes in sight)
+            false => 0.,
+        });
+        let rad = (d.rad + near.into_iter().fold(by, f32::min).max(0.)).clamp(0., r.width().min(r.height()) / 2.);
         let fe = if rad > 0. { 0.5 / ppp } else { 0. };
+        let mut ys = rows(r, rad);
+        if ft + fb > 0. {
+            ys.extend([r.top() + ft, r.bottom() - fb]);
+            ys.sort_by(f32::total_cmp);
+        }
         let base = m.vertices.len() as u32;
-        for (n, y) in rows(r, rad).into_iter().enumerate() {
+        for (n, y) in ys.into_iter().enumerate() {
             let dy = (r.top() + rad - y).max(y - (r.bottom() - rad)).max(0.);
             let inset = rad - (rad * rad - dy * dy).max(0.).sqrt();
             let c = d.c((y - d.r.top()) / d.r.height());
@@ -713,10 +794,13 @@ fn shown(t: &Target, o: f32, tf: TSTransform, win: Rect, blob: Option<Blob>, ppp
                 (false, true) => (d.a * (1. - c * c), 0.),
                 (false, false) => (d.a * c, d.rise * (1. - c)),
             };
-            let v = (a.clamp(0., 1.) * 255.).round();
+            // (both the parts of it, one over the other in the drop: as much of it there as with one)
+            let a = if body || by > 0. { a * part } else { a * part / (1. - a * q).max(1e-3) };
+            let v = (a.clamp(0., 1.) * fade(y - r.top(), ft) * fade(r.bottom() - y, fb) * 255.).round();
             let cc = Color32::from_rgba_premultiplied((v * d.shade) as u8, (v * d.shade) as u8, (v * d.shade) as u8, v as u8);
             let (down, under) = if rad > 0. { (0., lift) } else { (lift, 0.) };
-            for (x, cc) in [(r.left() + inset - fe, Color32::TRANSPARENT), (r.left() + inset + fe, cc), (r.right() - inset - fe, cc), (r.right() - inset + fe, Color32::TRANSPARENT)] {
+            let (x0, x1) = ((r.left() + inset + fe.max(fl)).min(r.center().x), (r.right() - inset - fe.max(fr)).max(r.center().x));
+            for (x, cc) in [(r.left() + inset - fe, Color32::TRANSPARENT), (x0, cc), (x1, cc), (r.right() - inset + fe, Color32::TRANSPARENT)] {
                 let p = Pos2::new(x, y);
                 let uv = if body { on(d.fill) } else { on(inv.mul_pos(p) - vec2(0., under)) };
                 m.vertices.push(Vertex { pos: p + vec2(0., down), uv, color: cc });
@@ -1310,21 +1394,98 @@ mod tests {
             let p = k as f32 / 40. * 1.03;
             let b = grow(p, at, (rect, 18.), 1., 0.5).2.unwrap();
             assert!(b.rad >= 18. * (1. - 0.8 * (1. - p)) - 1e-3, "{p}: {}", b.rad);
+            assert_eq!(b.out, REACH, "{p}: its shadow, whole");
+        }
+        // (the room each kind of pane has for its shadow, 70 px out at most: never more than is seen)
+        for w in [include_str!("wgsl/glass.wgsl"), include_str!("wgsl/post.wgsl")] {
+            let room: f32 = w.split("let m = select(").nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
+            assert!((70. ..=REACH).contains(&room), "{room}");
         }
         let (c1, tf1, b1) = grow(1., at, (rect, 18.), 1., 1.);
         let b1 = b1.unwrap();
         assert_eq!((c1, tf1, b1.body, b1.rad, b1.r), (1., TSTransform::IDENTITY, 0., 18., rect));
-        assert!(b1.out >= 40.); // (its shadow, 40 px out at most: whole)
         assert_eq!(grow(1., None, (rect, 18.), 1., 1.).1, TSTransform::IDENTITY);
         // what's in it: row by row, the top first, every row exactly in at the end
-        let mut d = grow(1., None, (rect, 18.), 1., 0.).2.unwrap();
-        d.wave = Some((0.25, 0.2));
+        let mut d = grow(1., None, (rect, 18.), 1., 0.).2.unwrap().filled((0.25, 0.2), 1.);
         assert!(d.c(0.) > d.c(0.5) && d.c(0.5) > d.c(1.) && d.c(1.) > 0., "{} {} {}", d.c(0.), d.c(0.5), d.c(1.));
         d.wave = Some((1.2, 0.3));
         assert_eq!((d.c(0.), d.c(1.)), (1., 1.));
         // its rows: top to bottom, round its corners close together, never more than 8 px apart
         let ys = rows(rect, 18.);
         assert!(ys.windows(2).all(|w| w[1] > w[0] && w[1] - w[0] <= 8.01) && (ys[0] - rect.top()).abs() < 1e-3 && (ys[ys.len() - 1] - rect.bottom()).abs() < 1e-3, "{ys:?}");
+    }
+
+    #[test]
+    fn a_drop_ends_where_its_picture_does() {
+        // (a panel 16 px from the window's foot and side, opened by a press far from it)
+        let win = Rect::from_min_size(Pos2::ZERO, vec2(1000., 700.));
+        let panel = (Rect::from_min_max(Pos2::new(600., 60.), Pos2::new(984., 684.)), 18.);
+        for k in 0..=50 {
+            let p = k as f32 / 50.;
+            let (o, tf, d) = grow(p, Some(Pos2::new(300., 30.)), panel, 1., 1.);
+            let Shape::Mesh(m) = shown(TextureId::default(), o, tf, win, d, 1.) else { unreachable!() };
+            // nothing seen from past the picture; at its foot nothing seen, till it's at rest: then all of it is
+            assert!(m.vertices.iter().all(|v| v.color.a() == 0 || [v.uv.x, v.uv.y].iter().all(|t| (-1e-4..=1.0001).contains(t))), "{p}");
+            let foot = m.vertices.iter().filter(|v| v.uv.y > 0.99999).map(|v| v.color.a()).max();
+            assert_eq!(foot, Some(if k < 50 { 0 } else { 255 }), "{p}");
+            // … and the panel itself is whole all the way, round as it is
+            let d = d.unwrap();
+            let own = d.r.shrink(d.rad);
+            assert!(m.vertices.iter().filter(|v| v.pos.distance(own.clamp(v.pos)) < d.rad - 1.).all(|v| v.color.a() == 255), "{p}");
+        }
+    }
+
+    // a window made smaller under a panel that still closes (Restore pressed with a panel open: that press closes it too): the
+    // panel's place lies past the window's new edge, and nothing of it is left to draw there — it stopped the app
+    #[test]
+    fn a_window_made_smaller_under_a_closing_panel() {
+        let panel = (Rect::from_min_max(Pos2::new(1444., 76.), Pos2::new(1864., 972.)), 18.);
+        for win in [[1280., 800.], [960., 600.], [1700., 70.], [1., 1.]].map(|s| Rect::from_min_size(Pos2::ZERO, s.into())) {
+            for from in [None, Some(Pos2::new(1800., 982.)), Some(Pos2::new(1760., 40.))] {
+                for k in 0..=60 {
+                    let p = 1. - k as f32 / 60.;
+                    let (o, tf, d) = grow(p, from, panel, 1., ((p - 0.15) / 0.45_f32).clamp(0., 1.));
+                    let Shape::Mesh(m) = shown(TextureId::default(), o, tf, win, d, 1.) else { unreachable!() };
+                    assert!(m.vertices.iter().all(|v| v.pos.x.is_finite() && v.pos.y.is_finite()), "{p}");
+                }
+            }
+        }
+    }
+
+    // a panel closing into the press: once its drop is rounder than its own corners, nothing of its picture is seen past the drop
+    // (its square corners stood round it like a box: the user's word, 30 Dec) — and at first it's as it was at rest
+    #[test]
+    fn a_closing_panels_corners_stay_in_its_drop() {
+        let win = Rect::from_min_size(Pos2::ZERO, vec2(1568., 1032.));
+        let panel = (Rect::from_min_max(Pos2::new(1132., 64.), Pos2::new(1512., 700.)), 18.);
+        for k in 0..=60 {
+            let p = 1. - k as f32 / 60.;
+            let c = ((p - 0.15) / 0.45_f32).clamp(0., 1.);
+            let (o, tf, d) = grow(p, Some(Pos2::new(1243., 964.)), panel, 1., c);
+            let Shape::Mesh(m) = shown(TextureId::default(), o, tf, win, d, 1.) else { unreachable!() };
+            let d = d.unwrap();
+            assert!(c < 1. || d.rad == d.own, "{p}: its own corners while it's whole");
+            let own = d.r.shrink(d.rad);
+            let past = m.vertices.iter().filter(|v| v.pos.distance(own.clamp(v.pos)) > d.rad + 1.).map(|v| v.color.a()).max().unwrap_or(0);
+            let room = d.rad - d.own; // (how much rounder it is: its panel's corners reach .41 of that past it)
+            assert!(if room >= 12. { past == 0 } else { c < 0.5 || past > 0 || room > 0. }, "{p}: {past} seen past a drop {room} rounder");
+        }
+    }
+
+    // a page rising in, or coming back from a little smaller: no straight edge of its picture in the window; at rest whole
+    #[test]
+    fn a_pages_edges_fade_where_they_come_in() {
+        let win = Rect::from_min_size(Pos2::ZERO, vec2(1568., 1032.));
+        for (s, t) in [(1.01, 0.05), (0.98, 0.1), (0.97, 0.), (1., 0.2)] {
+            let tf = about(win.center(), s);
+            let d = Blob { wave: Some((t, 0.08)), rise: 28., ..sheet(tf.mul_rect(win), 1.) };
+            let Shape::Mesh(m) = shown(TextureId::default(), 1., tf, win, Some(d), 1.) else { unreachable!() };
+            // (each point where its picture ends, inside the window: not seen)
+            let ends = |v: &Vertex| (v.uv.x < 1e-4 && v.pos.x > 0.6) || (v.uv.y < 1e-4 && v.pos.y > 0.6) || (v.uv.x > 0.9999 && v.pos.x < win.right() - 0.6) || (v.uv.y > 0.9999 && v.pos.y < win.bottom() - 0.6);
+            assert!(m.vertices.iter().filter(|v| ends(v)).all(|v| v.color.a() == 0), "{s} {t}");
+        }
+        let Shape::Mesh(m) = shown(TextureId::default(), 1., TSTransform::IDENTITY, win, Some(Blob { wave: Some((2., 0.08)), rise: 28., ..sheet(win, 1.) }), 1.) else { unreachable!() };
+        assert!(m.vertices.iter().filter(|v| win.shrink(-0.1).contains(v.pos)).all(|v| v.color.a() == 255 || v.pos.x <= 0. || v.pos.x >= win.right()));
     }
 
     // a panel's bounds (its drop, and where the drop takes its colour): the panel itself, not its blurred shadow under it
@@ -1417,6 +1578,90 @@ mod tests {
         };
         assert_eq!(over(1. / 60.), None);
         assert!(over(1. / 60.).is_some_and(|a| a > 0 && a < 255));
+        // a panel opened by a press: each frame's drop shadows (their rects and corners) and how much of what's in it is seen
+        fn shades(s: &Shape, l: &mut Vec<(Rect, f32)>) {
+            match s {
+                Shape::Vec(v) => v.iter().for_each(|s| shades(s, l)),
+                Shape::Rect(r) if r.blur_width > 0. => l.push((r.rect, r.corner_radius.average())),
+                _ => {}
+            }
+        }
+        let win = Rect::from_min_size(Pos2::ZERO, vec2(1568., 1032.));
+        let by = Pos2::new(1240., 960.);
+        let mut one = |key: u64, drawn: bool, press: Option<Pos2>| -> (Vec<(Rect, f32)>, u8) {
+            now += 1. / 60.;
+            frame(now, None, 0.);
+            let (mut l, mut a) = (Vec::new(), 0);
+            let button = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let events = press.map_or(Vec::new(), |at| vec![egui::Event::PointerMoved(at), button(at, true), button(at, false)]);
+            let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(win), events, ..Default::default() }, |ui| {
+                let from = mark(ui);
+                if drawn {
+                    ui.painter().rect_filled(Rect::from_min_size(Pos2::new(1100., 400.), vec2(380., 500.)), 14., Color32::WHITE);
+                }
+                end(ui, "test-panel", key, from, Look::Pop);
+                ui.ctx().graphics(|g| g.get(ui.layer_id()).into_iter().flat_map(|g| g.all_entries().skip(from.0)).for_each(|c| {
+                    shades(&c.shape, &mut l);
+                    a = a.max(if let Shape::Rect(r) = &c.shape { r.fill.a() } else { 0 });
+                }));
+            });
+            (l, a)
+        };
+        let mut panel = |key: u64, press: bool| one(key, key != 0, press.then_some(by));
+        let _ = (panel(0, false), panel(0, false), panel(1, true));
+        // shut again as it still swells: its corners go on from where they were, never a jump
+        let mut last = (0..6).map(|_| panel(1, false)).last().unwrap().0[0].1;
+        assert!(last > 25., "{last}: round yet");
+        for k in 0..6 {
+            let l = panel(0, k == 0).0;
+            assert_eq!(l.len(), 1, "{k}");
+            assert!((l[0].1 - last).abs() < 9., "{k}: {last} to {}", l[0].1);
+            last = l[0].1;
+        }
+        // opened again as it closes: what was in it still is
+        let _ = ((0..80).map(|_| panel(0, false)).last(), panel(1, true), (0..80).map(|_| panel(1, false)).last());
+        assert_eq!(panel(1, false), (Vec::new(), 255));
+        let _ = (panel(0, true), panel(0, false), panel(0, false));
+        assert!(panel(1, true).1 > 200);
+        assert!((0..10).all(|_| panel(1, false).1 > 200));
+        // another's button pressed, and shut at once, as this one still closes: no shade of a panel that isn't there
+        let _ = ((0..80).map(|_| panel(1, false)).last(), panel(0, true), panel(0, false), panel(2, true), panel(2, false), panel(2, false));
+        let mut wide = 0f32;
+        for k in 0..30 {
+            let l = panel(0, k == 0).0;
+            assert!(l.iter().all(|s| s.0.width() < 400.), "{k}: {l:?}");
+            wide = l.iter().fold(wide, |w, s| w.max(s.0.width()));
+        }
+        assert!(wide > 200., "{wide}: the first one, still nearly whole, goes on closing — not the other's small drop");
+        // shut by a press beside it — still drawn on that frame —, the one before it still closing: unseen from then on
+        let rest = |one: &mut dyn FnMut(u64, bool, Option<Pos2>) -> (Vec<(Rect, f32)>, u8), key: u64| { (0..80).for_each(|_| _ = one(key, key != 0, None)) };
+        rest(&mut one, 1);
+        let _ = (one(0, true, Some(by)), one(0, false, None), one(2, true, Some(by)), one(2, true, None), one(2, true, None));
+        let mut l = vec![one(0, true, Some(by))];
+        l.extend((0..30).map(|_| one(0, false, None)));
+        assert!(l.iter().all(|x| x.1 == 0 && x.0.iter().all(|s| s.0.width() < 400.)), "{l:?}");
+        // shut the same way, what's drawn called something else on that frame (a song's options): it closes as a drop all the same
+        rest(&mut one, 1);
+        let _ = one(3, true, Some(by));
+        assert!((0..25).filter(|_| !one(0, false, None).0.is_empty()).count() > 4);
+        // a press let go on another's button in the very frame it went down: the first closes under the one that opens
+        rest(&mut one, 1);
+        let _ = one(0, true, Some(by));
+        assert!((0..25).any(|_| one(2, true, None).0.len() == 2));
+        // opened again from somewhere else as it closes: from where it is, never a hop; and shut once more: its corners go on
+        rest(&mut one, 0);
+        let _ = one(1, true, Some(by));
+        rest(&mut one, 1);
+        let _ = one(0, false, Some(by));
+        let was = (0..12).map(|_| one(0, false, None)).last().unwrap().0[0].0;
+        let is = one(1, true, Some(Pos2::new(200., 40.))).0[0].0;
+        assert!((was.center() - is.center()).length() < 30. && (was.width() - is.width()).abs() < 40., "{was:?} {is:?}");
+        let mut last = (0..4).map(|_| one(1, true, None)).last().unwrap().0[0].1; // (its last rows not in yet)
+        for k in 0..6 {
+            let l = one(0, false, (k == 0).then_some(by)).0;
+            assert!((l[0].1 - last).abs() < 9., "{k}: {last} to {}", l[0].1);
+            last = l[0].1;
+        }
     }
 
     // a change takes its time, not its frames: quick frames step a thirtieth at most (one slow one doesn't jump the motion),

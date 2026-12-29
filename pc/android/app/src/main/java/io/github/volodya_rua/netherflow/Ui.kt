@@ -25,17 +25,21 @@ import org.json.JSONObject
     val from: Float, val to: Float, val step: Float, val unit: String, val num: Float, val at: Int, val move: String, val items: List<Item>, val n: Int, val bits: String, val small: Boolean, val note: String)
 
 @Immutable data class Page(
-    val key: String, val tab: String, val back: Boolean, val t: String, val s: String, val kind: String, val full: Boolean, val deep: Boolean, val box: Boolean, val art: String, val blocks: List<Block>, val must: Boolean, val by: Boolean, val bar: Boolean, val find: String, val tabs: Boolean, val at: String)
+    val key: String, val tab: String, val back: Boolean, val t: String, val s: String, val kind: String, val full: Boolean, val deep: Boolean, val box: Boolean, val art: String, val blocks: List<Block>, val must: Boolean, val by: Boolean, val bar: Boolean, val find: String, val tabs: Boolean, val at: String,
+    val ways: List<Item>, val word: String, val line: String) // (on a page's field: what Settings can be; the word on it, and the line under that — Spread.kt)
+
+/** Where what plays comes from — in words, and shorter —, its sound's kind and number, on this device or not, nothing of the recording left out; `on`: this song's, not the last one's, its room kept (plays.rs). */
+@Immutable data class Tag(val src: String, val short: String, val kind: String, val num: String, val here: Boolean, val full: Boolean, val on: Boolean)
 
 @Immutable data class Now(
     val id: String, val t: String, val a: String, val al: String, val art: String, val playing: Boolean, val dur: Float, val wait: Boolean, val say: String, val liked: Boolean, val off: Boolean,
-    val shuffle: Boolean, val repeat: String, val next: Boolean, val from: String, val view: String, val sing: Boolean, val talk: Boolean, val menu: String, val carry: Boolean, val artist: String, val sync: Float, val jump: Int, val hide: Int, val hold: Boolean) {
+    val shuffle: Boolean, val repeat: String, val next: Boolean, val from: String, val view: String, val sing: Boolean, val talk: Boolean, val menu: String, val carry: Boolean, val artist: String, val sync: Float, val jump: Int, val hide: Int, val hold: Boolean, val tag: Tag?) {
     /** What the play button says: Pause too while a song waits to be tried again, and would start by itself. */
     val pause get() = playing || hold
 }
 
 /** `c`: Customize's choices these screens draw, by their keys (phone.rs's look, knobs.rs's knob_look): read once, as the look comes. */
-@Immutable data class Look(val bg: Int = 0x0b0b10, val a: Int = 0xffffff, val b: Int = 0x8a8aff, val ink: Int = 0xffffff, val name: String = "", val motion: Boolean = true, val mood: String = "", val app: String = "NetherFlow", val skin: String = "", val badge: String = "", val mk: Float = 1f, val faces: List<String> = emptyList(), val mic: Boolean = false, val size: Float = 1f, val side: Boolean = false, val plate: Boolean = false, val ruler: Boolean = true, val frosted: Boolean = false, val bar: Boolean = false, val old: Boolean = false, val c: Map<String, String> = emptyMap())
+@Immutable data class Look(val bg: Int = 0x0b0b10, val a: Int = 0xffffff, val b: Int = 0x8a8aff, val ink: Int = 0xffffff, val name: String = "", val motion: Boolean = true, val mood: String = "", val app: String = "NetherFlow", val skin: String = "", val badge: String = "", val mk: Float = 1f, val faces: List<String> = emptyList(), val mic: Boolean = false, val size: Float = 1f, val side: Boolean = false, val plate: Boolean = false, val ruler: Boolean = true, val frosted: Boolean = false, val bar: Boolean = false, val old: Boolean = false, val isle: Boolean = false, val twice: Boolean = false, val glass: Int = 0, val c: Map<String, String> = emptyMap())
 @Immutable data class Toast(val t: String, val n: String)
 
 private fun JSONObject.s(k: String) = if (isNull(k)) "" else optString(k)
@@ -57,7 +61,8 @@ private fun block(o: JSONObject) = Block(
 fun made(page: String) = page(JSONObject(page))
 private fun page(o: JSONObject) = Page(
     o.s("key"), o.s("tab"), o.optBoolean("back"), o.s("t"), o.s("s"), o.s("kind"), o.optBoolean("full"), o.optBoolean("deep"), o.optBoolean("box"), o.s("art"),
-    o.optJSONArray("blocks").map { a, i -> block(a.getJSONObject(i)) }, o.optBoolean("must"), o.optBoolean("by"), o.optBoolean("bar"), o.s("find"), o.optBoolean("tabs"), o.s("at"))
+    o.optJSONArray("blocks").map { a, i -> block(a.getJSONObject(i)) }, o.optBoolean("must"), o.optBoolean("by"), o.optBoolean("bar"), o.s("find"), o.optBoolean("tabs"), o.s("at"),
+    o.optJSONArray("ways").items(), o.s("word"), o.s("line"))
 
 object Ui {
     var look by mutableStateOf(Look())
@@ -73,6 +78,7 @@ object Ui {
     val marks = mutableStateMapOf<String, String>() // (whether songs have lyrics, by their ids: synced, plain, none)
     var asked by mutableIntStateOf(0) // (the player asked up)
     var low by mutableIntStateOf(0) // (… and down: a page a link opened with the app, or shared to it, shows)
+    var covers by mutableIntStateOf(0) // (the covers that didn't come asked for once more: Images.again)
     var drawn by mutableStateOf(false) // (the first picture behind the screens is there)
     var intro by mutableStateOf(true)
     /** How much larger the head and the song's controls come: Interface size, as far as all of their buttons still fit. */
@@ -92,6 +98,9 @@ object Ui {
     /** The whole number shown for a strength (0 only for silence). */
     fun shown(v: Float) = if (v <= 0f) 0f else Math.round(num(v)).coerceAtLeast(1).toFloat()
     var full by mutableStateOf(false) // (the whole screen: the phone's own bars away)
+    var bars by mutableStateOf<Pair<Any, Boolean>?>(null) // (the phone's clock and battery over a page's own colour: dark, or light; whose — Spread.kt)
+    var whole by mutableStateOf<Boolean?>(null) // (that colour over the whole screen, the phone's buttons on it too: dark, or light)
+    var small by mutableStateOf(false) // (a window with no room for a magazine's page, beside another app: the cards)
     var finger = Offset.Unspecified // (where the last finger came down: a panel opens from there)
     private var at = 0f to 0L // (the song's place, and when it was there)
 
@@ -120,12 +129,13 @@ object Ui {
     fun take(kind: String, data: String) {
         val o = if (data == "null") null else try { JSONObject(data) } catch (e: Exception) { android.util.Log.w("NetherFlow", "$kind: $e"); return }
         when (kind) {
-            "theme" -> o?.let { val l = Look(it.optInt("bg"), it.optInt("a"), it.optInt("b"), it.optInt("ink"), it.s("name"), it.optBoolean("motion", true), it.s("mood"), it.s("app"), it.s("skin"), it.s("badge"), it.f("mk"), it.optJSONArray("faces")?.let { l -> List(l.length()) { i -> l.optString(i) } } ?: emptyList(), it.optBoolean("mic"), it.optDouble("size", 1.0).toFloat(), it.optBoolean("side"), it.optBoolean("plate"), it.optBoolean("ruler", true), it.optBoolean("frosted"), it.optBoolean("bar"), it.optBoolean("old"), it.optJSONObject("c")?.let { m -> m.keys().asSequence().associateWith { k -> m.optString(k) } } ?: emptyMap()); Core.main.post { look = l } }
+            "theme" -> o?.let { val l = Look(it.optInt("bg"), it.optInt("a"), it.optInt("b"), it.optInt("ink"), it.s("name"), it.optBoolean("motion", true), it.s("mood"), it.s("app"), it.s("skin"), it.s("badge"), it.f("mk"), it.optJSONArray("faces")?.let { l -> List(l.length()) { i -> l.optString(i) } } ?: emptyList(), it.optBoolean("mic"), it.optDouble("size", 1.0).toFloat(), it.optBoolean("side"), it.optBoolean("plate"), it.optBoolean("ruler", true), it.optBoolean("frosted"), it.optBoolean("bar"), it.optBoolean("old"), it.optBoolean("isle"), it.optBoolean("twice"), it.optInt("glass"), it.optJSONObject("c")?.let { m -> m.keys().asSequence().associateWith { k -> m.optString(k) } } ?: emptyMap()); Core.main.post { look = l } }
             "now" -> {
                 val when_ = SystemClock.elapsedRealtime()
                 val n = o?.takeIf { it.has("id") }?.let {
                     Now(it.s("id"), it.s("t"), it.s("a"), it.s("al"), it.s("art"), it.optBoolean("playing"), it.f("dur"), it.optBoolean("wait"), it.s("say"), it.optBoolean("liked"), it.optBoolean("off"),
-                        it.optBoolean("shuffle"), it.s("repeat"), it.optBoolean("next"), it.s("from"), it.s("view"), it.optBoolean("sing"), it.optBoolean("talk"), it.s("menu"), it.optBoolean("carry"), it.s("artist"), it.f("sync"), it.optInt("jump", 10), it.optInt("hide"), it.optBoolean("hold"))
+                        it.optBoolean("shuffle"), it.s("repeat"), it.optBoolean("next"), it.s("from"), it.s("view"), it.optBoolean("sing"), it.optBoolean("talk"), it.s("menu"), it.optBoolean("carry"), it.s("artist"), it.f("sync"), it.optInt("jump", 10), it.optInt("hide"), it.optBoolean("hold"),
+                        it.optJSONArray("tag")?.let { a -> Tag(a.optString(0), a.optString(1), a.optString(2), a.optString(3), a.optBoolean(4), a.optBoolean(5), a.optBoolean(6)) })
                 }
                 val p = o?.f("at") ?: 0f
                 val v = o?.takeIf { it.has("vol") }?.f("vol")

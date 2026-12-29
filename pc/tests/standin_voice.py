@@ -3,7 +3,8 @@
 # come from (Moonshine Tiny, Standard, and Base, Sharper; Whisper base.en, Lyrics timing), a part at a time as the app asks. Each is the real file where
 # one is on this computer already (NETHERFLOW_VOICE_FILES: its tiny/ and base/ folders, laid out as on Hugging Face —
 # nothing is ever downloaded for a test), or else noughts of its size; "fakevoice" (--net <stand-in>/fakevoice) always
-# serves noughts: a pack that isn't what it should be, which the app must refuse.
+# serves noughts: a pack that isn't what it should be, which the app must refuse. "shakyvoice": the real files over a
+# connection that breaks — now and then it hangs up with half of a part sent, with nothing said, or says it's busy.
 import os
 
 SIZES = {
@@ -14,6 +15,7 @@ SIZES = {
 }
 HERE = os.environ.get("NETHERFLOW_VOICE_FILES") or os.path.join(os.path.expanduser("~"), "netherflow-test-files", "voice")
 KEPT = {}
+ASKED = []
 
 
 def data(sub, name, size, fake):
@@ -26,8 +28,8 @@ def data(sub, name, size, fake):
 
 
 def route(h, me, host, path, q, sent, body):
-    fake = host == "fakevoice"
-    if fake:
+    fake, shaky = host == "fakevoice", host == "shakyvoice"
+    if fake or shaky:
         host, _, rest = path.lstrip("/").partition("/")
         path = "/" + rest
     base = next((k for k in SIZES if path.startswith(k)), None)
@@ -40,6 +42,24 @@ def route(h, me, host, path, q, sent, body):
         return True
     b = data(sub, name, sizes[name], fake)
     rng = h.headers.get("Range", "")
+    if shaky:
+        ASKED.append(rng)
+        n = len(ASKED) % 4 if len(ASKED) <= 8 else 1
+        if n == 2:
+            h.answer(503, "busy", "text/plain")
+            return True
+        if n == 3:
+            h.close_connection = True
+            return True
+        if n == 0:
+            a, e = (int(x) for x in rng[6:].split("-"))
+            h.send_response(206)
+            h.send_header("Content-Range", "bytes %d-%d/%d" % (a, e, len(b)))
+            h.send_header("Content-Length", str(e - a + 1))
+            h.end_headers()
+            h.wfile.write(b[a:a + (e - a + 1) // 2])
+            h.close_connection = True
+            return True
     if rng.startswith("bytes="):
         a, _, e = rng[6:].partition("-")
         a = int(a or 0)

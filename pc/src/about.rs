@@ -27,7 +27,12 @@ const CONSENT: &str = include_str!("../assets/about/consent.html");
 
 // (the page's own keys and words: terms.js and count.js, as index.html has them — a test holds these to them)
 const TERMS: &str = "netherflow.terms";
-const TERMS_VERSION: &str = "2026-12-28b"; // (bumped when the terms change: everyone is asked again)
+const TERMS_VERSION: &str = "2026-12-29"; // (bumped when the terms change: everyone is asked again)
+// (after the agreement, once: the maker's Instagram — the name and the picture there, the line under them)
+const INSTA: &str = "netherflow.insta"; // ('1': seen)
+pub(crate) const INSTA_NAME: &str = "volodya.rua";
+pub(crate) const INSTA_SAY: &str = "If you like the app, consider following my Instagram for further updates.";
+pub(crate) const INSTA_PIC: &[u8] = include_bytes!("../assets/about/instagram.png");
 const COUNTED: &str = "netherflow.counted"; // ('1' counted · 'no' unticked when the terms were agreed to · 'retry' once more)
 const COUNT_URL: &str = "https://netherflow-relay.netherflow.workers.dev/c";
 pub(crate) const COUNTED_SAY: &str = "This install was counted once, with nothing about you.";
@@ -51,6 +56,8 @@ pub enum Act {
     Tick,
     Agree,
     Decline,
+    /// The maker's Instagram, shown once: opened, or gone on without.
+    Insta(bool),
     /// "Play the intro" (intro.rs).
     Intro,
 }
@@ -67,6 +74,8 @@ pub enum Msg {
 #[derive(Default)]
 pub struct State {
     agreed: bool,
+    insta: bool, // (the maker's Instagram not seen yet: shown once it's agreed to)
+    pic: Option<egui::TextureHandle>, // (… its picture, while it's up)
     ticked: bool, // (Count me once's box)
     pub(crate) tab: String,  // ("" none, terms, privacy, licenses, credits)
     jump: Option<String>, // (a section to scroll to once it's laid out)
@@ -249,6 +258,8 @@ impl App {
         // (a test run counts as agreed — unless it's there to try the agreement: --agreement)
         let test = (self.o.offscreen || self.o.demo) && !std::env::args().any(|a| a == "--agreement");
         self.about.agreed = test || self.store.get(TERMS) == TERMS_VERSION;
+        crate::net::agree(self.about.agreed);
+        self.about.insta = !test && self.store.get(INSTA).is_empty();
         self.about.ticked = self.store.get(COUNTED) != "no";
         // the try that didn't get through: once more, a little after this start (offline: at the next start that isn't)
         if self.store.get(COUNTED) == "retry" {
@@ -269,6 +280,11 @@ impl App {
     /// "Before you press play" due (a phone's own sheet of it: phone/pages/more/aboutpg.rs): whether Count me once is ticked.
     pub(crate) fn about_asks(&self) -> Option<bool> {
         (!self.about.agreed && self.page != Some(View::About)).then_some(self.about.ticked)
+    }
+
+    /// The maker's Instagram due: once, after the agreement — who had agreed before it was there sees it at the next start.
+    pub(crate) fn insta_due(&self) -> bool {
+        self.about.agreed && self.about.insta
     }
 
     /// load_song's question: must a found song's sound wait for the agreement? (Asked for once it's agreed to.)
@@ -300,6 +316,11 @@ impl App {
             Act::Agree => {
                 self.store.set(TERMS, TERMS_VERSION);
                 self.about.agreed = true;
+                // (and the pictures on the screen, which waited for it)
+                crate::net::agree(true);
+                crate::screen::covers_back();
+                #[cfg(target_os = "android")]
+                crate::android::to_kotlin("covers", "");
                 // (Count me once: counted if it's still ticked; unticked, remembered — so it starts unticked next time)
                 if self.about.ticked {
                     self.count_once(false, false);
@@ -320,7 +341,10 @@ impl App {
                 // that till now either)
                 if let Some(c) = self.pl.current.clone().filter(|_| self.resume.is_none()) {
                     self.eq_song(&c, 0.);
+                    self.say_meta(&c);
+                    self.island_song(&c, 0.); // (Linux: with a file's own cover, as when it started)
                 }
+                self.store.soon(); // (an app ended by force within half a minute asked for it once more)
                 self.lyrics_agreed();
                 self.saved_agreed();
                 self.bridge_auto();
@@ -330,6 +354,14 @@ impl App {
                 }
             }
             Act::Decline => self.act(ctx, crate::Act::Close), // (the desktop app's: the window closed)
+            Act::Insta(open) => {
+                (self.about.insta, self.about.pic) = (false, None);
+                self.store.set(INSTA, "1");
+                self.store.soon();
+                if open {
+                    self.web(&format!("https://www.instagram.com/{INSTA_NAME}/"));
+                }
+            }
             // (the start played again, as the app starts: About and what's open closed, home shown — its parts come in as
             // the intro goes —, the song playing on as it was)
             Act::Intro => {
@@ -459,6 +491,7 @@ impl App {
             "countbox" => Act::Tick,
             "agree" => Act::Agree,
             "decline" => Act::Decline,
+            "insta" => Act::Insta(arg == "open"),
             "playintro" => Act::Intro,
             _ => return None,
         })
@@ -471,7 +504,7 @@ impl App {
         let sections = 1 + d.legal.iter().filter(|b| b.tag == "h2").count() + d.about.iter().filter(|b| b.tag == "h2").count();
         let a = &self.about;
         vec![format!(
-            "   about sections {sections} | scroll {:.0} | tab {} | text {} | agreement {} | box {} | counted {} | waiting {}",
+            "   about sections {sections} | scroll {:.0} | tab {} | text {} | agreement {} | box {} | counted {} | waiting {} | insta {}",
             if self.page == Some(View::About) { self.page_scroll } else { 0. },
             if a.tab.is_empty() { "-" } else { &a.tab },
             a.text.map_or("-", |i| licenses::TEXTS[i].0),
@@ -481,7 +514,8 @@ impl App {
                 "" => "-",
                 v => v,
             },
-            a.waiting
+            a.waiting,
+            if self.insta_due() { "up" } else { "-" }
         )]
     }
 
@@ -842,7 +876,9 @@ impl App {
         let dialog: &'static [Block] = &docs().about;
         // the page's own colour over everything
         let p = c.p.clone(); // (it comes in as one layer, settling, as all that opens does: smooth.rs)
-        p.rect_filled(c.s, 0., th.bg);
+        if !crate::themes::look::slab(&p, &th, c.s, 0., 1.) {
+            p.rect_filled(c.s, 0., th.bg);
+        }
 
         // ---------- the top line: Back (esc), and whose it is ----------
         let top = dialog.iter().find(|b| b.class.contains("s-top"));
@@ -876,16 +912,13 @@ impl App {
             }
             x += t.css_width(&p) + 22.; // (its width as the page's: the spacing after its last letter too)
         }
-        // (and at the tabs' far end, the start played again — the intro, home coming in after it: intro.rs —, its key
-        // beside it, as home's hints show theirs)
+        // (and at the tabs' far end, the start played again — the intro, home coming in after it: intro.rs)
         let words = "Play the intro";
-        let key = lbl("I", th.a).w(500.);
         let below = if ui::phone(w, h) { 34. } else { 0. }; // (a phone: on a line of its own under the tabs — beside them, it ran over them)
-        let (iw, kw) = (lbl(words, th.ink).css_width(&p), key.css_width(&p));
-        if link(ui, &p, "about-intro", pos2(w - pad - kw - 10. - iw, 64.8 + 14.4 + below), words, th.ink(0.7)).on_hover_text("Or press I").clicked() {
+        let iw = lbl(words, th.ink).css_width(&p);
+        if link(ui, &p, "about-intro", pos2(w - pad - iw, 64.8 + 14.4 + below), words, th.ink(0.7)).clicked() {
             acts.push(crate::Act::About(Act::Intro));
         }
-        key.paint(&p, pos2(w - pad - kw, 64.8 + 14.4 + below), Align2::LEFT_CENTER);
 
         // ---------- what's open: the terms (or a licence's text) in their frame, or the Credits ----------
         let area = Rect::from_min_max(pos2(pad, 108.6 + below), pos2(w - pad, h));
@@ -899,6 +932,61 @@ impl App {
             Some(i) => self.text_frame(&ctx, &pf, frame, i),
             None => self.legal_frame(ui, &ctx, &pf, frame, acts),
         }
+    }
+
+    /// After "Before you press play", in a box as its own: the maker's Instagram, once (insta_due).
+    pub fn insta_over(&mut self, ui: &mut egui::Ui, c: &Cx, acts: &mut Vec<crate::Act>) {
+        if !self.insta_due() {
+            return;
+        }
+        let (ctx, th, w, h, p) = (c.ctx.clone(), c.th, c.w, c.h, c.p.clone());
+        let _k = crate::q::AsIs::new();
+        self.about_face(&ctx);
+        let ui = &mut self.kbd_modal(ui, "insta");
+        p.rect_filled(c.s, 0., fade(th.bg, 0.82));
+        ui.interact(c.s, egui::Id::unique("insta-behind"), Sense::CLICK | Sense::DRAG);
+        let (dw, across) = ((w - 32.).min(560.), 104.);
+        let iw = dw - 58.;
+        let fs = (0.05 * w).clamp(32., 46.);
+        let kick = lbl("Instagram", th.a).lh(16.8).galley(&p);
+        let name = txt(INSTA_NAME, fs, Fam::SerifI, th.ink).lh(fs).wrap((iw - across - 24.).max(80.)).galley(&p);
+        let line = self.galley(&ctx, &[Run { s: INSTA_SAY.into(), ..Default::default() }], &look(Face::Ui, 14., 400., 23.8, th.ink(0.76)), iw);
+        let r = Rect::from_center_size(pos2(w, h) * 0.5, vec2(dw, 58. + kick.size().y + 16. + across + 18. + line.size().y + 22. + 38.8));
+        shadow(&p, r, 22., 40., 120., 0.7);
+        p.rect_filled(r, 22., th.bg);
+        p.rect_stroke(r, 22., Stroke::new(1., th.hair()), StrokeKind::Inside);
+        let (x, mut y) = (r.left() + 29., r.top() + 29.);
+        let gh = kick.size().y;
+        p.galley(pos2(x, y), kick, th.a);
+        y += gh + 16.;
+        // the picture, round, a line in the mood's colour about it, the name beside it
+        let px = ((across - 10.) * ctx.pixels_per_point()).round().max(1.) as u32;
+        let pic = self.about.pic.get_or_insert_with(|| {
+            let im = crate::edges::pictures::decode(INSTA_PIC).map_or_else(Default::default, |im| im.resize_exact(px, px, image::imageops::FilterType::Lanczos3).to_rgba8());
+            ctx.load_texture("instagram", egui::ColorImage::from_rgba_unmultiplied([im.width() as usize, im.height() as usize], &im), Default::default())
+        });
+        let f = Rect::from_min_size(pos2(x, y), vec2(across, across));
+        p.add(egui::epaint::RectShape::filled(f.shrink(5.), across, Color32::WHITE).with_texture(pic.id(), Rect::from_min_max(pos2(0., 0.), pos2(1., 1.))));
+        p.circle_stroke(f.center(), across * 0.5 - 0.75, Stroke::new(1.5, th.a));
+        let at = pos2(f.right() + 24., f.center().y - name.size().y * 0.5);
+        ui::heading(ui, "insta-name", Rect::from_min_size(at, name.size()), INSTA_NAME);
+        p.galley(at, name, th.ink);
+        y += across + 18.;
+        let gh = line.size().y;
+        p.galley(pos2(x, y), line, th.ink);
+        y += gh + 22.;
+        let words = "Open Instagram";
+        let okw = lbl(words, th.bg).w(500.).css_width(&p) + 40.;
+        let okr = Rect::from_min_size(pos2(r.right() - 29. - okw, y), vec2(okw, 38.8));
+        let on = link(ui, &p, "insta-on", pos2(okr.left() - 24. - lbl("Continue", th.ink).width(&p), okr.center().y), "Continue", th.ink);
+        let okh = ui::hit(ui, "insta-open", okr, words);
+        crate::pages::pill(&p, &th, okr, words);
+        if okh.clicked() {
+            acts.push(crate::Act::About(Act::Insta(true)));
+        } else if on.clicked() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            acts.push(crate::Act::About(Act::Insta(false)));
+        }
+        ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)))); // (no one's behind it)
     }
 
     /// Drawn last, over everything: "Before you press play" where it is due (nothing otherwise).

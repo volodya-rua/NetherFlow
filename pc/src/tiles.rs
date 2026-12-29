@@ -441,7 +441,8 @@ impl App {
     pub(crate) fn covers4(&mut self, ctx: &egui::Context, songs: &[Track], room: &mut u32) -> (Vec<(TextureId, Rect)>, Option<Color32>) {
         let (mut pics, mut tone): (Vec<(TextureId, Rect)>, Option<Color32>) = (Vec::new(), None);
         for t in songs.iter().take(12) {
-            if let Some(pic) = crate::screen::cover(&mut self.covers, ctx, t, room) {
+            crate::screen::cover(&mut self.covers, ctx, t, room);
+            if let Some(pic) = crate::screen::had(&self.covers, &t.id) {
                 if tone.is_none() {
                     tone = crate::screen::cover_quarters(&self.covers, &t.id).map(|q| {
                         let m = |k: usize| (q.iter().map(|c| c[k] as u32).sum::<u32>() / 4) as u8;

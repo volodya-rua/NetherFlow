@@ -80,13 +80,12 @@ pub(crate) fn spring(x: f32) -> f32 {
 
 // the page's .pill: the mood's colour, its words in the page's colour, 500 (the page changes nothing under the pointer)
 pub(crate) fn pill(p: &egui::Painter, th: &Th, r: Rect, words: &str) {
-    p.rect_filled(r, 999., th.a);
-    lbl(words, th.bg).w(500.).paint(p, r.center(), Align2::CENTER_CENTER);
+    lbl(words, look::pill(p, th, r)).w(500.).paint(p, r.center(), Align2::CENTER_CENTER);
 }
 
 // a menu's row under the pointer (`on`, 0…1): its band, the ink at 14 %; back, its icon's colour — the mood's
 pub(crate) fn menu_row(p: &egui::Painter, th: &Th, r: Rect, on: f32) -> Color32 {
-    p.rect_filled(r, 10., fade(th.hair(), on));
+    look::band(p, th, r, 10., on);
     th.a
 }
 
@@ -485,8 +484,7 @@ impl App {
     // the page's .pill.ghost: a line round it in the mood's colour, its words (500) 14 from its left, after an icon (15
     // across, 8 before the words); nothing changes under the pointer
     pub(crate) fn ghost(&mut self, p: &egui::Painter, th: &Th, r: Rect, ic: Option<&'static icons::Icon>, words: &str) {
-        p.rect_stroke(r, 999., Stroke::new(1., th.a), StrokeKind::Inside);
-        let ink = th.a;
+        let ink = look::ghost(p, th, r);
         let mut tx = r.left() + 14.;
         if let Some(ic) = ic {
             self.icons.paint(p, ic, pos2(tx + 7.5, r.center().y), 15., ink);
@@ -964,7 +962,7 @@ impl App {
                     let over = ctx.animate_bool_with_time(egui::Id::unique(("sort-h", name)), hr.hovered(), crate::cursor::secs(0.2));
                     let lk = look::button(&pl, &th, r, B::Seg, sort == name, over, true); // (a theme's own: themes/look.rs)
                     if lk.is_none() {
-                    pl.rect_stroke(r, 999., Stroke::new(1., if sort == name { th.a } else { th.hair() }), StrokeKind::Inside); // (the page's .seg: nothing under the pointer)
+                    pl.rect_stroke(r, crate::themes::look::ends(r), Stroke::new(1., if sort == name { th.a } else { th.hair() }), StrokeKind::Inside); // (the page's .seg: nothing under the pointer)
                     }
                     let t = txt(name, 10., Fam::Mono, if sort == name { th.a } else { th.ink }).ls(0.1).up();
                     match &lk { Some(k) => k.words(&pl, t, r.center(), Align2::CENTER_CENTER), None => t.paint(&pl, r.center(), Align2::CENTER_CENTER) };
@@ -1080,7 +1078,7 @@ impl App {
                 }
             }
             if let Some(slot) = frost {
-                fb.set(slot, Shape::Vec(self.find_frost(c, band, &under)));
+                fb.set(slot, Shape::Vec(self.find_frost(c, whole, band, &under)));
             }
         }
         scroll_bar(ui, &p, &th, "page", list, y - y0, &mut self.page_scroll);
@@ -1093,15 +1091,15 @@ impl App {
     /// what the blur leaves of their colour under the pointer, their covers' quarters, their names). ponytail: not the
     /// line under a name, its number or its length (each a few % of the ink, once blurred and 82 % covered). Software
     /// graphics: the colour over the list's, not blurred.
-    fn find_frost(&self, c: &Cx, band: Rect, under: &[(Rect, usize, Track, bool, f32)]) -> Vec<Shape> {
+    fn find_frost(&self, c: &Cx, list: Rect, band: Rect, under: &[(Rect, usize, Track, bool, f32)]) -> Vec<Shape> {
         let (ctx, th) = (&c.ctx, c.th);
         if self.still {
             return vec![Shape::rect_filled(band, 0., fade(th.bg, 0.82))];
         }
         let (k, bg) = (ctx.pixels_per_point(), self.pal[0]);
         // (its 82 % over the list's 35 %: 88.3 % of the page's colour over the backdrop)
-        let pane = crate::gfx::Pane { rect: [band.min.x * k, band.min.y * k, band.width() * k, band.height() * k], prm: [0., 1., -16. * k, 2.], tint: [bg[0], bg[1], bg[2], 1. - 0.18 * 0.65] };
-        let mut out = vec![Shape::Callback(crate::gfx::Layer::new(None, vec![pane]).callback(c.s))];
+        let pane = crate::gfx::Pane { rect: [band.min.x * k, band.min.y * k, band.width() * k, band.height() * k], prm: [0., 1., -16. * k, 2.], tint: [bg[0], bg[1], bg[2], 1. - 0.18 * 0.65], ..Default::default() };
+        let mut out = vec![look::again(c, list, 0.).unwrap_or_else(|| Shape::Callback(crate::gfx::Layer::new(None, vec![pane]).callback(c.s)))]; // (Glass: the list's own sheet)
         let fs = (0.022 * c.w).clamp(20., 30.);
         for (r, slot, t, held, on) in under {
             // (as song_row lays it out: come in as it does, moved in under the pointer)
@@ -1248,7 +1246,7 @@ impl App {
                 }
                 let held = self.folderpics_lit(&ctx, card); // (a picture file held over it, dragged: lit as under the pointer — folderpics.rs)
                 let on = ctx.animate_bool_with_time_and_easing(egui::Id::unique((&key, "h")), hr.hovered() || held, crate::cursor::secs(0.2), ease);
-                pl.rect_filled(r, 10., fade(th.hair(), on));
+                look::band(&pl, &th, r, 10., on);
                 let pic = Rect::from_min_size(r.min + vec2(8., 8.), vec2(cw - 16., cw - 16.));
                 shadow(pl, pic, 6., 16., 40., 0.45);
                 let turn = turning(&ctx, &key, hr.hovered());
@@ -1607,8 +1605,12 @@ impl App {
     /// stretched —, darkened in its own deep colour as a card's is under its words (carousel.rs's deep_tint, by its lower
     /// quarters): its white words read on any cover, in every theme. Under it the mood's two colours, deep, alone till the
     /// cover comes (and for a song with none), the glass fading in over them as the cover does; a card's thin blackish
-    /// border round it.
+    /// border round it. In Glass a piece of it, coloured in that same deep colour.
     fn now_panel(&self, p: &egui::Painter, th: &Th, r: Rect, rad: f32, t: &Track, pic: Option<(egui::TextureId, Rect)>) {
+        let own = crate::screen::cover_quarters(&self.covers, &t.id).map_or(ui::mix(th.a, th.b, 0.5), |q| ui::mix(q[2], q[3], 0.5));
+        if look::piece(p, r, rad, fade(ui::mix(own, Color32::BLACK, 0.35), 0.72), 0., 1.) {
+            return;
+        }
         p.rect_filled(r, rad, ui::mix(ui::mix(th.a, th.b, 0.5), Color32::BLACK, 0.5));
         if let (Some((tex, uv)), Some(fr), Some(q)) = (pic, crate::screen::cover_frost(p.ctx(), &self.covers, &t.id), crate::screen::cover_quarters(&self.covers, &t.id)) {
             // (its foot as wide as the square, as tall for that as the panel; never brighter than .72 in any colour — what
@@ -1745,9 +1747,11 @@ impl App {
                 self.strips[k] = (self.strips[k] + side).clamp(0., most);
             }
             let on = ctx.animate_bool_with_time_and_easing(egui::Id::unique((&key, "h")), hr.hovered(), crate::cursor::secs(0.2), ease);
-            pl.rect_filled(r, 10., fade(th.hair(), on));
+            look::band(&pl, &th, r, 10., on);
             let pic = Rect::from_min_size(r.min + vec2(6., 6.), vec2(100., 100.));
-            shadow(&pl, pic, 6., 16., 40., 0.45);
+            // (the first's and the last's whole too, past the row's ends; one going out there cut with its shade)
+            let out = (clip.left() - pic.left()).max(pic.right() - clip.right()).clamp(0., 6.) / 6.;
+            shadow(&crate::ui::whole(&pl, pic, pic.expand(20. * (1. - out))), pic, 6., 16., 40., 0.45);
             let turn = turning(&ctx, &key, hr.hovered());
             self.pic(&ctx, &pl, &th, pic, &card, turn, true, room);
             txt(&card.name, 13., Fam::SerifI, th.ink).ls(0.025).max(100.).line(&pl, pos2(pic.left(), pic.bottom() + 6.), 14.95); // (its line 1.15 its size, the letters where the page's are)
@@ -1805,12 +1809,8 @@ impl App {
 
         // ---------- a song's options (⋯): by the button that opened them, kept on the screen ----------
         // (opened, it fades in over 0.2 s, as the page's .smenu — not again for its playlists' page)
-        let in_id = egui::Id::unique("song-menu-in");
-        if self.menu.is_none() {
-            ctx.data_mut(|d| d.remove::<f64>(in_id));
-        }
         if let Some(m) = self.menu.clone() {
-            let t0 = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(in_id, || self.t));
+            let t0 = crate::settings::since(&ctx, ("song-menu", m.t.id.as_str()), self.t);
             let shown = ((self.t - t0) / 0.2).clamp(0., 1.) as f32; // (it comes in as one layer: smooth.rs)
             if shown < 1. {
                 ctx.request_repaint();
@@ -1950,7 +1950,7 @@ impl App {
         let cw = lbl("Cancel", th.ink).width(&p);
         let cancel = link(ui, &p, "ask-cancel", pos2(okr.left() - 24. - cw, okr.center().y), "Cancel", th.ink); // (made first: Tab goes to it, then the other, as the page's)
         let okh = ui::hit(ui, "ask-ok", okr, ask.action);
-        p.rect_filled(okr, 999., th.a);
+        look::pill(&p, &th, okr);
         ok.paint(&p, okr.center(), Align2::CENTER_CENTER);
         self.ask = Some(ask);
         if cancel.clicked() {

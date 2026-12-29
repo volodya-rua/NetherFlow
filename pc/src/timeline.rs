@@ -509,7 +509,7 @@ impl Timeline {
                     let p = &p.with_clip_rect(rc(x0, 0., x1 - x0, h).intersect(p.clip_rect()));
                     let mut x = (x0 / 10.).floor() * 10.;
                     while x < x1 {
-                        p.line_segment([at(x, mid - amp(x)), at(x, mid + amp(x))], Stroke::new(1., th.ink(if played { 0.3 } else { 0.09 })));
+                        p.line_segment([at(x, mid - amp(x)), at(x, mid + amp(x))], Stroke::new(1., fade(th.ink, if played { 0.3 } else { 0.09 })));
                         x += 10.;
                     }
                     for (sign, col) in [(1., a), (-1., b)] {
@@ -987,7 +987,7 @@ impl Timeline {
                         for i in 0..8 {
                             let hx = x + (i as f32 + 0.5) * perf - perf * 0.275;
                             for hy in [band * 0.14, h - band * 0.14 - hh] {
-                                p.rect_filled(rc(hx, hy, perf * 0.55, hh), 0.6, th.ink(if played { 0.3 } else { 0.13 }));
+                                p.rect_filled(rc(hx, hy, perf * 0.55, hh), 0.6, fade(th.ink, if played { 0.3 } else { 0.13 }));
                             }
                         }
                         let r = rc(x + 1., band, fw, fh);

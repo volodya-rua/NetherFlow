@@ -161,7 +161,7 @@ impl App {
         }
         match l {
             Load::Prep(d, left, all) => {
-                let paused = self.bridge.prep_fails > 0 && self.t < self.bridge.prep_at; // (Apple not answering, or asking for a pause)
+                let paused = crate::net::apple_rest() > 0. || self.bridge.prep_fails > 0 && self.t < self.bridge.prep_at; // (Apple asking for a pause, or not answering)
                 let how = if paused { "Apple asked for a pause: going on in a few minutes".to_string() } else { format!("{} | it plays meanwhile", left_said(left)) };
                 (format!("{}%", (d * 100).checked_div(all).unwrap_or(0)), "Getting every cover", format!("{} of {} | {how}", g(d), g(all)))
             }
@@ -202,16 +202,21 @@ impl App {
 
         // the box: a soft glow under it, the page's colour at 55 %, the accent glowing in from its left (to 62 % of an
         // ellipse 130 % × 160 % of it), a soft light drifting across it and back (7 s each way; still when Windows'
-        // animations are off), a line round it in the accent
+        // animations are off), a line round it in the accent; a piece of glass with Glass on
         p.add(RectShape::filled(b.translate(vec2(0., 10.)), 20., fade(th.a, 0.1)).with_blur_width(40.));
-        p.rect_filled(b, 20., fade(th.bg, 0.55));
+        let glass = crate::themes::look::piece(&p, b, 20., fade(th.a, 0.12), 0., 1.);
+        if !glass {
+            p.rect_filled(b, 20., fade(th.bg, 0.55));
+        }
         let (gc, gr) = (b.left_center(), vec2(1.3 * 0.62 * b.width(), 1.6 * 0.62 * b.height()));
         fill_in(&p, b, 20., &|q| fade(th.a, 0.18 * (1. - ((q - gc) / gr).length()).max(0.)));
         let u = if crate::cursor::motion() { ((t / 7.) % 2.) as f32 } else { 0. };
         let u = smooth(if u > 1. { 2. - u } else { u });
         let (lc, lr) = (pos2(b.left() - 0.075 * b.width() + 1.125 * b.width() * u, b.center().y), vec2(0.225 * b.width(), 1.1 * b.height()));
         fill_in(&p, b, 20., &|q| fade(th.b, 0.16 * (1. - ((q - lc) / lr).length()).max(0.)));
-        p.rect_stroke(b, 20., Stroke::new(1., fade(th.a, 0.24)), StrokeKind::Inside);
+        if !glass {
+            p.rect_stroke(b, 20., Stroke::new(1., fade(th.a, 0.24)), StrokeKind::Inside);
+        }
 
         // the ring (the page's .prep-dial: 86 px, its circle r 52 and line 6 in a box of 120): the line behind; how far,
         // from the top, glowing — the accent at its lower left to the second colour at its upper right (its SVG turned

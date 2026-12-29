@@ -50,7 +50,7 @@ val LEAF_ROOM = PaddingValues(top = 4.dp, bottom = 12.dp)
 
 // A style's letter — all as wide as each other, in the app's mono faces — and its lines, measured once: what a page holds
 // is worked out from them, nothing laid out for it.
-private class Type(m: TextMeasurer, s: TextStyle) {
+class Type(m: TextMeasurer, s: TextStyle) {
     private val w = m.measure("0".repeat(40), s, softWrap = false).size.width / 40f
     val one = m.measure("0", s).size.height.toFloat()
     private val more = m.measure("0\n0", s).size.height - one
@@ -62,10 +62,10 @@ private class Type(m: TextMeasurer, s: TextStyle) {
         return one + (n.coerceAtMost(most) - 1) * more
     }
 }
-private class Types(m: TextMeasurer) { val chip = Type(m, caps(10.5.sp, ls = 0.1f)); val name = Type(m, caps(11.5.sp)); val row = Type(m, caps(11.sp)); val small = Type(m, SMALL); val body = Type(m, mono(12.sp)); val big = m.measure("Ag", serif(27.sp)).size.height.toFloat() }
+class Types(m: TextMeasurer) { val chip = Type(m, caps(10.5.sp, ls = 0.1f)); val name = Type(m, caps(11.5.sp)); val row = Type(m, caps(11.sp)); val small = Type(m, SMALL); val body = Type(m, mono(12.sp)); val big = m.measure("Ag", serif(27.sp)).size.height.toFloat() }
 private var types: Pair<Any, Types>? = null
 @Composable
-private fun types(): Types {
+fun types(): Types {
     val m = rememberTextMeasurer(0)
     val den = LocalDensity.current
     val of = listOf(faces, skin, den.density, den.fontScale)
@@ -73,7 +73,8 @@ private fun types(): Types {
 }
 
 // How tall a block comes out in a panel `w` wide between its sides (Blocks.kt has the sizes: the same ones).
-private fun Density.high(b: Block, w: Float, n: Int, t: Types): Float {
+private fun Density.high(b: Block, w: Float, n: Int, t: Types, mag: Letters?): Float {
+    if (mag != null) tall(b, w, mag, t.name::high, t.small::high)?.let { return it }
     fun d(x: Int) = x * density
     fun wrap(l: List<Float>, gap: Float, row: Float, between: Float): Float {
         var x = 0f; var rows = 1
@@ -111,20 +112,21 @@ private fun Density.high(b: Block, w: Float, n: Int, t: Types): Float {
     }
 }
 
-/** The panel's pages: `w` between its sides, `h` a page's most. */
-private fun Density.leaves(l: List<Block>, w: Float, h: Float, n: Int, t: Types, rows: Boolean): List<Leaf> {
+/** The panel's pages: `w` between its sides, `h` a page's most; `mag`: a panel that is a page itself (Spread.kt), by its letters. */
+fun Density.leaves(l: List<Block>, w: Float, h: Float, n: Int, t: Types, rows: Boolean, mag: Letters? = null): List<Leaf> {
     val out = ArrayList<Leaf>()
     var name = ""; var part = ArrayList<ArrayList<Block>>(); var room = ArrayList<Float>()
     fun close() {
         // (one line alone on the last page: the page before gives it its own last)
         val last = part.lastOrNull(); val from = part.getOrNull(part.size - 2)
-        if (last != null && from != null && from.size > 2 && last.size == 1 && last[0].k == "rows" && last[0].items.size == 1) {
-            val b = from.removeAt(from.lastIndex); val a = high(b, w, n, t)
+        if (last != null && from != null && from.size > 2 && last.size == 1 && (mag != null || last[0].k == "rows" && last[0].items.size == 1)) {
+            val b = from.removeAt(from.lastIndex); val a = high(b, w, n, t, mag)
             last.add(0, b); room[room.lastIndex] += a; room[room.lastIndex - 1] -= a
         }
         // (`rows`, Settings: a section's next page by its first row's name, never a number)
         part.forEachIndexed { i, x ->
-            val first = x.firstOrNull()?.t.orEmpty()
+            // (a line of words is no name: what's before its colon, "Playing now: …", or none)
+            val first = x.firstOrNull()?.let { if (it.k == "text") it.t.substringBefore(": ", "") else it.t }.orEmpty()
             val goesOn = first.isEmpty() || first == part.getOrNull(i - 1)?.lastOrNull()?.t // (the moods, or a row, carrying on from the page before)
             val own = first.takeIf { rows && i > 0 && !goesOn && out.none { o -> o.t == it } }
             // (carrying on: "More …", then "Even more …", as the computer's pages — never a number, the user's word, 22 Dec)
@@ -138,10 +140,11 @@ private fun Density.leaves(l: List<Block>, w: Float, h: Float, n: Int, t: Types,
         if (b.k == "title") { close(); name = b.t; continue }
         // (many alike: line by line, as many as fit)
         val by = when (b.k) { "rows", "songs" -> 1; "moods", "grid", "tiles" -> n; "themes" -> n + 1; else -> 0 }
-        val bits = if (by == 0) listOf(b) else b.items.chunked(by).map { b.copy(items = it) }
+        val bits = if (by == 0) (if (mag != null) cut(b, w, h, high(b, w, n, t, mag), mag) else listOf(b)) else b.items.chunked(by).map { b.copy(items = it) }
         for (x in bits) {
-            val a = high(x, w, n, t)
-            if (part.isEmpty() || room.last() + a > h && !(Core.tv && x.k == "eq")) { part.add(ArrayList()); room.add(0f) } // (a TV: the curve under its presets, scrolled to — 1.6.5's)
+            val a = high(x, w, n, t, mag)
+            // (what's found as you type stays under what's typed: another number of pages made it all anew, the keyboard gone)
+            if (part.isEmpty() || room.last() + a > h && !(Core.tv && x.k == "eq") && part.last().none { it.k == "input" }) { part.add(ArrayList()); room.add(0f) } // (a TV: the curve under its presets, scrolled to — 1.6.5's)
             val p = part.last()
             if (by > 0 && p.isNotEmpty() && p.last().k == b.k && p.last().go == b.go && p.last().t == b.t) p[p.lastIndex] = b.copy(items = p.last().items + x.items) else p.add(x)
             room[room.lastIndex] += a
@@ -162,16 +165,34 @@ fun Slides(p: Page, w: Dp, h: Dp, over: Dp, n: Int, fit: Fit, modifier: Modifier
     val den = LocalDensity.current
     val t = types()
     val side = LocalRoom.current.side
-    // (Settings' strip and the page it opens on, as you set them: its dots alone a strip of their own size)
+    // (Settings' strip as you set it: its dots alone a strip of their own size)
     val strip = setpanel(p, "strip")
-    val opens = setpanel(p, "opens")
     val sh = if (strip == "Dots only") 11.dp else STRIP
+    val l = remember(p.blocks, w, h, n, t, sh) { with(den) { leaves(p.blocks, (w - side * 2).toPx(), (h - sh - 16.dp).toPx(), n, t, p.key == "settings" || p.key == "moods") } }
+    if (l.isEmpty()) return
+    Kept(p, l) { pager ->
+        val now by rememberUpdatedState(l)
+        val rest = with(den) { (over + sh + 16.dp).toPx() }
+        DisposableEffect(pager) {
+            val f = {
+                val x = pager.currentPage + pager.currentPageOffsetFraction; val i = floor(x).toInt(); val k = x - i; val m = now.size
+                rest + now[i.mod(m)].high * (1f - k) + now[(i + 1).mod(m)].high * k
+            }
+            fit.h = f
+            onDispose { if (fit.h === f) fit.h = null }
+        }
+        Column(modifier) { Strip(l.map { it.t }, pager, w, strip); Leaves(l, pager, n, Modifier.fillMaxWidth().weight(1f)) }
+    }
+}
+
+/** Where a panel's pages are: at the one that was left, the one asked for, or the one you set Settings to open on. */
+@Composable
+fun Kept(p: Page, l: List<Leaf>, body: @Composable (PagerState) -> Unit) {
+    val opens = setpanel(p, "opens")
     val ctx = LocalContext.current
     val kept = remember(ctx) { ctx.getSharedPreferences("setpanel", Context.MODE_PRIVATE) }
     val fresh = remember(p.key) { booleanArrayOf(true) }
     val told = remember(p.key) { arrayOf(p.at) } // (the page asked for, once it's been gone to)
-    val l = remember(p.blocks, w, h, n, t, sh) { with(den) { leaves(p.blocks, (w - side * 2).toPx(), (h - sh - 16.dp).toPx(), n, t, p.key == "settings" || p.key == "moods") } }
-    if (l.isEmpty()) return
     val m = l.size
     // (as many pages as before, or not: at the one that was open)
     key(m) {
@@ -184,37 +205,32 @@ fun Slides(p: Page, w: Dp, h: Dp, over: Dp, n: Int, fit: Fit, modifier: Modifier
         val now by rememberUpdatedState(l)
         LaunchedEffect(pager.currentPage) { val on = now[pager.currentPage % m].t; open[p.key] = on; if (opens == "Kept across restarts") kept.edit().putString(p.key, on).apply() }
         LaunchedEffect(p.at) { val new = p.at != told[0]; told[0] = p.at; if (new && p.at.isNotEmpty()) { val to = now.indexOfFirst { it.of == p.at }; if (to >= 0 && now[pager.currentPage % m].of != p.at) pager.animateScrollToPage(pager.currentPage - pager.currentPage % m + to) } }
-        val rest = with(den) { (over + sh + 16.dp).toPx() }
-        DisposableEffect(pager) {
-            val f = {
-                val x = pager.currentPage + pager.currentPageOffsetFraction; val i = floor(x).toInt(); val k = x - i
-                rest + now[i.mod(m)].high * (1f - k) + now[(i + 1).mod(m)].high * k
-            }
-            fit.h = f
-            onDispose { if (fit.h === f) fit.h = null }
-        }
-        // (the pages beside it made once the panel stands: there before a finger slides to them)
-        var near by remember { mutableIntStateOf(0) }
-        LaunchedEffect(Unit) { delay(700); near = 1 }
-        Column(modifier) {
-            Strip(l.map { it.t }, pager, w, strip)
-            val spec = LocalBringIntoViewSpec.current
-            CompositionLocalProvider(LocalBringIntoViewSpec provides if (Core.tv) STILL else spec) { HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = near, verticalAlignment = Alignment.Top, key = { it },
-                flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = spring(1f, 900f, 1f))) { i ->
-                // (a page beside the one seen is made as the slide has come to rest, one side after the other: made in the
-                // middle of it, it held the finger's own pictures up; one slid to sooner than that, at once)
-                val seen by remember { derivedStateOf { abs(i - pager.currentPage - pager.currentPageOffsetFraction) < 1f } }
-                var made by remember { mutableStateOf(false) }
-                if (!made) LaunchedEffect(Unit) {
-                    snapshotFlow { pager.isScrollInProgress }.collectLatest { if (!it) { delay(if (i > pager.currentPage) 60 else 160); made = true } }
-                }
-                if (made || seen) {
-                    val list = rememberLazyListState()
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides spec) { LazyColumn(Modifier.fillMaxSize().then(bitwise()).scrolls(list), list, LEAF_ROOM) { blocks(l[i % m].l, n) } }
-                }
-            } }
-        }
+        body(pager)
     }
+}
+
+/** The pages themselves, slid sideways, round and round. */
+@Composable
+fun Leaves(l: List<Leaf>, pager: PagerState, n: Int, modifier: Modifier) {
+    val m = l.size
+    // (the pages beside it made once the panel stands: there before a finger slides to them)
+    var near by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { delay(700); near = 1 }
+    val spec = LocalBringIntoViewSpec.current
+    CompositionLocalProvider(LocalBringIntoViewSpec provides if (Core.tv) STILL else spec) { HorizontalPager(pager, modifier, beyondViewportPageCount = near, verticalAlignment = Alignment.Top, key = { it }, userScrollEnabled = m > 1 || !LocalRoom.current.mag,
+        flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = spring(1f, 900f, 1f))) { i ->
+        // (a page beside the one seen is made as the slide has come to rest, one side after the other: made in the
+        // middle of it, it held the finger's own pictures up; one slid to sooner than that, at once)
+        val seen by remember { derivedStateOf { abs(i - pager.currentPage - pager.currentPageOffsetFraction) < 1f } }
+        var made by remember { mutableStateOf(false) }
+        if (!made) LaunchedEffect(Unit) {
+            snapshotFlow { pager.isScrollInProgress }.collectLatest { if (!it) { delay(if (i > pager.currentPage) 60 else 160); made = true } }
+        }
+        if (made || seen) {
+            val list = rememberLazyListState()
+            CompositionLocalProvider(LocalBringIntoViewSpec provides spec) { LazyColumn(Modifier.fillMaxSize().then(bitwise()).scrolls(list), list, LEAF_ROOM) { blocks(l[i % m].l, n) } }
+        }
+    } }
 }
 
 // (a TV: the open page's name has the remote, left and right turn the pages)

@@ -48,7 +48,8 @@ pub fn norm(said: &str) -> String {
 /// What was said, as something to do. `hey`: "Hey NetherFlow" is on; `lists`: the library's playlists' names.
 pub fn parse(said: &str, hey: bool, lists: &[String]) -> Cmd {
     let t = norm(said);
-    let t = t.as_str();
+    let t = t.strip_suffix(" please").unwrap_or(&t);
+    let t = t.strip_prefix("please ").unwrap_or(t);
     let is = |set: &[&str]| set.contains(&t);
     if t.is_empty() {
         return Cmd::Nothing;
@@ -58,22 +59,22 @@ pub fn parse(said: &str, hey: bool, lists: &[String]) -> Cmd {
     }
     // (aglaga+na: "agla gaana" run together, its a drawn out)
     let aglagana = t.strip_prefix("aglag").and_then(|r| r.strip_suffix("na")).is_some_and(|m| !m.is_empty() && m.chars().all(|c| c == 'a'));
-    if aglagana || is(&["next", "skip", "next song", "next one", "next track", "skip this", "skip it", "skip this one", "skip this song", "agla", "agla gaana", "agla gana", "aage"]) {
+    if aglagana || is(&["next", "skip", "next song", "next one", "next track", "skip this", "skip it", "skip this one", "skip this song", "skip the song", "play next", "play next song", "play the next song", "play the next one", "the next song", "go to the next song", "agla", "agla gaana", "agla gana", "aage"]) {
         return Cmd::Next;
     }
-    if is(&["previous", "back", "go back", "last song", "previous song", "previous one", "previous track", "pichla", "pichla gaana", "pichla gana", "peeche"]) {
+    if is(&["previous", "back", "go back", "last song", "previous song", "previous one", "previous track", "play previous song", "play the previous song", "play the last song", "the previous song", "pichla", "pichla gaana", "pichla gana", "peeche"]) {
         return Cmd::Prev;
     }
-    if is(&["pause", "paws", "stop", "stop music", "stop the music", "stop playing", "ruko", "ruk jao", "band karo", "rok do", "bas"]) {
+    if is(&["pause", "paws", "stop", "stop music", "stop the music", "stop playing", "stop it", "stop the song", "stop this song", "pause it", "pause music", "pause the music", "pause the song", "pause this song", "ruko", "ruk jao", "band karo", "rok do", "bas"]) {
         return Cmd::Pause;
     }
-    if is(&["play", "resume", "continue", "carry on", "go on", "keep going", "keep playing", "unpause", "chalao", "bajao", "play music", "play the music"]) {
+    if is(&["play", "resume", "continue", "carry on", "go on", "keep going", "keep playing", "unpause", "resume the music", "start playing", "start the music", "play it", "chalao", "bajao", "play music", "play the music"]) {
         return Cmd::Play;
     }
-    if is(&["louder", "volume up", "turn up", "turn it up", "increase volume", "increase the volume", "more volume", "awaaz badhao", "tez karo"]) {
+    if is(&["louder", "lowder", "volume up", "turn up", "turn it up", "increase volume", "increase the volume", "more volume", "turn the volume up", "turn up the volume", "volume higher", "make it louder", "awaaz badhao", "tez karo"]) {
         return Cmd::Louder;
     }
-    if is(&["quieter", "softer", "volume down", "turn down", "turn it down", "lower volume", "lower the volume", "decrease volume", "decrease the volume", "awaaz kam karo", "dheere"]) {
+    if is(&["quieter", "quiter", "softer", "volume down", "turn down", "turn it down", "lower volume", "lower the volume", "decrease volume", "decrease the volume", "turn the volume down", "turn down the volume", "volume lower", "make it quieter", "awaaz kam karo", "dheere"]) {
         return Cmd::Quieter;
     }
     if let Some(n) = volume_words(t).and_then(|v| spoken_number(&v)) {
@@ -97,7 +98,7 @@ pub fn parse(said: &str, hey: bool, lists: &[String]) -> Cmd {
     if is(&["repeat off", "stop repeating", "no repeat"]) {
         return Cmd::RepeatOff;
     }
-    if t == "like" || alt(t, &[&["like ", "i like ", "love "], &["this", "it", "this song"]]) || alt(t, &[&["add "], &["this", "it"], &[" to "], &["my ", ""], &["liked songs", "likes", "favourites", "favorites"]]) {
+    if t == "like" || alt(t, &[&["like ", "i like ", "love "], &["this", "it", "this song"]]) || alt(t, &[&["add "], &["this", "it"], &[" to "], &["my ", ""], &["liked songs", "like songs", "likes", "favourites", "favorites"]]) {
         return Cmd::Like;
     }
     if alt(t, &[&["what's ", "what is "], &["this", "playing", "this song", "the song"]]) || alt(t, &[&["what song is "], &["this", "it", "playing"]]) || alt(t, &[&["who's ", "who is "], &["singing", "this", "the singer"]]) || t == "which song is this" {
@@ -391,6 +392,13 @@ mod tests {
         assert_eq!(p("Next song."), Cmd::Next);
         assert_eq!(p("skip this one"), Cmd::Next);
         assert_eq!(p("aglagaaana"), Cmd::Next);
+        assert_eq!(p("Play the next song, please."), Cmd::Next);
+        assert_eq!(p("Please pause the music"), Cmd::Pause);
+        assert_eq!(p("turn the volume up"), Cmd::Louder);
+        assert_eq!(p("Turn down the volume."), Cmd::Quieter);
+        assert_eq!(p("play the previous song"), Cmd::Prev);
+        assert_eq!(p("add this to my like songs"), Cmd::Like);
+        assert_eq!(p("Play Please Please Please"), Cmd::Song("Please Please Please".into()));
         assert_eq!(p("Agla gaana"), Cmd::Next);
         assert_eq!(p("go back"), Cmd::Prev);
         assert_eq!(p("Pause!"), Cmd::Pause);

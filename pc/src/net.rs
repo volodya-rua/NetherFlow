@@ -573,6 +573,7 @@ impl Pace {
 struct No {
     of: String, // (the host — or the one address that led on to another, which said it)
     at: Option<Instant>, // (when it last did: None, its askers only gave up on it — gave_up)
+    told: Instant, // (when it was last left alone, either way: what was sent before that says nothing of it)
     all: Instant,
     behind: Instant,
     times: u32,
@@ -589,8 +590,14 @@ pub fn refused_for(url: &str) -> Duration {
 
 /// Whether an address's host said till when it's to be left alone, and that's still to come.
 pub fn told(url: &str) -> bool {
+    told_for(url).is_some()
+}
+
+/// How long still, in whole seconds as it says it (Retry-After).
+pub fn told_for(url: &str) -> Option<String> {
     let (host, now) = (host_of(url), Instant::now());
-    NOES.lock().unwrap().iter().any(|n| (n.of == host || n.of == url) && n.all > now)
+    let till = NOES.lock().unwrap().iter().filter(|n| (n.of == host || n.of == url) && n.all > now).map(|n| n.all).max()?;
+    Some((till - now).as_secs_f64().ceil().to_string())
 }
 
 /// Whether an address's host has said no since `t`: to a question just asked, or to another's while one waited its turn.
@@ -615,21 +622,33 @@ pub fn gave_up(of: &str, secs: u64) {
     leave(of, None, secs, false);
 }
 
+// (a Retry-After — seconds, or a date — in seconds from now: an hour at most)
+fn said_secs(after: Option<&str>) -> Option<u64> {
+    let till = |s: &str| u64::try_from(crate::shows::when(s) - crate::epoch_ms() as i64 / 1000).ok();
+    after.and_then(|s| s.trim().parse::<u64>().ok().or_else(|| till(s))).filter(|s| *s > 0).map(|s| s.min(3600))
+}
+
 fn leave(of: &str, after: Option<&str>, secs: u64, refused: bool) {
     let now = Instant::now();
-    let till = |s: &str| u64::try_from(crate::shows::when(s) - crate::epoch_ms() as i64 / 1000).ok();
-    let said = after.and_then(|s| s.trim().parse::<u64>().ok().or_else(|| till(s))).filter(|s| *s > 0).map(|s| s.min(3600));
+    let said = said_secs(after);
     let mut l = NOES.lock().unwrap();
     let i = l.iter().position(|n| n.of == of).unwrap_or_else(|| {
-        l.push(No { of: of.into(), at: None, all: now, behind: now, times: 0 });
+        l.push(No { of: of.into(), at: None, told: now, all: now, behind: now, times: 0 });
         l.len() - 1
     });
     let n = &mut l[i];
     n.at = if refused { Some(now) } else { n.at };
+    n.told = now;
     n.times += u32::from(now >= n.behind); // (several asked at one moment: one refusal)
     let rest = (said.unwrap_or(secs) << n.times.saturating_sub(1).min(6)).min(3600);
     n.all = n.all.max(now + Duration::from_secs(said.unwrap_or(0)));
     n.behind = n.behind.max(now + Duration::from_secs(rest));
+}
+
+/// It answered what was sent then: its rest is over — but for the time it said itself, or a "no" since.
+pub fn answered(of: &str, sent: Instant) {
+    let now = Instant::now();
+    NOES.lock().unwrap().retain(|n| now < n.all || sent < n.told || n.of != of);
 }
 
 /// The host of an address, as said_no is told of it.
@@ -647,10 +666,7 @@ fn heard(url: &str, at: &str, sent: Instant, res: &ureq::http::Response<ureq::Bo
             let own = host_of(&ureq::ResponseExt::get_uri(res).to_string()) == host_of(at);
             said_no(if own { host_of(url) } else { url }, till, 600);
         }
-        200 | 206 | 404 => {
-            let now = Instant::now();
-            NOES.lock().unwrap().retain(|n| now < n.all || Some(sent) < n.at || n.of != host_of(url) && n.of != url);
-        }
+        200 | 206 | 404 => [host_of(url), url].iter().for_each(|of| answered(of, sent)),
         _ => {}
     }
 }
@@ -713,7 +729,7 @@ pub fn text_unless(url: &str, headers: &[(&str, &str)], body: Option<&str>, stal
         head();
         // (Apple saying no, or not so fast: an error, not "no songs" — asked no more for now: search.rs)
         if apple && matches!(res.status().as_u16(), 403 | 429) {
-            *APPLE_NO.lock().unwrap() = Some(Instant::now());
+            apple_no(res.headers().get("retry-after").and_then(|v| v.to_str().ok()));
             return Err(format!("HTTP {}", res.status().as_u16()));
         }
         if !yt && !apple {
@@ -748,13 +764,23 @@ fn apples() -> std::sync::MutexGuard<'static, Vec<Instant>> {
     a
 }
 
-// (when it last said no, or not so fast)
-static APPLE_NO: Mutex<Option<Instant>> = Mutex::new(None);
+// (it said no, or not so fast: till when it rests — ten minutes, or longer if it says so itself)
+static APPLE_REST: Mutex<Option<Instant>> = Mutex::new(None);
+pub(crate) fn apple_no(after: Option<&str>) {
+    let till = Instant::now() + Duration::from_secs(said_secs(after).unwrap_or(0).max(600));
+    let mut r = APPLE_REST.lock().unwrap();
+    *r = Some(r.map_or(till, |t| t.max(till)));
+}
+
+/// How long still, in seconds, Apple's catalogue isn't asked for anything nobody pressed (0: it may be).
+pub fn apple_rest() -> f64 {
+    APPLE_REST.lock().unwrap().map_or(0., |t| t.saturating_duration_since(Instant::now()).as_secs_f64())
+}
 
 /// Whether Apple's catalogue may be asked for a page nobody has pressed yet (ahead.rs: page_room): it answers about twenty
-/// questions a minute, and half of them are left for what someone does ask; none for ten minutes once it said no.
+/// questions a minute, and half of them are left for what someone does ask; none while it rests.
 pub fn apple_room() -> bool {
-    apples().len() < 10 && APPLE_NO.lock().unwrap().is_none_or(|t| t.elapsed() > Duration::from_secs(600))
+    apples().len() < 10 && apple_rest() <= 0.
 }
 
 // (how long an answer of each kind takes to start: the last 20 of each — a slow connection is given three times its
@@ -917,15 +943,33 @@ pub fn long(url: &str, headers: &[(&str, &str)], body: Option<&str>) -> Result<S
     })
 }
 
-/// A picture's bytes (a cover: 4 MB at most).
+// Whether the terms are agreed to (about.rs)
+static AGREED: AtomicBool = AtomicBool::new(cfg!(test));
+pub fn agree(yes: bool) {
+    AGREED.store(yes, Relaxed);
+}
+pub fn agreed() -> bool {
+    AGREED.load(Relaxed)
+}
+
+/// A picture's bytes (a cover: 4 MB at most): none before the terms are agreed to.
 pub fn bytes(url: &str) -> Result<Vec<u8>, String> {
+    if !agreed() {
+        return Err("not agreed to yet".into());
+    }
     let to = at(url)?;
     let mut res = reached(agent(&to).get(&to).header("User-Agent", UA).config().max_idle_age(lines::idle(host_of(&to))).build().call().map_err(|e| {
         lines::doubt(host_of(&to));
         e.to_string()
     }))?;
-    if res.status().as_u16() != 200 {
-        return Err(format!("HTTP {}", res.status().as_u16()));
+    let code = res.status().as_u16();
+    if code != 200 {
+        // (too many asked, or busy and it says when to come back: left alone till then, ten minutes when it doesn't say — screen.rs)
+        let said = said_secs(res.headers().get("retry-after").and_then(|v| v.to_str().ok()));
+        if code == 403 || code == 429 || code >= 500 {
+            crate::screen::refused(url, if code == 429 { said.or(Some(crate::screen::REST)) } else { said });
+        }
+        return Err(format!("HTTP {code}"));
     }
     res.body_mut().with_config().limit(4 << 20).read_to_vec().map_err(|e| e.to_string())
 }
@@ -1237,6 +1281,11 @@ mod tests {
         // (one only busy, given up on by what nobody's waiting for: left alone by that, and it said no "no")
         gave_up("tired.example", 60);
         assert_eq!((left("https://tired.example/a"), refused_since("https://tired.example/a", began)), ((0., 60.), false));
+        // (an answer to what was asked before that says nothing of it either; to what was asked since: over)
+        heard("https://tired.example/a", "http://127.0.0.1:1/tired.example/a", began, &ok, true);
+        assert_eq!(left("https://tired.example/a"), (0., 60.));
+        heard("https://tired.example/a", "http://127.0.0.1:1/tired.example/a", Instant::now(), &ok, true);
+        assert_eq!(left("https://tired.example/a"), (0., 0.));
     }
 
     // a request that reached no internet (no name found, no route) says so; a host down, or one that said no, doesn't

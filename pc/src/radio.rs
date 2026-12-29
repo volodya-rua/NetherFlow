@@ -1317,6 +1317,9 @@ impl App {
                 p.vline(e, r.y_range(), Stroke::new(2., th.a));
             }
         }
+        if self.spread.on.is_some() {
+            return; // (a page reaches down to the timeline: spread.rs)
+        }
         let name = lbl("Repeat a part", th.a);
         let pills = [(a.map_or("Start here".into(), |a| format!("Start {}", mmss(a))), Act::PartStart, "ab-a"), (b.map_or("End here".into(), |b| format!("End {}", mmss(b))), Act::PartEnd, "ab-b")];
         let ws: Vec<f32> = pills.iter().map(|x| lbl(&x.0, th.a).w(500.).width(p) + 32.).collect();
@@ -1324,22 +1327,30 @@ impl App {
         // after .ab-bar .pill's —, 36.8 tall, so 48.8 in all)
         let bar = Rect::from_center_size(pos2(scrub.center().x, scrub.top() - self.ab_up() - 24.4), vec2(1. + 14. + name.width(p) + 8. + ws[0] + 8. + ws[1] + 8. + 36. + 6. + 1., 48.8));
         // (frosted, as the queue's panel is — the page's blur; on software graphics, plain)
-        crate::pages::shadow(&p, bar, 24.4, 14., 40., 0.5);
+        if !crate::themes::look::glass() {
+            crate::pages::shadow(&p, bar, 24.4, 14., 40., 0.5);
+        }
         if self.still {
             p.rect_filled(bar, 24.4, fade(th.bg, 0.92));
         } else {
-            let (k, bg) = (ui.ctx().pixels_per_point(), self.pal[0]);
-            let pane = crate::gfx::Pane { rect: [bar.min.x * k, bar.min.y * k, bar.width() * k, bar.height() * k], prm: [24.4 * k, 1., 0., crate::island::hide_pane(self.hide_k())], tint: [bg[0], bg[1], bg[2], 0.8] };
+            let (k, bg, at) = (ui.ctx().pixels_per_point(), self.pal[0], crate::themes::look::there(bar));
+            let (rect, kind) = ([at.min.x * k, at.min.y * k, at.width() * k, at.height() * k], crate::island::hide_pane(self.hide_k()));
+            let pane = if crate::themes::look::glass() { crate::themes::look::frost_pane(rect, 24.4 * k, kind, bg) } else { crate::gfx::Pane { rect, prm: [24.4 * k, 1., 0., kind], tint: [bg[0], bg[1], bg[2], 0.8], ..Default::default() } };
             p.add(crate::gfx::Layer::new(None, vec![pane]).callback(ui.max_rect()));
         }
-        p.rect_stroke(bar, 24.4, Stroke::new(1., th.hair()), egui::StrokeKind::Inside);
+        if !crate::themes::look::glass() {
+            p.rect_stroke(bar, 24.4, Stroke::new(1., th.hair()), egui::StrokeKind::Inside);
+        }
         ui.interact(bar, egui::Id::unique("ab-bar"), egui::Sense::CLICK); // (nothing under it takes its presses)
         let cy = bar.center().y;
         let mut x = name.paint(&p, pos2(bar.left() + 15., cy), Align2::LEFT_CENTER).right() + 8.;
         for ((words, act, id), w) in pills.into_iter().zip(ws) {
             let r = Rect::from_min_size(pos2(x, cy - 18.4), vec2(w, 36.8));
-            p.rect_stroke(r, 18.4, Stroke::new(1., th.a), egui::StrokeKind::Inside);
-            lbl(&words, th.a).w(500.).paint(&p, pos2(r.left() + 14., cy), Align2::LEFT_CENTER);
+            let ink = crate::themes::look::bead(&p, &th, r, false, 0., true).unwrap_or_else(|| {
+                p.rect_stroke(r, crate::themes::look::ends(r).min(18.4), Stroke::new(1., th.a), egui::StrokeKind::Inside);
+                th.a
+            });
+            lbl(&words, ink).w(500.).paint(&p, pos2(r.left() + 14., cy), Align2::LEFT_CENTER);
             if crate::ui::hit(ui, id, r, &words).clicked() {
                 acts.push(crate::Act::Radio(act));
             }

@@ -7,7 +7,7 @@
 // waits while the pointer's over it; the wheel, a drag (thrown, it carries on), the arrows once it has the keys and a
 // press on a side card move it; a press on the middle card does what a card on home did.
 use crate::pages::{Card, Pic};
-use crate::screen::{cover, cover_frost, cover_quarters, level, Cx};
+use crate::screen::{cover, cover_frost, cover_quarters, had, level, Cx};
 use crate::ui::{fade, mix, txt, Fam};
 use crate::{icons, Act, App};
 use eframe::egui::epaint::{Mesh, Vertex};
@@ -296,7 +296,12 @@ fn opacity(share: &[f32; C + 1], q: usize, o: f32) -> f32 {
 
 impl App {
     fn card_art(&mut self, ctx: &egui::Context, card: &Card, room: &mut u32) -> Art {
-        let one = |s: &mut Self, t: &crate::model::Track, room: &mut u32| cover(&mut s.covers, ctx, t, room).map(|p| (p, cover_quarters(&s.covers, &t.id), cover_frost(ctx, &s.covers, &t.id)));
+        // (a list's: its first song that has one — as tiles.rs covers4 —; a song's own card says when it has none)
+        let song = matches!(&card.pic, Pic::Song(_) | Pic::Round(_));
+        let one = |s: &mut Self, t: &crate::model::Track, room: &mut u32| {
+            let pic = cover(&mut s.covers, ctx, t, room);
+            if song { pic } else { had(&s.covers, &t.id) }.map(|p| (p, cover_quarters(&s.covers, &t.id), cover_frost(ctx, &s.covers, &t.id)))
+        };
         let songs: Vec<crate::model::Track> = match &card.pic {
             Pic::Tile(ic, ..) => return Art { pic: None, cols: None, frost: None, icon: Some(ic) },
             Pic::List(id) => self.lib.playlist(id).map(|l| l.tracks.iter().take(12).cloned().collect()).unwrap_or_default(),

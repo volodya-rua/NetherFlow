@@ -27,7 +27,7 @@ use crate::timeline::Now;
 use crate::ui::{Fam, Th};
 use crate::{gfx, moods, App};
 use eframe::egui::{self, pos2, vec2, Color32, FontFamily, FontId, Galley, Painter, Pos2, Rect, Shape, Stroke, Vec2};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
 /// A theme: its name, the page's note on it, its colours (the page's, the two accents, the ink), its faces (poster,
@@ -137,15 +137,28 @@ pub const SKINS: [Skin; 6] = [
     },
 ];
 
+/// The theme with no look of SKINS: the panels, menus and buttons of glass over everything NetherFlow's own.
+pub const GLASS: &str = "Glass";
+
 /// The theme's timelines (Settings › Timeline gives way to them while one is on: timeline.rs draws them from here).
 pub const BARS: [&str; 6] = ["Pencil", "Web", "XP", "Tactical", "Ops", "Lap"];
 
 // (the theme on, for what draws without the app at hand — the faces, the cursors: its place in SKINS, or none)
 static ON: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// The magazine's pages are being drawn (spread.rs): there alone Blocks' dark words, on a field of the mood's colour, have no shadow.
+static FIELD: AtomicBool = AtomicBool::new(false);
+pub fn field(on: bool) {
+    FIELD.store(on, Relaxed);
+}
 
 /// A theme's lines for the app's: Blocks sets its words' lines 1.25 their size, the page's own 1.6 (.skin-blocks).
 pub fn lh_k() -> f32 {
     if on().is_some_and(|s| s.name == "Blocks") { 1.25 / 1.6 } else { 1. }
+}
+
+/// How much larger the theme's mono face is set, to read as the app's own does (Blocks' is very small for its size).
+pub fn mono_k() -> f32 {
+    on().map_or(1., |s| s.mono_k)
 }
 
 fn on() -> Option<&'static Skin> {
@@ -156,6 +169,7 @@ fn on() -> Option<&'static Skin> {
 #[derive(Default)]
 pub struct State {
     on: Option<usize>,         // (the theme on: its place in SKINS)
+    glass: bool,               // (Glass on: no theme of SKINS — NetherFlow's own look, its panels and buttons of glass: themes/look.rs)
     extras: Extras,            // (each theme's extras, as they stand)
     cards: cards::Made,        // (the mood menu's cards' pictures — cards.rs)
     agent: tactical::Made,     // (Tactical's agents' pictures, and the one by the lyrics — tactical.rs)
@@ -239,6 +253,11 @@ fn face_in(s: &Skin, t: &crate::ui::Txt, own: FontFamily) -> (FontFamily, f32, f
     }
 }
 
+/// The theme on's own poster face (none on: the app's).
+pub fn poster_face() -> Option<&'static str> {
+    on().map(|s| s.faces[0])
+}
+
 /// Which theme's faces are on (ui.rs: words laid out in one aren't another's).
 pub fn on_at() -> usize {
     ON.load(Relaxed)
@@ -263,10 +282,11 @@ fn upper_in(s: &Skin, t: &crate::ui::Txt) -> bool {
 pub fn shadow(t: &crate::ui::Txt, p: &Painter, at: Pos2, g: &Arc<Galley>) {
     let Some(s) = on() else { return };
     let msg = t.el == "msg" || t.el == "msg-em";
+    let dark = FIELD.load(Relaxed) && 2 * t.col.r().max(t.col.g()).max(t.col.b()) as u32 <= t.col.a() as u32; // (a magazine page's dark words, on a field of the mood's colour: a dark shadow would only smudge them)
     let (by, col): (&[Vec2], Color32) = match s.name {
         "Spider" if t.el == "title" => (&[vec2(3., 3.)], Color32::BLACK),
         "Spider" if msg => (&[vec2(4., 4.), vec2(-1., -1.), vec2(1., -1.), vec2(-1., 1.)], Color32::BLACK),
-        "Blocks" if t.el != "btn" && !look::in_panel(p, at) => (&[vec2(2., 2.)], Color32::from_rgba_unmultiplied(30, 30, 30, 191)),
+        "Blocks" if t.el != "btn" && !dark && !look::in_panel(p, at) => (&[vec2(2., 2.)], Color32::from_rgba_unmultiplied(30, 30, 30, 191)),
         "Ops" if msg || SHADOWED.contains(&t.el) => (&[vec2(0., 1.)], Color32::from_black_alpha(100)),
         // (Ops' small words on the bright sand: a dark drop under them and a second coat of their own colour, so dim
         // ones read as a game's HUD text does)
@@ -358,7 +378,7 @@ pub fn first_scene(store: &crate::store::Store) -> &str {
         Some(_) => crate::settings::bg_named(over).unwrap_or(over),
         None => {
             let v = store.get("netherflow.theme");
-            if v == crate::extreme::mv::OWN && std::path::Path::new(store.get(crate::extreme::mv::OWN_KEY)).is_file() { "Gradient" } else { crate::settings::bg_named(v).unwrap_or("") } // (the Gallery's video: over the Gradient)
+            if v == crate::extreme::mv::OWN && std::path::Path::new(store.get(crate::extreme::mv::OWN_KEY)).is_file() { "Gradient" } else if v.is_empty() { crate::settings::BACKGROUND } else { crate::settings::bg_named(v).unwrap_or("Smoke") } // (the Gallery's video: over the Gradient)
         }
     }
 }
@@ -492,6 +512,31 @@ impl App {
         self.themes.on.map(|k| &SKINS[k])
     }
 
+    /// Whether Glass is on: NetherFlow's own look — its background, moods, faces and timeline —, its panels, menus and
+    /// buttons of glass (themes/look.rs).
+    pub fn glass(&self) -> bool {
+        self.themes.glass
+    }
+
+    /// Which glass it is (the mood menu's Glass): 0 Frost, 1 Clear, 2 Smoke.
+    pub fn glass_kind(&self) -> u8 {
+        match self.knob(GLASS).as_str() {
+            "Clear" => 1,
+            "Smoke" => 2,
+            _ => 0,
+        }
+    }
+
+    /// What a theme's card says of it, under the pointer.
+    pub fn theme_says(name: &str) -> &'static str {
+        SKINS.iter().find(|s| s.name == name).map_or(if name == GLASS { "NetherFlow's own look, its panels and buttons of glass" } else { "NetherFlow's own look: the moods, and every background" }, |s| s.note)
+    }
+
+    /// The theme's name, as Settings' Theme and the cards have it.
+    pub fn theme_name(&self) -> &'static str {
+        self.theme().map_or(if self.themes.glass { GLASS } else { "NetherFlow" }, |s| s.name)
+    }
+
     /// Its colours, over the mood's (settings.rs's mood_now).
     pub fn theme_mood(&self) -> Option<moods::Mood> {
         self.theme().map(|s| moods::Mood { name: s.name, bg: s.bg, a: s.a, b: s.b, ink: s.ink, fx: [1., 1., 1., 1.] })
@@ -577,7 +622,7 @@ impl App {
         if k.is_some_and(|k| SKINS[k].name == "Blocks") {
             _ = blocks::map(); // (its world begun now, on a thread of its own: there by its first frame, or soon after)
         }
-        self.themes.on = k;
+        (self.themes.on, self.themes.glass) = (k, false);
         ON.store(k.unwrap_or(usize::MAX), Relaxed);
         crate::fonts::theme(k.map(|k| SKINS[k].name));
         self.themes.extras = Extras { seed: self.themes.extras.seed | 1, ..Default::default() };
@@ -588,6 +633,9 @@ impl App {
     /// The rows while a theme is on (settings.rs): the mood menu's Background with the theme's own scene first; in
     /// Settings, Tactical's Agent under Tiles, and the lyrics' font and the timeline gone (the theme's own).
     pub fn themes_rows(&self, mut rows: Vec<Row>, menu: bool) -> Vec<Row> {
+        if self.themes.glass && !menu {
+            rows.retain(|r| r.label != crate::settings::FROSTED); // (they're all glass)
+        }
         let Some(k) = self.themes.on else { return rows };
         let s = &SKINS[k];
         if menu {
@@ -596,7 +644,8 @@ impl App {
                     r.kind = Kind::Seg(bg_names(k, names));
                 }
                 r.cur = if self.store.get("netherflow.skinbg").is_empty() { s.name } else { self.kept_bg() }.to_string();
-                r.note = format!("{}: the theme's own. {}", s.name, r.note);
+                let own = if ["Tactical", "Ops"].contains(&s.name) { "Pictures: your own, shots from your games too. " } else { "" };
+                r.note = format!("{}: the theme's own. {own}{}", s.name, r.note);
             }
             return rows;
         }
@@ -619,8 +668,12 @@ impl App {
     /// quality (another than Redline's takes Redline off — and is still set: false), Tactical's agent.
     pub fn themes_set(&mut self, _ctx: &egui::Context, label: &str, v: &str) -> bool {
         match label {
-            "Theme" if v == "NetherFlow" || SKINS.iter().any(|s| s.name == v) => {
+            "Theme" if v == "NetherFlow" || v == GLASS || SKINS.iter().any(|s| s.name == v) => {
                 self.theme_pick(SKINS.iter().position(|s| s.name == v));
+                if v == GLASS {
+                    self.store.set("netherflow.skin", v);
+                    self.themes.glass = true;
+                }
                 true
             }
             "Background" if self.theme().is_some() => {
@@ -657,7 +710,9 @@ impl App {
         let v = self.store.get("netherflow.skin");
         let q = self.bgq().name;
         let k = SKINS.iter().position(|s| s.name == v).filter(|&k| SKINS[k].needs.is_none_or(|n| n == q));
+        let glass = v == GLASS;
         self.themes_on(k);
+        self.themes.glass = glass;
     }
 
     /// A song begins: the extras afresh for it (its banners, its bomb, its sound effects).
@@ -776,13 +831,14 @@ impl App {
 
     /// For the tests: the theme, its scene and timeline, the faces, and its extras as they stand.
     pub fn themes_log(&self) -> Vec<String> {
+        let held = crate::gfx::HELD.load(std::sync::atomic::Ordering::Relaxed);
         let Some(s) = self.theme() else {
-            return vec![format!("   theme - | scene {} | bar {}", self.background(), self.bar())];
+            return vec![format!("   theme - | scene {} | bar {} | programs {held}", self.background(), self.bar())];
         };
         let x = &self.themes.extras;
         let bg = self.background();
         let seen = if self.themes.seen.0 == bg { self.themes.seen.1 } else { 0 };
-        let mut out = vec![format!("   theme {} | scene {bg} | bar {} | q {} | face {} / {} / {} | drawn {seen} frames", s.name, self.bar(), self.bgq().name, s.faces[0], s.faces[1], s.faces[2])];
+        let mut out = vec![format!("   theme {} | scene {bg} | bar {} | q {} | face {} / {} / {} | drawn {seen} frames | programs {held}", s.name, self.bar(), self.bgq().name, s.faces[0], s.faces[1], s.faces[2])];
         let banner = x.banner.as_ref().map_or("-", |b| b.0);
         match s.name {
             "Tactical" => out.push(format!("   agent {} | pick {} | drawn {} | banner {banner} | still {}", self.themes.agent.cur.map_or("-", |a| AGENTS[a.0].name), self.agent_pref(), self.themes.agent.drawn(), self.themes.agent.still.map_or("-".into(), |r| format!("{:.2} {:.2} {:.2} {:.2}", r.min.x, r.min.y, r.width(), r.height())))),

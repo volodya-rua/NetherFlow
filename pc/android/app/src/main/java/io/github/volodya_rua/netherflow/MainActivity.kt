@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.roundToInt
@@ -45,15 +46,15 @@ class MainActivity : ComponentActivity() {
         volumeControlStream = AudioManager.STREAM_MUSIC
         Core.start(this, saved != null)
         setContent { Screen() }
-        if (saved == null) link(intent) // (made again by Android: what first opened it isn't asked again)
+        if (saved == null) { look(intent); link(intent) } // (made again by Android: what first opened it isn't asked again)
     }
 
     /** The screen turned across, whichever way up the phone is held; or as it's held. A TV's is always across. */
     fun across(on: Boolean) { requestedOrientation = if (on || Core.tv) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
 
     // (shown or out of sight: out of sight the app's own work runs with nothing drawn)
-    override fun onStart() { super.onStart(); Core.nativeSend("shown", "1"); Phone.tell() }
-    override fun onStop() { Core.nativeSend("shown", "0"); super.onStop() }
+    override fun onStart() { super.onStart(); Core.nativeSend("shown", "1"); Isle.seen(this, true); Phone.tell() }
+    override fun onStop() { Listen.left(); Core.nativeSend("shown", "0"); Isle.seen(applicationContext, false); super.onStop() }
     override fun onDestroy() { if (Core.act === this) Core.act = null; super.onDestroy() }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -94,15 +95,19 @@ class MainActivity : ComponentActivity() {
     override fun onRequestPermissionsResult(code: Int, perms: Array<String>, got: IntArray) {
         super.onRequestPermissionsResult(code, perms, got)
         if (code == Files.SAVE) Files.allowed(this, got.firstOrNull() == PackageManager.PERMISSION_GRANTED)
-        if (code == Phone.NOTES) Phone.answered(this, got.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        if (code == Phone.NOTES || code == Phone.PLAYER) Phone.answered(this, got.firstOrNull() == PackageManager.PERMISSION_GRANTED, code == Phone.NOTES)
         if (code == Listen.ASK) Listen.answered(this, got.firstOrNull() == PackageManager.PERMISSION_GRANTED)
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); if (!Install.answer(this, intent)) link(intent) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); look(intent); if (!Install.answer(this, intent)) link(intent) }
+
+    // (any app may send something in it that only that app can read: before Android 13 the first look at any of it fails
+    // then, and only the first. It's this one, so NetherFlow doesn't end by it)
+    private fun look(i: Intent?) { runCatching { i?.hasExtra("") } }
 
     // (a NetherFlow link opened with the app — a shared song or playlist —, or words shared to it: to the app)
     private fun link(i: Intent?) {
-        if (i?.getBooleanExtra("nfCar", false) == true) moveTaskToBack(true) // (opened by a car's pick: the phone stays as it was)
+        if (i?.getBooleanExtra("nfCar", false) == true) { moveTaskToBack(true); return } // (opened by a car's pick: the phone stays as it was, and nothing more is opened out of sight)
         if (i?.getStringExtra("nfOpen") == "update") { Core.press("shut"); Core.press("settings") } // (an update's notification tapped: opened, never shut by it)
         val u = when (i?.action) {
             Intent.ACTION_VIEW -> i.dataString
@@ -123,9 +128,15 @@ class MainActivity : ComponentActivity() {
 private fun Screen() {
     val pal = pal(Ui.look)
     val d = LocalDensity.current
-    // (the clock and the battery over a light mood: dark)
-    val light = rgb(Ui.look.bg).luminance() > 0.5f
-    LaunchedEffect(light) { Core.act?.let { it.enableEdgeToEdge(if (light) SystemBarStyle.light(0, 0) else SystemBarStyle.dark(0), if (light) SystemBarStyle.light(0, 0) else SystemBarStyle.dark(0)) } }
+    // (the clock and the battery over a light mood: dark; so the phone's buttons, over the page's own ground)
+    val page = rgb(Ui.look.bg).luminance() > 0.5f
+    val light = Ui.whole ?: Ui.bars?.second ?: page; val foot = Ui.whole ?: page
+    LaunchedEffect(light, foot) { val ink = { dark: Boolean -> if (dark) SystemBarStyle.light(0, 0) else SystemBarStyle.dark(0) }; Core.act?.let { it.enableEdgeToEdge(ink(light), ink(foot)) } }
+    // (a part of the screen, another app beside it: whether a magazine's page has the room — Rust asks too)
+    val win = LocalWindowInfo.current.containerSize; val dp = d.density * Ui.look.size
+    val small = win.width > 0 && !roomy(win.width / dp, win.height / dp)
+    Ui.small = small // (now, not after: the pages under this ask for it in the same go)
+    LaunchedEffect(small) { Core.nativeSend("small", if (small) "1" else "0") }
     // (Side by side: its cover and its lyrics beside each other want the screen across, from the next start too; the
     // layout is edited upright)
     val side = Ui.look.side; val told = Ui.look.name.isNotEmpty()

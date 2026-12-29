@@ -13,6 +13,8 @@ use std::collections::HashMap;
 use eframe::egui_wgpu::{self, wgpu};
 
 const TAU: f32 = std::f32::consts::TAU;
+/// Settings › Play button words: the ones that turn round it; Off: the button alone, and no bigger under the pointer (a phone's: Player.kt).
+pub const WORDS: &str = "Play button words";
 const BADGE: &str = "PLAY IT LOUD ✦ NETHERFLOW ✦ PLAY IT LOUD ✦ NETHERFLOW ✦";
 
 /// Windows 11: the window's corners rounded (it has no frame of its own to round them). And its frames paced by the
@@ -628,16 +630,24 @@ pub(crate) fn fetching(at: &std::path::Path) -> Option<Fetching> {
 pub fn cover_kept(urls: &str) -> Option<Vec<u8>> {
     std::fs::read(kept_at(&cover_plan(urls).first()?.0)?).ok()
 }
-/// A cover's picture as the file it is, for the island: the one kept, else asked at its addresses in turn (cover_plan,
-/// at once: its own thread) and kept — as the main window's are, so either finds the other's.
+/// The song playing's picture as the file it is, for the island: the one kept, else asked at its addresses in turn
+/// (cover_plan, at once: its own thread) and kept — as the main window's are, so either finds the other's.
 pub fn cover_bytes(urls: &str) -> Option<Vec<u8>> {
+    cover_asked(urls, true).ok()
+}
+/// The same, or any song's (`now` false: not while its server rests); Err: none came — true: there's none at any of
+/// them, false: they couldn't be asked.
+pub(crate) fn cover_asked(urls: &str, now: bool) -> Result<Vec<u8>, bool> {
     let plan = cover_plan(urls);
-    let at = kept_at(&plan.first()?.0);
+    let at = kept_at(&plan.first().ok_or(true)?.0);
+    cover_kept_at(&plan, at, now)
+}
+fn cover_kept_at(plan: &[(String, u64)], at: Option<std::path::PathBuf>, now: bool) -> Result<Vec<u8>, bool> {
     // (one being fetched already — the start's warm-up's: waited for, 10 s at most)
     let mut mine = None;
     for _ in 0..100 {
         if let Some(b) = at.as_ref().and_then(|f| std::fs::read(f).ok()) {
-            return Some(b);
+            return Ok(b);
         }
         mine = at.as_deref().map(fetching);
         if !matches!(mine, Some(None)) {
@@ -645,12 +655,32 @@ pub fn cover_bytes(urls: &str) -> Option<Vec<u8>> {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    let b = plan.iter().find_map(|(u, _)| crate::net::bytes(u).ok().filter(|b| crate::edges::pictures::decode(b).is_some()))?;
-    if let Some(f) = &at {
+    let (mut none, mut no) = (true, Vec::new()); // (no: the servers that have just said so — not asked for its other sizes)
+    let mut ask = |u: &str| {
+        if no.contains(&host_of(u)) || !may(u, now) {
+            none = false;
+            kept_back(u);
+            return None;
+        }
+        let got = crate::net::bytes(u).map_err(|why| {
+            none &= not_there(&why);
+            if busy(&why) {
+                rest(u, REST);
+                kept_back(u);
+                no.push(host_of(u));
+            } else if no_more(u, &why) {
+                no.push(host_of(u));
+            }
+        });
+        got.ok().filter(|b| crate::edges::pictures::decode(b).is_some())
+    };
+    let (b, from) = plan.iter().find_map(|(u, _)| Some((ask(u)?, u))).ok_or(none)?;
+    // (another server's, the cover's own not asked or busy: shown, not kept in its place)
+    if let Some(f) = at.as_ref().filter(|_| none || host_of(from) == host_of(&plan[0].0)) {
         keep_cover(f, &b);
     }
     drop(mine);
-    Some(b)
+    Ok(b)
 }
 pub(crate) fn keep_cover(at: &std::path::Path, b: &[u8]) {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -750,8 +780,8 @@ pub(crate) fn cover_plan(urls: &str) -> Vec<(String, u64)> {
 }
 
 // a cover asked for: its id, its addresses (its own, and after a space each the row's other covers), its size, and
-// which of cover_plan's tries it's at
-type Job = (String, String, u32, usize, egui::Context);
+// which of cover_plan's tries it's at — and whether an address before it only couldn't be asked (its server busy…)
+type Job = (String, String, u32, (usize, bool), egui::Context);
 
 // Each image server's turn and rest: asked 300 ms apart at most when a cover is asked again, its turn half a minute
 // ahead at most (the page's coverNext); one that said "too many" (429), or 500 and up, left alone for 10 minutes (the
@@ -771,9 +801,66 @@ fn turn(u: &str, wait: std::time::Duration) -> std::time::Instant {
     *next = at + std::time::Duration::from_millis(300);
     at
 }
-pub(crate) fn rest(u: &str) {
+/// Its server left alone for `secs` from now, or as long as it already is (it's busy: REST, ten minutes).
+pub(crate) fn rest(u: &str, secs: u64) {
     let now = std::time::Instant::now();
-    hosts().lock().unwrap().entry(host_of(u)).or_insert((now, now)).1 = now + std::time::Duration::from_secs(600);
+    let mut h = hosts().lock().unwrap();
+    let till = &mut h.entry(host_of(u)).or_insert((now, now)).1;
+    *till = (*till).max(now + std::time::Duration::from_secs(secs));
+}
+pub(crate) const REST: u64 = 600;
+// Pictures a server has refused, by their addresses — each with its other sizes' (two sizes of one picture always share
+// one of them) —: 2 or more, not asked of it again while it rests
+static REFUSED: std::sync::LazyLock<std::sync::Mutex<HashMap<String, u8>>> = std::sync::LazyLock::new(Default::default);
+fn sizes(u: &str) -> Vec<String> {
+    let u = if u.contains("ytimg.com/") { u.split('?').next().unwrap_or(u) } else { u }; // (its thumbnails' signed extras apart)
+    let mut all = cover_tries(u);
+    all.push(u.into());
+    all
+}
+/// It said "too many", or when to come back (net.rs: bytes): `said`, in how many seconds; None: it only
+/// failed — once more is allowed.
+pub(crate) fn refused(u: &str, said: Option<u64>) {
+    let still = resting(u);
+    rest(u, said.unwrap_or(0));
+    let mut no = REFUSED.lock().unwrap();
+    // (its server itself, while it rests: told to wait — all of that rest, whatever else of it only fails meanwhile —, or only failing)
+    let n = no.entry(host_of(u)).or_default();
+    *n = if said.is_some() { 2 } else if still { *n } else { 0 };
+    for s in sizes(u) {
+        let n = no.entry(s).or_default();
+        *n = n.saturating_add(if said.is_some() { 2 } else { 1 });
+    }
+}
+// When the next rest that keeps a cover from being asked for is over, and how many such have been
+static KEPT_BACK: std::sync::Mutex<(Option<std::time::Instant>, u32)> = std::sync::Mutex::new((None, 0));
+fn kept_back(u: &str) {
+    let till = hosts().lock().unwrap().get(&host_of(u)).map(|h| h.1).filter(|t| *t > std::time::Instant::now());
+    let mut k = KEPT_BACK.lock().unwrap();
+    k.0 = k.0.into_iter().chain(till).min(); // (one still resting then is kept back anew)
+}
+/// How many times the servers' rests have ended with covers left to ask for: one more, and they're asked for now — the
+/// phone's pictures (phone.rs), Song Wall's cards (wall.rs).
+pub(crate) fn rests_over() -> u32 {
+    let mut k = KEPT_BACK.lock().unwrap();
+    if k.0.is_some_and(|t| t <= std::time::Instant::now()) {
+        *k = (None, k.1.wrapping_add(1));
+    }
+    k.1
+}
+// a second 403 for one picture: its server's other sizes of it aren't asked for (after the first, one more is: a signed
+// address's plain one is often there)
+fn no_more(u: &str, why: &str) -> bool {
+    let no = REFUSED.lock().unwrap();
+    why == "HTTP 403" && sizes(u).iter().any(|s| no.get(s).is_some_and(|n| *n >= 2))
+}
+/// Whether a cover may be asked for at an address now: not while its server rests — but the song playing's (`now`), of
+/// one that has only failed, not said to wait, till it has failed for that one too.
+fn may(u: &str, now: bool) -> bool {
+    !resting(u) || now && {
+        let no = REFUSED.lock().unwrap();
+        !sizes(u).iter().chain([&host_of(u)]).any(|s| no.get(s).is_some_and(|n| *n >= 2))
+    }
 }
 pub(crate) fn resting(u: &str) -> bool {
     hosts().lock().unwrap().get(&host_of(u)).is_some_and(|h| h.1 > std::time::Instant::now())
@@ -782,7 +869,7 @@ pub(crate) fn resting(u: &str) -> bool {
 // Covers that didn't come for want of an answer (offline a moment): asked for again when the internet's back — a cover
 // that comes from it says so, and one of them is asked again every 30 s to see.
 static MISSED: std::sync::Mutex<Vec<Job>> = std::sync::Mutex::new(Vec::new());
-fn covers_back() {
+pub(crate) fn covers_back() {
     let back = std::mem::take(&mut *MISSED.lock().unwrap());
     for job in back {
         let at = turn(&job.1, std::time::Duration::ZERO);
@@ -823,11 +910,11 @@ fn later(job: Job, at: std::time::Instant) {
     let _ = tx.send((at, job));
 }
 
-// The song playing's id: its cover is asked ahead of the rest, on a thread of its own, never kept back by its server's
-// rest nor its turn, and kept when the others are dropped (thin) — the lyrics stage, the player, the Cover view, the island
+// The song playing's id: its cover is asked ahead of the rest, on a thread of its own, kept back by its server's rest only
+// once that has refused it too (may), never by its turn, and kept when the others are dropped (thin) — the lyrics stage, the player, the Cover view, the island
 // all show it, and a long list's covers asked first had it wait behind them (20 Dec: "Still … doesn't load properly")
 static PLAYING: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-fn playing(id: &str) -> bool {
+pub(crate) fn playing(id: &str) -> bool {
     let p = PLAYING.lock().unwrap();
     !p.is_empty() && id.trim_end_matches(" 600") == *p
 }
@@ -874,14 +961,14 @@ fn thin(covers: &mut Covers) {
     }
     let ready = READY.lock().unwrap_or_else(|e| e.into_inner());
     if covers.len() > 300 + covers.keys().filter(|id| ready.contains(*id)).count() {
-        covers.retain(|id, _| playing(id) || ready.contains(id)); // ponytail: every other cover dropped at once; an LRU if it shows
+        covers.retain(|id, _| playing(id) || ready.contains(id) || id == NO_COVER_ID); // ponytail: every other cover dropped at once; an LRU if it shows
     }
 }
 /// Covers drawn since the last look with their picture, and without (warm.rs: a folder opened shows every one in its
 /// first frame).
 pub(crate) static DRAWN: [std::sync::atomic::AtomicU32; 2] = [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
 
-fn ask_cover(id: String, url: String, size: u32, n: usize, ctx: egui::Context) {
+fn ask_cover(id: String, url: String, size: u32, n: (usize, bool), ctx: egui::Context) {
     static ASK: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
     if playing(&id) {
         std::thread::spawn(move || fetch((id, url, size, n, ctx))); // (the song playing's: ahead of the list's)
@@ -903,34 +990,49 @@ fn ask_cover(id: String, url: String, size: u32, n: usize, ctx: egui::Context) {
     let _ = tx.send((id, url, size, n, ctx));
 }
 
-fn fetch((id, url, size, n, ctx): Job) {
+fn fetch((id, url, size, (n, unsure), ctx): Job) {
     let plan = cover_plan(&url);
-    let from = plan[n.min(plan.len() - 1)].0.clone();
+    let mut n = n.min(plan.len() - 1);
     let now = playing(&id);
     // (a song saved on this device: its own cover kept beside it, there with no internet too — saved.rs; then one kept
     // from before — neither waits for a server's rest)
     let read = |b: Vec<u8>| crate::edges::pictures::decode(&b).map(|im| (im, b)); // (a WebP too: Windows' own reader)
-    let at = kept_at(&plan[0].0);
+    let mut at = kept_at(&plan[0].0);
     let song = id.trim_end_matches(" 600");
     let mut got = crate::saved::kept_cover(song).and_then(read);
     let from_saved = got.is_some();
     got = got.or_else(|| at.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(read));
-    // (its server left alone for now: asked when that's over, in its turn — the song playing's asked all the same)
-    if got.is_none() && !now && resting(&from) {
-        let at = turn(&from, std::time::Duration::ZERO);
-        later((id, url, size, n, ctx), at);
+    // (before the terms are agreed to: asked for once they are — covers_back)
+    if got.is_none() && !crate::net::agreed() {
+        MISSED.lock().unwrap().push((id, url, size, (n, unsure), ctx));
         return;
     }
+    // (its server left alone for now: asked when that's over, in its turn — the song playing's: at the next one that may be)
+    let first = n;
+    if got.is_none() {
+        let end = if now { plan.len() } else { n + 1 };
+        let Some(k) = (n..end).find(|&k| may(&plan[k].0, now)) else {
+            let at = turn(&plan[n].0, std::time::Duration::ZERO);
+            later((id, url, size, (n, unsure), ctx), at);
+            return;
+        };
+        n = k;
+    }
+    let from = plan[n].0.clone();
     // (then the internet's, kept for next time — under its own address)
     let mut why = String::new();
     if got.is_none() {
         // (being fetched already — the start's warm-up's: read where it's kept once it's come, never asked twice)
         let mine = at.as_deref().map(fetching);
         if matches!(mine, Some(None)) {
-            later((id, url, size, n, ctx), std::time::Instant::now() + std::time::Duration::from_millis(300));
+            later((id, url, size, (n, unsure), ctx), std::time::Instant::now() + std::time::Duration::from_millis(300));
             return;
         }
         got = crate::net::bytes(&from).map_err(|e| why = e).ok().and_then(read);
+        // (another server's, the cover's own not asked or busy: shown, not kept in its place)
+        if (unsure || n > first) && host_of(&from) != host_of(&plan[0].0) {
+            at = None;
+        }
         if let (Some((_, b)), Some(f)) = (&got, &at) {
             keep_cover(f, b);
         }
@@ -939,25 +1041,33 @@ fn fetch((id, url, size, n, ctx): Job) {
             covers_back(); // (the internet answers: covers it didn't, asked for again)
         }
     }
+    let unsure = unsure || n > first || !why.is_empty() && !not_there(&why);
     // (one that didn't come — its server busy, a moment offline, a size it hasn't got — asked for again at its other
     // addresses, a little later each time, then the row's other covers: cover_plan; none came for want of an answer:
     // asked for again when the internet's back)
     if got.is_none() && crate::net::on() {
-        if why.strip_prefix("HTTP ").and_then(|c| c.parse::<u16>().ok()).is_some_and(|c| c == 429 || c >= 500) {
-            rest(&from);
+        let mut k = n + 1;
+        if busy(&why) {
+            rest(&from, REST);
         }
-        if let Some((next, wait)) = plan.get(n + 1) {
+        if busy(&why) && now || no_more(&from, &why) {
+            k += plan.iter().skip(k).take_while(|p| host_of(&p.0) == host_of(&from)).count(); // (not its other sizes: another server's)
+        }
+        if let Some((next, wait)) = plan.get(k) {
             let wait = std::time::Duration::from_millis(*wait);
             let at = if now { std::time::Instant::now() + wait } else { turn(next, wait) };
-            later((id, url, size, n + 1, ctx), at);
+            later((id, url, size, (k, unsure), ctx), at);
             return;
         }
         if !why.is_empty() && !why.starts_with("HTTP ") {
-            MISSED.lock().unwrap().push((id.clone(), url.clone(), size, 0, ctx.clone()));
+            MISSED.lock().unwrap().push((id.clone(), url.clone(), size, (0, false), ctx.clone()));
         }
     }
     if got.is_none() {
         missed(&id, &url);
+        if !unsure {
+            bare(&id, true);
+        }
     }
     let img = got.map(|(im, _)| {
         let im = at_most(im, size).to_rgba8();
@@ -1022,6 +1132,9 @@ fn read_cover(id: String, src: String, big: u32, ctx: egui::Context) {
                     let im = at_most(im, big).to_rgba8();
                     made(&ctx, egui::ColorImage::from_rgba_unmultiplied([im.width() as usize, im.height() as usize], &im), &id, Some(from))
                 });
+                if img.is_none() && !id.starts_with("q:") {
+                    bare(&id, true); // (nothing in it, nor kept for it; an imported one's still being looked for)
+                }
                 GOT.lock().unwrap().push((id, img));
                 ctx.request_repaint();
             }
@@ -1042,14 +1155,60 @@ pub(crate) fn urls_of(t: &Track) -> String {
     urls.join(" ")
 }
 
+/// The picture of a song that has none anywhere: NO COVER FOUND, drawn for the app.
+pub(crate) const NO_COVER: &[u8] = include_bytes!("../assets/nocover.jpg");
+// (… as a cover, one for all such songs, by this id)
+const NO_COVER_ID: &str = " none";
+// The songs with none: nothing in their file nor kept for them, no address known; or none of theirs had it.
+static BARE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+/// Whether a song has no picture anywhere, as it's found out (an imported one not found yet: once it's been looked for —
+/// bridge.rs; one chosen for a song of your own: it has again).
+pub(crate) fn bare(id: &str, none: bool) {
+    let mut l = BARE.lock().unwrap();
+    if none {
+        l.insert(id.into());
+    } else {
+        l.remove(id);
+    }
+}
+pub(crate) fn is_bare(id: &str) -> bool {
+    BARE.lock().unwrap().contains(id)
+}
+/// Why a cover didn't come says there is none — its server doesn't have it —, not that it couldn't be asked for.
+fn not_there(why: &str) -> bool {
+    matches!(why, "HTTP 404" | "HTTP 410")
+}
+// … that its server has said "too many", or failed: it's left alone ten minutes (rest)
+fn busy(why: &str) -> bool {
+    why.strip_prefix("HTTP ").and_then(|c| c.parse::<u16>().ok()).is_some_and(|c| c == 429 || c >= 500)
+}
+fn no_cover(covers: &mut Covers, ctx: &egui::Context) -> Option<(egui::TextureId, Rect)> {
+    if !covers.contains_key(NO_COVER_ID) {
+        covers.insert(NO_COVER_ID.into(), None);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let img = crate::edges::pictures::decode(NO_COVER).map(|im| {
+                let im = at_most(im, 600).to_rgba8(); // (as big as the Cover view shows it: its words stay sharp there)
+                made(&ctx, egui::ColorImage::from_rgba_unmultiplied([im.width() as usize, im.height() as usize], &im), NO_COVER_ID, None)
+            });
+            GOT.lock().unwrap().push((NO_COVER_ID.into(), img));
+            ctx.request_repaint();
+        });
+    }
+    had(covers, NO_COVER_ID)
+}
+
 pub fn cover(covers: &mut Covers, ctx: &egui::Context, t: &Track, room: &mut u32) -> Option<(egui::TextureId, Rect)> {
-    if t.src.is_empty() && !t.art.is_empty() && !matches!(covers.get(&t.id), Some(Some(_))) {
-        // (the catalogue's picture: asked for, shown when it comes)
+    if t.src.is_empty() && !matches!(covers.get(&t.id), Some(Some(_))) {
+        // (the catalogue's picture, or its upload's own: asked for, shown when it comes)
         let urls = urls_of(t);
-        if want(covers, &t.id, &urls) {
+        if !urls.is_empty() && want(covers, &t.id, &urls) {
+            if !covers.contains_key(&t.id) && !TRIED.lock().unwrap().get(&t.id).is_some_and(|e| e.2 > 0) {
+                bare(&t.id, false); // (an imported song nobody had a cover of, played since: it has its upload's now — till that's not there either)
+            }
             thin(covers);
             covers.insert(t.id.clone(), None);
-            ask_cover(t.id.clone(), urls, 300, 0, ctx.clone());
+            ask_cover(t.id.clone(), urls, 300, (0, false), ctx.clone());
         }
     }
     if !covers.contains_key(&t.id) {
@@ -1087,7 +1246,7 @@ pub fn cover(covers: &mut Covers, ctx: &egui::Context, t: &Track, room: &mut u32
     if !t.art.is_empty() || !t.src.is_empty() {
         DRAWN[pic.is_none() as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed); // (one with a picture to show)
     }
-    pic
+    if pic.is_none() && !t.title.is_empty() && is_bare(&t.id) { no_cover(covers, ctx) } else { pic }
 }
 
 /// A cover that's in already, by its song's id (never asked for): its middle square.
@@ -1108,7 +1267,7 @@ pub fn big_cover(covers: &mut Covers, ctx: &egui::Context, t: &Track, room: &mut
     let url = crate::search::art_url(&t.art, 600);
     if t.src.is_empty() && !t.art.is_empty() && want(covers, &big.id, &url) {
         covers.insert(big.id.clone(), None);
-        ask_cover(big.id.clone(), url, 600, 0, ctx.clone());
+        ask_cover(big.id.clone(), url, 600, (0, false), ctx.clone());
     }
     if covers.contains_key(&big.id) || file { cover(covers, ctx, &big, room) } else { None }.or_else(|| cover(covers, ctx, t, room))
 }
@@ -1145,8 +1304,8 @@ pub fn cover_over(p: &egui::Painter, th: &Th, r: Rect, radius: f32, was: Option<
     }
 }
 
-// a line of the queue's panel
-enum Item {
+/// A line of the queue's panel.
+pub(crate) enum Item {
     Head(&'static str, Option<(&'static str, Act)>),
     Row { t: Track, play: Act, drop: Option<Act>, grip: Option<(bool, usize)> },
     Note(String),
@@ -1186,6 +1345,15 @@ impl App {
         let (w, h) = (s.width(), s.height());
         let ppp = ctx.pixels_per_point();
         crate::themes::look::FROST.store(self.frosted() && !self.still, std::sync::atomic::Ordering::Relaxed); // (Settings › Frosted panels, for every panel this frame: themes/look.rs)
+        let glass = self.glass() && !self.still && !crate::settings::phone_card();
+        gfx::LENS_WANT.store(glass, std::sync::atomic::Ordering::Relaxed);
+        gfx::LENS.store(glass && gfx::LENS_THERE.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed); // (Glass: themes/look.rs)
+        crate::themes::look::KIND.store(self.glass_kind(), std::sync::atomic::Ordering::Relaxed);
+        crate::themes::look::BOX.store(self.knob(crate::themes::look::SHAPE) == crate::themes::look::SHAPES[1], std::sync::atomic::Ordering::Relaxed); // (Settings › Button shape)
+        let sheet = if self.glass() && crate::settings::phone_card() { 1 + self.glass_kind() } else { 0 }; // (a phone's: Glass.kt)
+        if gfx::SHEET.swap(sheet, std::sync::atomic::Ordering::Relaxed) != sheet {
+            gfx::COMING.store(true, std::sync::atomic::Ordering::Relaxed); // (its pictures anew, though nothing else on the screen moves)
+        }
         let k60 = dt * 60.;
         let mut room = 1u32; // (covers read from files this frame)
         self.frost_ahead(&ctx); // (which covers can be drawn frosted: before any is made or taken in)
@@ -1413,6 +1581,7 @@ impl App {
         let res = if phone { (if vis.is_some() { 2. } else { self.phone_dots(bg) } / ppp).min(1.) } else { res };
         let res = if phone && res > 0.95 { 1. } else { res };
         globals.end[1] = self.phone_dim(&ctx, dt);
+        globals.end[2] = css(&ctx, egui::Id::unique("glass-own-light"), self.extreme_covers() || bg == "Pictures", 0.4, crate::island::EASE); // (Glass over Extreme lyrics, a music video or one's own pictures: glass.wgsl)
         let (draw, res) = self.race_frame(&mut globals, draw, res, kick, vis.is_some(), w, h, ppp); // (Redline's race, drawn into the backdrop — race.rs)
         // (software graphics: the still picture at the window's own size, put on screen pixel for pixel — gfx.rs's still)
         // (… and the Visualiser at half the window's width and height, its look's work a quarter)
@@ -1428,7 +1597,9 @@ impl App {
         } else {
             p.add(gfx::Layer::new(Some(gfx::Backdrop { scene: gfx::scene(bg).unwrap_or(0), globals, res, max_px: if phone { f32::INFINITY } else { max_px }, direct: self.phone_bare(), draw: draw || vis.is_some() && self.flow_k > 0., vis, pic, sharp: sharp.filter(|_| bg == "Cover" || side_by), soft: soft.filter(|_| bg == "Cover" || side_by), pick: matches!(self.panel, Some(Panel::Settings | Panel::Moods)), wait }), Vec::new()).callback(s));
         }
-        self.race_tag(&ctx, &p, th, w, h, ppp); // (its circuit's name, as on television)
+        if !(phone && vis.is_none() && self.phone_plain()) {
+            self.race_tag(&ctx, &p, th, w, h, ppp); // (its circuit's name, as on television — never through a phone's page)
+        }
         let dip = if veil > 0. { (255. * crate::island::bez(crate::island::EASE, veil)).round() as u8 } else { 0 };
         gfx::VEIL.store(dip, std::sync::atomic::Ordering::Relaxed); // (the panels' frost dips with it: gfx.rs)
         if veil > 0. {
@@ -1528,7 +1699,9 @@ impl App {
         smooth::pop(ui, "volume", at, ());
         let at = smooth::mark(ui);
         self.sounds_over(ui, &cx, &mut acts); // (the sound button's menu: sounds.rs)
-        smooth::pop(ui, "sounds", at, ());
+        if !self.magazine(cx.w, cx.h) {
+            smooth::pop(ui, "sounds", at, ()); // (the magazine's comes and goes in its own way: spread/quick.rs)
+        }
         self.extreme_over(&cx);
         let at = smooth::mark(ui);
         self.trip_over(ui, &cx, &mut acts); // (Road trip's menu, and Drive mode over everything: trip.rs)
@@ -1541,7 +1714,7 @@ impl App {
         smooth::pop(ui, "own", at, self.own_open());
         self.edges_over(ui, &cx);
         self.voice_glow(&cx); // (the header's mic glowing, listening: as it is, not grown in — voice.rs)
-        for (name, part) in [("voice", Self::voice_over as fn(&mut Self, &mut egui::Ui, &Cx, &mut Vec<Act>)), ("about", Self::about_over), ("people", Self::people_over), ("collab", Self::collab_over), ("story", Self::story_over), ("takeover", Self::takeover_over), ("scan", Self::scan_over)] {
+        for (name, part) in [("voice", Self::voice_over as fn(&mut Self, &mut egui::Ui, &Cx, &mut Vec<Act>)), ("about", Self::about_over), ("insta", Self::insta_over), ("people", Self::people_over), ("collab", Self::collab_over), ("story", Self::story_over), ("takeover", Self::takeover_over), ("scan", Self::scan_over)] {
             // (Listen together's reactions and share sheet: people/draw.rs; Mix with a friend's name box: collab.rs; Your
             // story: story.rs; Bring your library over?: takeover.rs)
             let at = smooth::mark(ui);
@@ -1575,15 +1748,17 @@ impl App {
             let size = vec2(g.size().x.max(btn.as_ref().map_or(0., |b| b.size().x + 28.)) + 2. * pad, g.size().y + 22. + bh);
             let r = Rect::from_min_size(pos2((w - size.x) * 0.5, h - 26. - size.y + (1. - k) * 0.3 * size.y), size);
             let gh = g.size().y;
-            if !crate::themes::look::toast(&pt, &th, r, &g, 1., pad) { // (a theme's own, faded with the rest: themes/look.rs)
-            let round = if btn.is_some() { 18. } else { 999. }; // (.with-act; else a pill, on two lines too)
+            let round = if btn.is_some() { 18. } else { crate::themes::look::ends(r) }; // (.with-act; else a pill, on two lines too)
+            if !crate::themes::look::toast(&pt, &th, r, round, &g, 1., pad) { // (a theme's own, faded with the rest: themes/look.rs)
             crate::pages::shadow(&pt, r, round, 16., 50., 0.5);
             pt.rect_filled(r, round, th.ink);
             pt.galley(pos2(r.center().x - g.size().x * 0.5, r.top() + 11.), g, th.bg);
             }
             let br = btn.map(|b| {
                 let br = Rect::from_center_size(pos2(r.center().x, r.top() + 11. + gh + 9. + (b.size().y + 12.) * 0.5), b.size() + vec2(28., 12.));
-                pt.rect_filled(br, 999., th.a);
+                if !crate::themes::look::glass() || crate::themes::look::button(&pt, &th, br, crate::themes::look::B::Pill, false, 0., true).is_none() {
+                    pt.rect_filled(br, crate::themes::look::ends(br), th.a);
+                }
                 pt.galley(br.center() - b.size() * 0.5, b, th.bg);
                 br
             });
@@ -1628,13 +1803,8 @@ impl App {
         let held = ctx.memory(|m| m.focused()).is_some();
         let jump = self.jump() as f64;
         let pages = crate::swipe::arrows(&ctx); // (a panel's pages open: ← → swipe them — swipe.rs)
-        // (I: the start played again — the intro, home coming in after it: about.rs; on About's page too, its button there)
-        let again = self.ask.is_none() && !ctx.text_edit_focused() && matches!(self.page, None | Some(View::About));
         ctx.input(|i| {
             use egui::Key::*;
-            if again && i.key_pressed(crate::intro::AGAIN) && !i.modifiers.any() {
-                acts.push(Act::About(crate::about::Act::Intro));
-            }
             if typing {
                 return;
             }
@@ -1698,8 +1868,10 @@ impl App {
     }
 
     // the panel behind the controls or the icons (Frosted background: settings.rs, plates), put where `at` was kept for
-    // it, `k` of it showing: the backdrop blurred under the page's colour, a hairline round it, as the panels have
-    fn plate(&self, c: &Cx, at: egui::layers::ShapeIdx, r: Rect, rad: f32, k: f32) {
+    // it, `k` of it showing: the backdrop blurred under the page's colour, a hairline round it, as the panels have; running
+    // into those near it (place.rs, Ground)
+    fn plate(&self, c: &Cx, at: egui::layers::ShapeIdx, g: crate::place::Ground, rad: f32, k: f32) {
+        let (r, k) = (g.r, k * g.op);
         if k <= 0. {
             return;
         }
@@ -1715,10 +1887,64 @@ impl App {
             c.p.set(at, RectShape::filled(r, rad, fade(c.th.bg, 0.92 * k)));
             return;
         }
-        let bg = self.pal[0];
-        let rect = [r.min.x * c.ppp, r.min.y * c.ppp, r.width() * c.ppp, r.height() * c.ppp];
-        let pane = crate::themes::look::frost_pane(rect, rad * c.ppp, crate::island::hide_pane(1. - k * (1. - self.hide_k())), bg);
+        let px = |r: Rect| {
+            let r = crate::themes::look::there(r);
+            [r.min.x * c.ppp, r.min.y * c.ppp, r.width() * c.ppp, r.height() * c.ppp]
+        };
+        let mut tie = g.tie.map(|t| t.map(|v| v * c.ppp));
+        tie[2][2] = g.tie[2][2]; // (no length: which are drawn first)
+        let [n0, n1, n2, n3] = g.near.map(|n| n.map_or([0.; 4], px));
+        let near = [n0, n1, n2, n3, tie[0], tie[1], tie[2]];
+        let pane = gfx::Pane { near, ..crate::themes::look::frost_pane(px(r), rad * c.ppp, crate::island::hide_pane(1. - k * (1. - self.hide_k())), self.pal[0]) };
         c.p.set(at, gfx::Layer::new(None, vec![pane]).callback(c.s));
+    }
+
+    /// What the queue lists (its panel; the magazine's page of it: spread/queue.rs): the song playing, what you've added, the
+    /// list from here on, what Autoplay has found.
+    pub(crate) fn queue_items(&mut self) -> Vec<Item> {
+        let mut items = Vec::new();
+        let shuffled = self.pl.shuffling(); // (an episode's list: in its order, Shuffle on or not)
+        let left = if shuffled { self.pl.shuffle_order(50) } else { Vec::new() };
+        if let Some(c) = &self.pl.current {
+            items.push(Item::Head("Now playing", None));
+            items.push(Item::Row { t: c.clone(), play: Act::Panel(Panel::Queue), drop: None, grip: None });
+        }
+        if !self.pl.up_next.is_empty() {
+            items.push(Item::Head("Next in queue", Some(("Clear", Act::ClearUp))));
+            items.extend(self.pl.up_next.iter().enumerate().map(|(i, t)| Item::Row { t: t.clone(), play: Act::PlayUp(i), drop: Some(Act::DropUp(i)), grip: Some((true, i)) }));
+        }
+        let rest = if shuffled { 0 } else { self.pl.rest().len().min(50) };
+        if !left.is_empty() {
+            items.push(Item::Head("Next from the list | shuffled", Some(("Shuffle off", Act::Shuffle))));
+            for t in &left {
+                let i = self.pl.queue.iter().position(|q| q.id == t.id).unwrap_or(0);
+                items.push(Item::Row { t: t.clone(), play: Act::PlayRest(i), drop: None, grip: None });
+            }
+            if self.pl.round_left() > 50 {
+                items.push(Item::Note(format!("Then {} more: every song once", self.pl.round_left() - 50)));
+            }
+        }
+        // (Autoplay's own are listed under its head: radio.rs)
+        if self.pl.rest().iter().take(rest).any(|t| !self.radio_pick(&t.id)) {
+            items.push(Item::Head("Next from the list", None));
+            let at = self.pl.qi + 1;
+            items.extend(self.pl.rest().iter().take(50).enumerate().filter(|(_, t)| !self.radio_pick(&t.id)).map(|(k, t)| Item::Row { t: t.clone(), play: Act::PlayRest(at + k), drop: Some(Act::DropRest(at + k)), grip: Some((false, at + k)) }));
+            if self.experimental() && self.pl.rest().get(50).is_some_and(|t| !self.radio_pick(&t.id)) {
+                items.push(Item::Note(format!("Then {} more", self.pl.rest().len() - 50)));
+            }
+        }
+        if self.pl.current.is_some() && self.pl.repeat == crate::Repeat::Off {
+            let (head, switch, rows, note) = self.radio_queue();
+            items.push(Item::Head(head, Some(switch)));
+            items.extend(rows.into_iter().map(|(t, play, drop)| Item::Row { t, play, drop, grip: None }));
+            items.extend(note.map(|n| Item::Note(n.into())));
+        }
+        if self.pl.current.is_none() {
+            items.push(Item::Note("Nothing playing yet. On any song, ⋯ › Add to queue.".into()));
+        } else if self.pl.up_next.is_empty() && rest == 0 && left.is_empty() && !(self.radio_on() && self.pl.repeat == crate::Repeat::Off) {
+            items.push(Item::Note("Nothing up next. On any song, ⋯ › Add to queue.".into()));
+        }
+        items
     }
 
     // the player: the header, the stage, the timeline, the bar, the queue's panel
@@ -1735,9 +1961,12 @@ impl App {
         // press there is the picker's, Done and Cancel too, the panel staying under it — picker.rs)
         let pressed = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }).filter(|_| !crate::picker::is_open());
         self.themes_under(ui, c); // (Tactical's agent, under the rest: themes.rs)
+        let spread = self.spread_on(w, h); // (the panel open is a page of the magazine: in the stage's place — spread.rs)
+        self.spread_under(c);
 
         // ---------- the header: home and the name · the mood · the tools ----------
         let hide_top = self.hide_mark(ui); // (Hide controls: the header fades away upward — island.rs)
+        crate::themes::look::hiding(self.hide_k(), -14.);
         let shade = th.shade();
         let up = ui::upright(w, h); // (a phone held upright: the tools on a row of their own under the name and the mood, as the page's phone styles)
         ui::scrim(&p, Rect::from_min_max(pos2(0., 0.), pos2(w, if up { 136. } else { 92. })), shade, 0.5, 0.); // (so the header's buttons read on a bright background too)
@@ -1820,7 +2049,7 @@ impl App {
         let rights = ui::from_right(&widths, hx1, if up { (hx1 - hx0 - 36. * n) / (n - 1.) } else { 12. - 8. * k }); // (12 between their discs, 4 between their names'; upright, spread across their own row, as the page's)
         let ty = if up { cy + 48. } else { cy };
         let boxes: Vec<Rect> = rights.iter().zip(&widths).map(|(r, bw)| Rect::from_min_max(pos2(r - bw, ty - 18.), pos2(*r, ty + 18.))).collect();
-        self.plate(c, under, Rect::from_min_max(pos2(boxes[0].left() - 10., ty - 23.), pos2(hx1 + 10., ty + 23.)), 23., plates);
+        self.plate(c, under, crate::place::Ground::alone(Rect::from_min_max(pos2(boxes[0].left() - 10., ty - 23.), pos2(hx1 + 10., ty + 23.))), 23., plates);
         let at = |id: &str| ids.iter().position(|x| *x == id).map_or(Rect::NOTHING, |i| boxes[i]);
         let (set_btn, eq_btn, together_btn) = (at("nav-settings"), at("nav-eq"), at("nav-together"));
         let mut cast_btn = Rect::NOTHING; // (cast.rs: its button, after Listen together's — drawn, and its place given to its panel)
@@ -1899,7 +2128,9 @@ impl App {
         let held = self.place_in(ui, crate::place::LYRICS, mid, win);
         let (stage_at, mut stage) = (smooth::mark(ui), 0); // (one view, or one song's, fading into another: smooth.rs)
         ctx.data_mut(|d| d.remove::<(egui::Pos2, f32)>(egui::Id::unique("np-land"))); // (the cover view's label, this frame: np_fly)
-        if home {
+        if spread {
+            stage = 60;
+        } else if home {
             self.home_stage(ui, c, acts, &mut room, mid);
         } else if let Some(k) = self.paused_thing() {
             // (paused a while, and something of its own to show then: paused.rs — its cover, the Cover view's)
@@ -1970,12 +2201,13 @@ impl App {
         // changed — Settings › Home, its folders, its daily lines: pages.rs's home_shows —: the same, home as it was receding)
         // (the Cover background's cover: full by itself on the stage, a faint ghost under words — lyrics, home's, a message)
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("cover-want"), if stage == 3 || (side_by && !home) { 1f32 } else { 0.3 })); // (Side by side's: whole beside its lyrics)
-        smooth::end(ui, "stage", smooth::key(&(stage, self.pl.current.as_ref().map(|c| &c.id), if home { self.home_shows() } else { String::new() })), stage_at, if stage == 0 { Look::Own } else { Look::Fade });
+        smooth::end(ui, "stage", smooth::key(&(stage, self.pl.current.as_ref().map(|c| &c.id), if home { self.home_shows() } else { String::new() })), stage_at, if stage == 0 || stage == 60 { Look::Own } else { Look::Fade });
         self.np_fly(c, &mut room, mid, stage); // (home's Now playing cover, flying in over it: cover.rs)
         self.place_out(ui, held);
 
         // ---------- the timeline: the spectrum, what's played in the mood's colour ----------
         let hide_bot = self.hide_mark(ui); // (Hide controls: the timeline and the bar fade away downward — island.rs)
+        crate::themes::look::hiding(self.hide_k(), 14.);
         ui::scrim(&p, Rect::from_min_max(pos2(0., h - 190. - lift), pos2(w, h)), shade, 0., 0.5); // (and the bar's)
         let under: [_; 24] = std::array::from_fn(|_| p.add(egui::Shape::Noop)); // (the panels behind the controls, under the timeline too: plate, once they're drawn — a piece put apart in Design has its own)
         let scrub = self.place_room(crate::place::TIMELINE, Rect::from_min_max(pos2(pad, h - 166. - lift), pos2(w - pad, h - 128. - lift)), win);
@@ -2019,7 +2251,7 @@ impl App {
             heard.max(amp * (1.2 + (x / 4. * 0.35 + now / speed).sin()))
         };
         let look = self.bar();
-        let art = if look == "Vinyl" || look == "Film" { self.pl.current.as_ref().and_then(|c| cover(&mut self.covers, &ctx, c, &mut room)) } else { None };
+        let art = if look == "Vinyl" || look == "Film" { self.pl.current.as_ref().and_then(|c| { cover(&mut self.covers, &ctx, c, &mut room); had(&self.covers, &c.id) }) } else { None };
         let id = self.pl.current.as_ref().map_or("", |c| c.id.as_str());
         let parts = if look == "Chapters" { self.lyrics_parts(d) } else { Vec::new() }; // (its sections: the song map's rows)
         let still = self.line_still();
@@ -2040,6 +2272,7 @@ impl App {
         let fit = |small: f32, full: f32| small + (full - small) * ((w - 960.) / 320.).clamp(0., 1.);
         let held = self.place_in(ui, crate::place::BUTTONS, Rect::from_min_max(pos2(pad, by - 50.), pos2(if up { w - pad } else { pad + 322. }, by + 50.)), win);
         let has_art = self.pl.current.as_ref().and_then(|c| cover(&mut self.covers, &ctx, c, &mut room));
+        let disc = self.pl.current.as_ref().and_then(|c| had(&self.covers, &c.id)); // (the play button's: its own alone, NO COVER FOUND can't be read there)
         let jump = self.jump();
         let (back_words, fwd_words) = (format!("Back {jump} seconds (←)"), format!("Forward {jump} seconds (→)")); // (the page's paintJump)
         for (id, ic, size, label, on, a) in [
@@ -2056,13 +2289,19 @@ impl App {
                 let c = pos2(x + 50., by);
                 let hp = self.place_in(ui, crate::place::of(id), Rect::from_center_size(c, egui::Vec2::splat(100. * ring_k)), win); // (each button a part of its own in Design: place.rs)
                 let r = ui::hit(ui, "play", Rect::from_center_size(c, egui::Vec2::splat(100. * ring_k)), "Play / pause");
-                ui::ring(&p, c, ring_k, &crate::q::swap(self.theme_badge().unwrap_or(BADGE), &self.qn), 8., th.ink, self.spin[0]);
+                let words = self.knob(WORDS) != "Off";
+                if !words {
+                    self.place_ink(crate::place::of(id), Rect::from_center_size(c, egui::Vec2::splat(72. * ring_k))); // (the disc alone, at the most the beat makes of it, and a little)
+                }
+                if words {
+                    ui::ring(&p, c, ring_k, &crate::q::swap(self.theme_badge().unwrap_or(BADGE), &self.qn), 8., th.ink, self.spin[0]);
+                }
                 // (the page's .core: 1.15 under the pointer, .88 held down — .45 s on its springy curve; the beat scales it all)
-                let over = css_to(&ctx, egui::Id::unique("play-s"), if r.is_pointer_button_down_on() { 0.88 } else if r.hovered() { 1.15 } else { 1. }, 0.45, (0.3, 1.8, 0.5, 1.), self.t) * (1. + kick * 0.22);
+                let over = css_to(&ctx, egui::Id::unique("play-s"), if r.is_pointer_button_down_on() { 0.88 } else if r.hovered() && words { 1.15 } else { 1. }, 0.45, (0.3, 1.8, 0.5, 1.), self.t) * (1. + kick * 0.22);
                 let over = over * ring_k;
                 let cr = 27. * over;
-                match has_art {
-                    _ if crate::themes::look::core(&p, &th, c, cr / 27., has_art, self.spin[1]) => {} // (a theme's own shape: themes/look.rs)
+                match disc {
+                    _ if crate::themes::look::core(&p, &th, c, cr / 27., disc, self.spin[1]) => {} // (a theme's own shape: themes/look.rs)
                     Some((tex, uv)) => {
                         if smooth::seen(tex) < 1. {
                             p.circle_filled(c, cr, th.a); // (under a cover just come, fading in: smooth.rs)
@@ -2075,7 +2314,8 @@ impl App {
                         p.circle_filled(c, cr, th.a);
                     }
                 }
-                self.icons.paint(&p, if self.playing { &icons::PAUSE } else { &icons::PLAY }, c, 16. * over, if has_art.is_some() { Color32::WHITE } else { th.bg });
+                crate::themes::look::dome(&p, c, cr, 999.);
+                self.icons.paint(&p, if self.playing { &icons::PAUSE } else { &icons::PLAY }, c, 16. * over, if disc.is_some() { Color32::WHITE } else { th.bg });
                 self.themes_core(&p, c); // (Redline's rev counter: themes.rs)
                 if r.clicked() {
                     acts.push(a);
@@ -2162,7 +2402,9 @@ impl App {
                 line(vr.left(), fill.min(vr.left() + slw / 2.), th.ink);
                 line(vr.left() + slw / 2., fill, th.a);
                 line(fill, vr.right(), th.ink(0.2));
-                p.circle_filled(pos2(vr.left() + 4.5 + (slw - 9.) * shown * 0.5, by), 4.5, th.a);
+                let dot = pos2(vr.left() + 4.5 + (slw - 9.) * shown * 0.5, by);
+                p.circle_filled(dot, 4.5, th.a);
+                crate::themes::look::dome(&p, dot, 4.5, 999.);
             }
             // (with the keys, as the page's range: one an arrow, twenty Page Up and Down, its ends)
             let by_keys = ui::slider_keys(ui, &vs, 1., 20.);
@@ -2228,7 +2470,7 @@ impl App {
             let on = css(&ctx, egui::Id::unique((id, "h")), r.hovered(), 0.2, crate::island::EASE);
             let col = ui::mix(nudge, fade(th.a, 0.75), on);
             if let Some(k) = crate::themes::look::button(&p, &th, Rect::from_center_size(c, vec2(20., 20.)), crate::themes::look::B::Nudge, false, on, true) { k.words(&p, txt(sign, 10.5, Fam::Mono, col).ls(0.), c, Align2::CENTER_CENTER); } else { // (a theme's own: themes/look.rs)
-            p.circle_stroke(c, 9.5, Stroke::new(1., ui::mix(fade(th.hair(), 0.75), col, on)));
+            crate::themes::look::disc(&p, c, 9.5, Color32::TRANSPARENT, Stroke::new(1., ui::mix(fade(th.hair(), 0.75), col, on)));
             txt(sign, 10.5, Fam::Mono, col).ls(0.).paint(&p, c, Align2::CENTER_CENTER);
             }
             if r.clicked() {
@@ -2295,6 +2537,7 @@ impl App {
         let bx = if self.place_own(crate::place::SONG) { now_l + (0.26 * w).clamp(200., 420.) + if has_art.is_some() { 74. } else { 0. } } else { now_r - 36. - 4. * step };
         let held = self.place_in(ui, crate::place::SONG, Rect::from_min_max(pos2(now_l, by - 36.), pos2(bx, by + 36.)), win);
         let mut tx = now_l;
+        let every = p.clone();
         if let Some((tex, uv)) = has_art {
             let cs = if up { 46. } else { 58. }; // (upright: 46, its margin 8 — the page's phone .now-cover)
             let at = Rect::from_min_size(pos2(tx, by - cs / 2.), vec2(cs, cs));
@@ -2322,10 +2565,6 @@ impl App {
         let (title, artist) = self.pl.current.as_ref().map_or(("Silence, for now", "Nobody yet"), |c| (c.title.as_str(), if c.artist.is_empty() { "Unknown artist" } else { c.artist.as_str() })); // (the page's setNow)
         let song_words = (title.to_owned(), artist.to_owned()); // (a copy: the title and the artist each a part in Design, placed as they're drawn — place.rs)
         let (title, artist) = (song_words.0.as_str(), song_words.1.as_str());
-        // (under 1280, a name a little too long for its room: its letters a little smaller, to 18 at the least, before "…")
-        let fs = (0.028 * w).clamp(24., 38.) - fit(4., 0.);
-        let tw0 = txt(title, fs, Fam::SerifI, th.ink).ls(-0.015).width(&p);
-        let fs = if w < 1280. && tw0 > room_w { (fs * room_w / tw0).max(18.) } else { fs };
         // (the last song, back as it was left: "Play to carry on from m:ss" — the page's words till Play, its at to the
         // second as the clock beside it reads it, the part of a second dropped (ui::mmss): rounded, 100.6 s said 1:41 by
         // a clock at 01:40 — on a line of its own under the artist's; once a song plays it fades, gone for the session
@@ -2343,10 +2582,50 @@ impl App {
         let cv = ctx.animate_bool_with_time(cid.with("on"), showing, crate::cursor::secs(0.3));
         let ck = cv * cv * (3. - 2. * cv);
         let carry = carry.or_else(|| ctx.data(|d| d.get_temp::<String>(cid))).filter(|_| ck > 0.);
+        // (under 1280, a name a little too long for its room: its letters a little smaller, to 18 at the least, before "…")
+        let fs = (0.028 * w).clamp(24., 38.) - fit(4., 0.);
+        // (its tag after it, where it plays from and its quality — plays.rs —: as much of it said as leaves the name whole, at
+        // 28 or more; by the shortest, a long name's letters smaller in a wide window too, till as much of it is seen as without)
+        let wide = |fs: f32| txt(title, fs, Fam::SerifI, th.ink).ls(-0.015).el("title").width(&p); // (as it's drawn: some themes have it in capitals)
+        let tw0 = wide(fs);
+        // (while the carry line's words still go round the song: no tag in their way, the name as it is without one)
+        let (tag_by, tag_to) = if carry.is_some() && self.carry_flies(&ctx) { (2, 0.) } else { self.tag_room(&p, room_w, tw0 * (28. / fs).min(1.), if w < 1280. { tw0 * 18. / fs } else { 0. }) };
+        let tag_w = ctx.animate_value_with_time(egui::Id::unique("tag-room"), tag_to, crate::cursor::secs(0.35));
+        let name_w = room_w - tag_w;
+        let least = if w < 1280. { 18. } else { (fs * name_w / room_w).min(fs - (fs - 28.) * (tag_w / 60.).min(1.)) };
+        // (twice: a theme may hold its letters' size)
+        let fs = (0..2).fold(fs, |fs, _| match wide(fs) { t if t > name_w => (fs * name_w / t).max(least), _ => fs });
         let top = by - (fs + 2. + 8. + 16.8 + 16. * ck) * 0.5;
-        let tt = txt(title, fs, Fam::SerifI, th.ink).ls(-0.015).el("title").max(room_w);
-        let ht = self.place_in(ui, crate::place::TITLE, Rect::from_min_size(pos2(tx, top), vec2(tt.width(&p), fs)), win);
+        let tt = txt(title, fs, Fam::SerifI, th.ink).ls(-0.015).el("title").max(name_w);
+        let ht = self.place_in(ui, crate::place::TITLE, Rect::from_min_size(pos2(tx, top), vec2(tt.width(&p) + tag_w, fs)), win);
+        // (a longer name than the last: the box behind it opens for it — the words come with it, never past its side)
+        let edge = self.place_words().filter(|_| plates > 0.);
+        let words = |wide: f32| match edge.map(|x| (x, ((x - tx) / wide.max(1.)).max(0.))) {
+            Some((x, k)) if k < 0.97 => {
+                let mut q = every.with_clip_rect(every.clip_rect().intersect(Rect::everything_left_of(x)));
+                q.multiply_opacity(k.powi(4));
+                q
+            }
+            _ => every.clone(),
+        };
+        let p = words(tt.width(&p));
         let title_r = tt.line(&p, pos2(tx, top), fs); // (its line as tall as its size: the letters where the page's are)
+        let ink = tt.galley(&p).mesh_bounds;
+        let mut q = words(title_r.width() + tag_w); // (as the box behind them opens for it, where it's just come)
+        q.multiply_opacity(ctx.animate_bool_with_time(egui::Id::unique("tag-open"), tag_to > 0., crate::cursor::secs(0.35)));
+        // (seen, and counted in the box behind them, only as far as its room is open: the two never wider than the song's own room)
+        let open = title_r.right() + tag_w;
+        q.set_clip_rect(q.clip_rect().intersect(Rect::everything_left_of(open + 2.)));
+        let tag = if tag_w > 0. { self.tag(ui, &q, &th, tag_by, pos2(title_r.right() + 12., top + fs * 0.56)) } else { None };
+        if ink.is_positive() {
+            let mut ink = ink.translate(title_r.min.to_vec2());
+            if let Some(t) = tag {
+                ink = ink.union(t.with_max_x(t.right().min(open)));
+            } else if self.plays.last.is_some() {
+                ink.max.x = ink.max.x.max(open); // (its tag's room, while its sound is looked for: the box stands still)
+            }
+            self.place_ink(crate::place::TITLE, ink); // (its letters, accents and all, and its tag)
+        }
         self.place_out(ui, ht);
         // (the artist, half the line at most; after it, 16 apart, "from" — the status (where the sound is from, the
         // song's lyrics: lyrics.rs) no longer here but beside "Now spinning" (stage.rs, the user's ask))
@@ -2371,6 +2650,12 @@ impl App {
         let fw = alb("from", th.ink).css_width(&p) + alb(" ", th.ink).space(&p); // (a space after it, as the page's)
         let from_w = from.as_ref().map_or(0., |(name, _)| fw + alb(name, th.ink).css_width(&p) + 16.); // (16: its small arrow)
         let gaps = 16. * from.is_some() as u8 as f32;
+        // (how much of "from" there's room for after an artist's `a`: short of it, it shrinks; under 1280 whole, or not there — never "FRO")
+        let from_in = |a: f32| {
+            let f = from_w * ((room_w - a - gaps) / from_w.max(1.)).clamp(0., 1.);
+            if w < 1280. && f < from_w { 0. } else { f }
+        };
+        let p = words(aw + Some(from_in(aw)).filter(|f| *f > 1.).map_or(0., |f| gaps + f));
         // (the artist's own: a press opens their page, as the page's #artist — the ink, the accent under the pointer)
         let talk = self.pl.current.as_ref().and_then(Self::talk_words).map(|w| w.replacen("Go to", "open the", 1) + "'s page"); // (a show, a book, a concert: its own page)
         let named = match (artist.is_empty(), talk) { (true, _) => "Open artist page".to_string(), (false, Some(t)) => format!("{artist}: {t}"), (false, None) => format!("{artist}: open artist page") }; // (the page's label, and who it is)
@@ -2386,8 +2671,7 @@ impl App {
             acts.extend(go.pop().map(|x| x.3));
         }
         self.place_out(ui, ha);
-        let from_px = from_w * ((room_w - ar.width() - gaps) / from_w.max(1.)).clamp(0., 1.); // (short of room: it shrinks)
-        let from_px = if w < 1280. && from_px < from_w { 0. } else { from_px }; // (under 1280: whole, or not there — never "FRO")
+        let from_px = from_in(ar.width());
         let mut end = ar.right() + alb(artist, th.ink).trail(); // (16 after each one's width as the page's browser takes it)
         if let Some((name, v)) = from {
             let w = from_px;
@@ -2430,15 +2714,26 @@ impl App {
         // the carry line — only as long as they are, never on towards the buttons (the user's ask), its right end gliding
         // when they change (a cover come in) — inside the bar, under the timeline, over the window's edge; then on round
         // its lower half and up into their line)
-        let ends = title_r.right().max(end).max(tx + says.as_deref().map_or(0., |s| alb(s, th.a).width(&p)));
+        let ends = tag.map_or(title_r.right(), |t| t.right()).max(end).max(tx + says.as_deref().map_or(0., |s| alb(s, th.a).width(&p)));
         let oval = carry_oval(if up { now_l + 6. } else { now_l }, by, ctx.animate_value_with_time(cid.with("oval"), ends, crate::cursor::secs(0.35)), bx);
-        if let Some(s) = says.filter(|s| !self.carry_round(&p, oval, s, pos2(tx, sy2), th.a.gamma_multiply(ck))) {
-            alb(&s, th.a.gamma_multiply(ck)).max(room_w + 0.5).paint(&p, pos2(tx, sy2), Align2::LEFT_CENTER); // (+0.5: its own width, never cut by a rounding)
+        let p = every.clone();
+        if let Some(s) = says {
+            if self.carry_round(&p, oval, &s, pos2(tx, sy2), th.a.gamma_multiply(ck)) {
+                self.place_ink(crate::place::SONG, oval);
+            } else {
+                let r = alb(&s, th.a.gamma_multiply(ck)).max(room_w + 0.5).paint(&p, pos2(tx, sy2), Align2::LEFT_CENTER); // (+0.5: its own width, never cut by a rounding)
+                if showing {
+                    self.place_ink(crate::place::SONG, r.expand2(vec2(8., 0.)));
+                }
+            }
         }
         self.place_out(ui, held);
-        let (grounds, k) = self.place_grounds();
-        for (at, r) in under.into_iter().zip(grounds) {
-            self.plate(c, at, r.expand2(vec2(18., 6.)), 28., plates * k);
+        if plates > 0. {
+            for (at, g) in under.into_iter().zip(self.place_grounds(&ctx, win, c.dt)) {
+                self.plate(c, at, g, 28., plates);
+            }
+        } else {
+            self.place_no_grounds();
         }
         let at = smooth::mark(ui);
         self.sing_bar(ui, c, acts); // (Sing's bar over the timeline while it's on: sing.rs)
@@ -2451,47 +2746,20 @@ impl App {
         self.kbd_into(&ctx); // (a panel opened from its button by a key: the keys go in with it, to its first control — kbd.rs)
         let panel_at = smooth::mark(ui); // (a panel grown in and faded away as one layer: smooth.rs)
         // ---------- the queue's panel: what plays next ----------
-        if self.panel == Some(Panel::Queue) {
-            let mut items = Vec::new();
-            let shuffled = self.pl.shuffling(); // (an episode's list: in its order, Shuffle on or not)
-            let left = if shuffled { self.pl.shuffle_order(50) } else { Vec::new() };
-            if let Some(c) = &self.pl.current {
-                items.push(Item::Head("Now playing", None));
-                items.push(Item::Row { t: c.clone(), play: Act::Panel(Panel::Queue), drop: None, grip: None });
-            }
-            if !self.pl.up_next.is_empty() {
-                items.push(Item::Head("Next in queue", Some(("Clear", Act::ClearUp))));
-                items.extend(self.pl.up_next.iter().enumerate().map(|(i, t)| Item::Row { t: t.clone(), play: Act::PlayUp(i), drop: Some(Act::DropUp(i)), grip: Some((true, i)) }));
-            }
-            let rest = if shuffled { 0 } else { self.pl.rest().len().min(50) };
-            if !left.is_empty() {
-                items.push(Item::Head("Next from the list | shuffled", Some(("Shuffle off", Act::Shuffle))));
-                for t in &left {
-                    let i = self.pl.queue.iter().position(|q| q.id == t.id).unwrap_or(0);
-                    items.push(Item::Row { t: t.clone(), play: Act::PlayRest(i), drop: None, grip: None });
-                }
-                if self.pl.round_left() > 50 {
-                    items.push(Item::Note(format!("Then {} more: every song once", self.pl.round_left() - 50)));
-                }
-            }
-            // (Autoplay's own are listed under its head: radio.rs)
-            if self.pl.rest().iter().take(rest).any(|t| !self.radio_pick(&t.id)) {
-                items.push(Item::Head("Next from the list", None));
-                let at = self.pl.qi + 1;
-                items.extend(self.pl.rest().iter().take(50).enumerate().filter(|(_, t)| !self.radio_pick(&t.id)).map(|(k, t)| Item::Row { t: t.clone(), play: Act::PlayRest(at + k), drop: Some(Act::DropRest(at + k)), grip: Some((false, at + k)) }));
-            }
-            if song && rep == crate::Repeat::Off {
-                let (head, switch, rows, note) = self.radio_queue();
-                items.push(Item::Head(head, Some(switch)));
-                items.extend(rows.into_iter().map(|(t, play, drop)| Item::Row { t, play, drop, grip: None }));
-                items.extend(note.map(|n| Item::Note(n.into())));
-            }
-            if !song {
-                items.push(Item::Note("Nothing playing yet. On any song, ⋯ › Add to queue.".into()));
-            } else if self.pl.up_next.is_empty() && rest == 0 && left.is_empty() && !(self.radio_on() && rep == crate::Repeat::Off) {
-                items.push(Item::Note("Nothing up next. On any song, ⋯ › Add to queue.".into()));
-            }
-
+        if spread {
+            let btn = match self.panel {
+                Some(Panel::Settings) => set_btn,
+                Some(Panel::Moods) => mood_btn,
+                Some(Panel::Eq) => eq_btn,
+                Some(Panel::Together) => together_btn,
+                Some(Panel::Cast) => cast_btn,
+                _ => Rect::NOTHING,
+            };
+            crate::themes::field(true);
+            self.spread(ui, c, acts, &mut room, btn);
+            crate::themes::field(false);
+        } else if self.panel == Some(Panel::Queue) {
+            let items = self.queue_items();
             let pw = 420f32.min(w - 32.);
             // (the page's .qpanel: 1 px of edge and 10 inside it; Back atop it (28.8); a head 12 over its words' 16.8, or its
             // link's 28.8, and 6 under — 2 only when first, and Back is; a row 52.6; a note 14 round its lines of 16.8,
@@ -2521,7 +2789,7 @@ impl App {
                 p.rect_filled(panel, 18., ui::fade(th.bg, 0.96));
                 p.rect_stroke(panel, 18., Stroke::new(1., th.ink(0.14)), egui::StrokeKind::Inside);
             } else {
-                p.add(gfx::Layer::new(None, vec![gfx::Pane { rect: px_(panel), prm: [18. * ppp, 1., 0., 2.], tint: [self.pal[0][0], self.pal[0][1], self.pal[0][2], 0.72] }]).callback(s)); // (the page's .moods: the page's colour at 72 %)
+                p.add(gfx::Layer::new(None, vec![gfx::Pane { rect: px_(panel), prm: [18. * ppp, 1., 0., 2.], tint: [self.pal[0][0], self.pal[0][1], self.pal[0][2], 0.72], ..Default::default() }]).callback(s)); // (the page's .moods: the page's colour at 72 %)
             }
             ui.interact(panel, egui::Id::unique("queue-panel"), Sense::CLICK | Sense::DRAG); // (nothing under it takes its presses; not a place for the keys)
             let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|at| panel.contains(at));
@@ -2676,10 +2944,14 @@ impl App {
                         // shadow 10 down, 30 soft, at .5)
                         let lit = css(&ctx, egui::Id::unique(("qrow-h", k)), hov && !moving, 0.2, crate::island::EASE);
                         if moving {
-                            pc.add(RectShape::filled(r.translate(vec2(0., 10.)), 10., Color32::from_black_alpha(127)).with_blur_width(30.));
-                            pc.rect_filled(r, 10., ui::mix(th.bg, th.a, 0.15));
+                            // (as far in from the row's ends as it's soft, and at the list's foot down to the panel's: the row's as wide
+                            // as its list, which cut it along a line)
+                            ui::whole(&pc, r, r.expand2(vec2(0., 11.))).add(RectShape::filled(r.translate(vec2(0., 10.)).shrink2(vec2(15., 0.)), 10., Color32::from_black_alpha(127)).with_blur_width(30.));
+                            if !crate::themes::look::piece(&pc, r, 10., fade(th.a, 0.25), 1., 1.) {
+                                pc.rect_filled(r, 10., ui::mix(th.bg, th.a, 0.15));
+                            }
                         } else if lit > 0. {
-                            pc.rect_filled(r, 10., fade(th.hair(), lit));
+                            crate::themes::look::band(&pc, &th, r, 10., lit);
                         }
                         // (a 40 px cover in the middle of the row's 52.6: its name's line 19.8, 4, its artist's 16.8)
                         let pic = cover(&mut self.covers, &ctx, &t, &mut room);
@@ -2730,7 +3002,12 @@ impl App {
                                 // moved, the whole ink on a hairline disc — 0.2 s, CSS's ease)
                                 let on = css(&ctx, egui::Id::unique(("qg-h", up, t.id.as_str())), gr.hovered() || moving, 0.2, crate::island::EASE);
                                 if on > 0. {
-                                    pc.circle_filled(c, 18., fade(th.hair(), on));
+                                    if crate::themes::look::glass() {
+                                        let r = Rect::from_center_size(c, vec2(36., 36.));
+                                        crate::themes::look::band(&pc, &th, r, crate::themes::look::ends(r).min(18.), on);
+                                    } else {
+                                        crate::themes::look::disc(&pc, c, 18., fade(th.hair(), on), Stroke::NONE);
+                                    }
                                 }
                                 self.icons.paint(&pc, &icons::GRIP, c, 16., th.ink(0.396 + 0.604 * on));
                                 if gr.drag_started() {
@@ -2773,7 +3050,7 @@ impl App {
         } else {
             self.drag = None;
         }
-        match self.panel {
+        match self.panel.filter(|_| !spread) {
             Some(Panel::Settings) => self.settings(ui, c, acts, pressed, set_btn),
             Some(Panel::Moods) => self.settings(ui, c, acts, pressed, mood_btn),
             Some(Panel::Eq) => self.eq_panel(ui, c, acts, pressed, eq_btn),
@@ -2782,9 +3059,19 @@ impl App {
             Some(Panel::Sync) => self.sync_panel(ui, c, acts, pressed),
             _ => {}
         }
-        smooth::end(ui, "panel", smooth::key(&self.panel), panel_at, Look::Pop);
+        smooth::end(ui, "panel", if self.panel.is_some() { smooth::key(&self.panel) | 1 } else { 0 }, panel_at, if self.magazine(w, h) { Look::Own } else { Look::Pop }); // (a page comes and goes in its own way)
 
         *room_ = room;
+    }
+
+    /// Whether the carry line's words still go round (carry_round, below), or are about to.
+    fn carry_flies(&self, ctx: &egui::Context) -> bool {
+        let t = ctx.data(|d| d.get_temp::<f64>(egui::Id::unique("carry-round"))).map_or(0., |t| self.t - t);
+        let left = CARRY_END as f64 - t;
+        if left > 0. {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
+        left > 0. && crate::cursor::motion()
     }
 
     /// The bar's "Play to carry on" as it first shows: its words three times round the long oval `o` (carry_lap), then on
@@ -2974,6 +3261,60 @@ mod tests {
         assert!((0..500).any(|_| slot.lock().unwrap().is_some() || { std::thread::sleep(std::time::Duration::from_millis(10)); false }), "made on their thread");
         covers.clear();
         let _ = std::fs::remove_file(file);
+    }
+
+    // a server that says "too many" is asked once, not for every size it has; and not again for a list's while it rests
+    #[test]
+    fn a_busy_server_is_not_asked_for_the_other_sizes() {
+        use super::*;
+        let urls = "https://pics.example/a/300x300bb.jpg https://pics.example/a/100x100bb.jpg";
+        let (own, big) = (urls.replace("/a/", "/b/"), "https://pics.example/b/600x600bb.jpg");
+        for (u, _) in [urls, &own, big].iter().flat_map(|u| cover_plan(u)) {
+            crate::stream::fake::host(&u, |_, s| drop(std::io::Write::write_all(s, b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1200\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+        }
+        let asked = |urls: &str| cover_plan(urls).iter().map(|(u, _)| crate::stream::fake::asked(u).len()).sum::<usize>();
+        assert!(cover_plan(urls).len() > 2);
+        assert_eq!((cover_asked(urls, false), asked(urls)), (Err(false), 1));
+        assert_eq!((cover_asked(urls, false), asked(urls)), (Err(false), 1));
+        assert_eq!((cover_asked(&own, true), cover_asked(big, true), asked(&own) + asked(big)), (Err(false), Err(false), 0), "told to wait: not even the song playing's");
+        let no = "https://no.example/c/300x300bb.jpg";
+        for (u, _) in cover_plan(no) {
+            crate::stream::fake::host(&u, |_, s| drop(std::io::Write::write_all(s, b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+        }
+        assert!(cover_plan(no).len() > 2);
+        assert_eq!((cover_asked(no, true), asked(no), resting(no)), (Err(false), 2, false), "a second 403: none of its other sizes");
+        let yt = |s: &str| format!("https://i.ytimg.com/vi/abcdefghijk/{s}");
+        assert!(may(&yt("default.jpg"), true));
+        rest(&yt("default.jpg"), 60);
+        refused(&yt("hqdefault.jpg?sqp=x"), None);
+        assert!(may(&yt("default.jpg"), true) && !may(&yt("default.jpg"), false), "only failing: once more, for the song playing");
+        refused(&yt("mqdefault.jpg"), None);
+        assert!(!["hqdefault.jpg", "default.jpg?nf=1", "maxresdefault.jpg", "mqdefault.jpg"].iter().any(|s| may(&yt(s), true)) && may("https://i.ytimg.com/vi/zzzzzzzzzzz/default.jpg", true));
+        let told = |s: &str| format!("https://told.example/{s}.jpg");
+        refused(&told("a"), Some(60));
+        refused(&told("b"), None);
+        assert!(!may(&told("c"), true), "told to wait, then another of its pictures only fails: still told to wait");
+        let rests = turn(urls, std::time::Duration::ZERO).duration_since(std::time::Instant::now()).as_secs();
+        assert!((1190..=1200).contains(&rests), "as long as it said itself: {rests}");
+    }
+
+    // the cover's own server busy: another's picture is shown, never kept as its own (it was, for good) — but kept when the
+    // own one is really gone; and what couldn't be asked for is said once the rest is over
+    #[test]
+    fn a_stand_in_is_not_kept_as_the_covers_own() {
+        use super::*;
+        let at = std::env::temp_dir().join(format!("nf-cover-test-{}", std::process::id()));
+        let say = |url: &str, head: &'static str, body: &'static [u8]| {
+            crate::stream::fake::host(url, move |_, s| drop(std::io::Write::write_all(s, &[format!("HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes(), body].concat())));
+        };
+        say("https://thumbs.example/t/9.jpg", "200 OK", NO_COVER);
+        for (own, head, kept) in [("https://busyone.example/a/9.jpg", "503 Busy", false), ("https://goneone.example/a/9.jpg", "404 Not Found", true)] {
+            say(own, head, b"");
+            let got = cover_kept_at(&cover_plan(&format!("{own} https://thumbs.example/t/9.jpg")), Some(at.clone()), false);
+            assert_eq!((got.is_ok(), at.exists()), (true, kept), "{own}");
+            let _ = std::fs::remove_file(&at);
+        }
+        assert!(KEPT_BACK.lock().unwrap().0.is_some_and(|t| t > std::time::Instant::now()));
     }
 
     // The song playing's cover (20 Dec): never stuck once it didn't come, kept when the many are dropped, taken in
@@ -3213,7 +3554,7 @@ mod tests {
         let (a, b) = (turn("https://polite.test/a", s(0)), turn("https://polite.test/b", s(0)));
         assert!(b.duration_since(a) >= std::time::Duration::from_millis(300) && b < now + s(1));
         assert!(!resting("https://busy.test/a"));
-        rest("https://busy.test/a");
+        rest("https://busy.test/a", REST);
         assert!(resting("https://busy.test/b") && turn("https://busy.test/b", s(1)) >= now + s(600) && !resting("https://polite.test/c"));
     }
 }

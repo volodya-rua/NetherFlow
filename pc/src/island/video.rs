@@ -14,6 +14,7 @@ use windows::core::{Interface, GUID, HSTRING, PCWSTR};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING};
+use windows::Win32::Graphics::Dxgi::IDXGIDevice3;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
@@ -172,7 +173,7 @@ fn play(path: &str, gpu: bool) -> Result<bool, String> {
     let (mut from, mut off, mut join) = (start, None, 0f64);
     // (the frames ahead wait as they were decoded, copied only as their time comes: no copies of them held)
     let (mut ready, mut kept): (VecDeque<(f64, f64, IMFSample)>, f64) = (VecDeque::new(), -1.);
-    let mut shown: Option<Instant> = None;
+    let (mut shown, mut n): (Option<Instant>, u32) = (None, 0);
     loop {
         let stop = {
             let mut s = S.lock().unwrap();
@@ -203,6 +204,10 @@ fn play(path: &str, gpu: bool) -> Result<bool, String> {
         }
         if let Some((_, at, x)) = due {
             let f = r.copy(&x)?;
+            n += 1;
+            if let Some(d) = r.dev.as_ref().filter(|_| n == 45) {
+                settle(d); // (a second or two in)
+            }
             let mut s = S.lock().unwrap();
             if s.path != path {
                 return Ok(true);
@@ -280,6 +285,7 @@ pub(crate) struct Reader {
     fps: f64,
     stride: i32,
     gpu: bool,
+    dev: Option<ID3D11Device>, // (the card's, where it decodes: settle)
     // (the card's frames read back through one texture, kept: Lock2D makes its own)
     back: std::rc::Rc<std::cell::RefCell<Option<ID3D11Texture2D>>>,
 }
@@ -293,7 +299,7 @@ impl Reader {
             let a = a.ok_or("no attributes")?;
             a.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1).map_err(e)?;
             let card = if gpu { card().ok() } else { None };
-            if let Some(m) = &card {
+            if let Some((_, m)) = &card {
                 a.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1).map_err(e)?;
                 a.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, m).map_err(e)?;
                 // (the card's decoder holds no frames back: fewer of its surfaces kept, 16-28 MB less, every frame the
@@ -343,7 +349,7 @@ impl Reader {
             let stride = r.GetCurrentMediaType(V).and_then(|t| t.GetUINT32(&MF_MT_DEFAULT_STRIDE)).map_or(w as i32 * 4, |s| s as i32);
             let dur = r.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION).map_or(0., |p| p.Anonymous.Anonymous.Anonymous.uhVal as f64 / 1e7);
             let fps = two(&MF_MT_FRAME_RATE).map_or(30., |f| f.0 as f64 / f.1 as f64);
-            Ok(Reader { r, dur, w, h, fps, stride, gpu: card.is_some(), back: Default::default() })
+            Ok(Reader { r, dur, w, h, fps, stride, gpu: card.is_some(), dev: card.map(|c| c.0), back: Default::default() })
         }
     }
 
@@ -465,8 +471,19 @@ impl Reader {
     }
 }
 
+/// What a card's driver sets aside as a video starts — 35 to 40 MB, next to none of it used again — handed back once it's
+/// under way; what's needed after all it makes again, the next frames the same. Some 10 ms, the decoding thread's alone.
+pub(crate) fn settle(d: &ID3D11Device) {
+    unsafe {
+        let Ok(m) = d.cast::<ID3D11Multithread>() else { return };
+        m.Enter(); // (the decoder's own threads share the device: held off meanwhile)
+        let _ = d.cast::<IDXGIDevice3>().map(|x| x.Trim());
+        m.Leave();
+    }
+}
+
 // the graphics card, for its decoder and for Windows' video processor
-unsafe fn card() -> Result<IMFDXGIDeviceManager, String> {
+unsafe fn card() -> Result<(ID3D11Device, IMFDXGIDeviceManager), String> {
     let mut d: Option<ID3D11Device> = None;
     D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d), None, None).map_err(e)?;
     let d = d.ok_or("no card")?;
@@ -475,7 +492,7 @@ unsafe fn card() -> Result<IMFDXGIDeviceManager, String> {
     MFCreateDXGIDeviceManager(&mut n, &mut m).map_err(e)?;
     let m = m.ok_or("no card")?;
     m.ResetDevice(&d, n).map_err(e)?;
-    Ok(m)
+    Ok((d, m))
 }
 
 #[cfg(test)]
@@ -494,10 +511,16 @@ mod tests {
                     println!("{path}: not opened ({most}, {gpu})");
                     continue;
                 };
+                let mut plain = Reader::open(path, most, gpu).unwrap(); // (one that's never settled)
                 let mut held = VecDeque::new();
                 let mut n = 0;
                 while let Ok(Some((_, _, s))) = r.next() {
+                    if let Some(d) = r.dev.as_ref().filter(|_| n == 45) {
+                        settle(d);
+                    }
                     let now = r.copy(&s).unwrap();
+                    let same = plain.next().unwrap().unwrap().2;
+                    assert!(plain.copy(&same).unwrap().px == now.px, "{path} {most} {gpu}: frame {n}, settled or not");
                     held.push_back((s, now));
                     if held.len() > 2 {
                         let (s, was) = held.pop_front().unwrap();

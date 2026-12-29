@@ -32,12 +32,14 @@ mod search;
 mod settings;
 mod swipe; // (pages swiped round for ever: Settings, the mood menu, the Equalizer, the emojis)
 mod screen;
+mod spread; // (the panels as a magazine's pages)
 mod store;
 mod stream;
 mod tags;
 mod timeline;
 mod ui;
 mod uploads;
+mod plays; // (where what plays comes from, and its quality: the tag by its name)
 mod vis;
 mod perf; // (the tests' frame costs)
 // (the parts built side by side, each in its own file)
@@ -756,6 +758,8 @@ pub enum Msg {
     Trip(trip::Msg),
     Takeover(takeover::Msg),
     Update(update::Msg),
+    /// What a song's file is, read (plays.rs): which asking it was.
+    Plays(u64, plays::Plays),
     /// Another start of NetherFlow, its song files handed over (desktop.rs).
     Again(Vec<PathBuf>),
     /// A netherflow:// link given at the start (links.rs).
@@ -815,6 +819,7 @@ pub struct App {
     lyrics: lyrics::State,
     saved: saved::State,
     eq: eq::State,
+    plays: plays::State,
     artist: artist::State,
     radio: radio::State,
     explore: explore::State,
@@ -846,6 +851,7 @@ pub struct App {
     update: update::State, // (Settings › Update: update.rs)
     volm: volume::Volm, // (the small volume slider's menu: volume.rs)
     sounds: sounds::Sounds, // (the sound button's menu: sounds.rs)
+    spread: spread::State, // (the panels as a magazine's pages: spread.rs)
     kb: kbd::Kb, // (the keys: kbd.rs)
     sorts: serde_json::Map<String, Value>, // (the order chosen for each list: kept, as the page keeps it)
     opening: u64, // (song files opened: how many times — a pick counts too: open)
@@ -976,6 +982,17 @@ fn songs(p: &Path, out: &mut Vec<PathBuf>) {
 }
 
 // a few seconds of a made-up tune, for the tests' pretend songs: a kick, a bass note, a soft chord, a hat
+// "#<a button's id>" for a place in a test's press ("click:#set-Autoplay-Off", "click:#mood~Ruby" for an id of two parts,
+// "=" for a ":" in it): the middle of what was drawn under it last, wherever a look puts it
+fn placed(ctx: &egui::Context, s: &str) -> String {
+    let at = |p: &str| {
+        let p = p.strip_prefix('#')?.replace('=', ":");
+        let id = p.split_once('~').map_or(egui::Id::unique(&p), egui::Id::unique);
+        ctx.read_response(id).map(|r| r.interact_rect.center())
+    };
+    s.split(':').map(|p| at(p).map_or(p.to_string(), |c| format!("{:.1}:{:.1}", c.x, c.y))).collect::<Vec<_>>().join(":")
+}
+
 // a test's pretend pointer or keys, as the frames of events they are: "click:x:y" (there, down, up), "hover:x:y", "wheel:dy", "drag:x:y:x:y",
 // "type:words", "key:Enter", "key:shift+Tab" (shift+, ctrl+, alt+ held with it) — given to the window's own input (raw_input_hook); the
 // real mouse and keyboard aren't touched
@@ -1229,7 +1246,7 @@ impl App {
         let _ = screen::COVER_DIR.set(store.dir().map(|d| d.join("covers"))); // (covers kept between runs: screen.rs)
         uploads::kept_load(store.json("netherflow.vids")); // (the uploads found for songs, kept between runs: uploads.rs)
         net::pace_load(store.json("netherflow.ytpace")); // (what YouTube was asked lately: started again, not twenty lookups more — net.rs)
-        let mood = moods::find(store.get("netherflow.mood")).unwrap_or(0);
+        let mood = moods::kept(store.get("netherflow.mood"));
         let m = &moods::MOODS[mood];
         let vol = store.get("netherflow.vol").parse::<f32>().map_or(1., |v| v.clamp(0., 3.));
         egui::epaint::KEEP_WHOLE.store(crate::lyrics::anim::pick(&store) == "NFF", std::sync::atomic::Ordering::Relaxed); // (NFF's letters kept whole from the first: update)
@@ -1364,6 +1381,7 @@ impl App {
             lyrics: Default::default(),
             saved: Default::default(),
             eq: Default::default(),
+            plays: Default::default(),
             artist: Default::default(),
             radio: Default::default(),
             explore: Default::default(),
@@ -1395,6 +1413,7 @@ impl App {
             update: Default::default(),
             volm: Default::default(),
             sounds: Default::default(),
+            spread: Default::default(),
             kb: Default::default(),
             did: 0,
             did_in: 0,
@@ -1621,6 +1640,12 @@ impl App {
         self.store.get("netherflow.openplayer") != "Off"
     }
 
+    /// Windows' media box, a phone's notification: the song's name and cover (not in the tests) — its cover once the terms are
+    /// agreed to, said again then (about.rs).
+    pub(crate) fn say_meta(&mut self, t: &Track) {
+        self.eng.send(json!({ "op": "meta", "title": t.title, "artist": t.artist, "album": t.album, "art": if t.art.is_empty() || !self.about_agreed() { String::new() } else { search::art_url(&t.art, 600) } }));
+    }
+
     // a song played: a file at once, a found song once its stream is found
     fn start(&mut self, t: Track, at: f64) {
         if self.tg_pick(&t) {
@@ -1638,8 +1663,7 @@ impl App {
             self.tried = self.eng.p[0].now(); // (one heard before: from where it was left — shows.rs)
         }
         self.parts_song(&t, at);
-        // (Windows' media box: the song's name and cover — not in the tests)
-        self.eng.send(json!({ "op": "meta", "title": t.title, "artist": t.artist, "album": t.album, "art": if t.art.is_empty() { String::new() } else { search::art_url(&t.art, 600) } }));
+        self.say_meta(&t);
         self.resume = None;
         self.home = false;
         self.note(format!("play {} | {}", t.title, t.artist));
@@ -2555,7 +2579,10 @@ impl App {
                 self.scroll = 0.;
                 self.sounds.open = false;
             }
-            Act::Home(on) => self.home = on,
+            Act::Home(on) => {
+                self.home = on;
+                self.spread_away();
+            }
             Act::Full if self.glide_press(ctx) => {
                 if self.o.offscreen {
                     self.note("window Full: not in a test run (it would come on the screen): glides to a 1920x1080 stand-in off it".into());
@@ -2617,7 +2644,10 @@ impl App {
                 }
             }
             Act::Set(label, v) => self.set(ctx, label, v),
-            Act::View => self.lyrics_flip(ctx), // (the page goes round Lyrics, Cover, Visualiser: lyrics.rs)
+            Act::View => {
+                self.spread_away();
+                self.lyrics_flip(ctx) // (the page goes round Lyrics, Cover, Visualiser: lyrics.rs)
+            }
             Act::Vis => {
                 self.vis.now = (self.vis.now + 1) % vis::LOOKS.len();
                 if self.vis_pick() != "Auto" {
@@ -2959,6 +2989,7 @@ impl App {
     }
 
     fn parts_tick(&mut self, ctx: &egui::Context) {
+        self.plays_tick();
         self.lyrics_tick(ctx); // (what plays, once its sound is found: told to the thread finding its lyrics)
         self.radio_tick(ctx); // (Autoplay: where the song is, and its next looked for once its upload is known; the retry's wait)
         self.saved_tick(); // (a song pressed isn't kept waiting by the songs coming here)
@@ -3181,6 +3212,7 @@ impl eframe::App for App {
                 Msg::Trip(m) => self.trip_msg(m),
                 Msg::Takeover(m) => self.takeover_msg(m),
                 Msg::Update(m) => self.update_msg(m),
+                Msg::Plays(n, p) => self.plays_file(n, p),
                 Msg::Again(f) => self.again(f),
                 Msg::Link(l) => self.link_given(&ctx, &l),
                 Msg::Files(n, l) => {
@@ -3263,7 +3295,7 @@ impl eframe::App for App {
             if let Some(l) = smooth::press(&name, self.t) {
                 self.note(l);
             }
-            if let Some(frames) = fake_events(&name) {
+            if let Some(frames) = fake_events(&placed(&self.ctx, &name)) {
                 self.fake.extend(frames);
                 self.note(format!("do {name}"));
                 continue;

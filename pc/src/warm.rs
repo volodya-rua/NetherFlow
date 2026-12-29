@@ -261,7 +261,7 @@ fn ask(j: &Job, turns: &mut HashMap<String, Instant>) -> Asked {
             Ok(_) => {}
             Err(e) => match e.strip_prefix("HTTP ").and_then(|c| c.parse::<u16>().ok()) {
                 Some(c) if c == 429 || c >= 500 => {
-                    screen::rest(u); // (ten minutes: a page's own asks wait too)
+                    screen::rest(u, screen::REST); // (ten minutes: a page's own asks wait too)
                     return Asked::Again;
                 }
                 Some(_) => {} // (not there at that address: the next)

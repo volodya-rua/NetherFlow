@@ -24,11 +24,11 @@ const fn sp(label: &'static str, key: &'static str, kind: Kind, today: &'static 
 pub(super) const TABLE: &[Knob] = &[
     sp(s::ORDER_ROW, ORDER, Kind::Order(s::PAGES), s::PAGES_TODAY, "Drag a page to its place, or press it to move it up one."),
     sp(s::LIST_ROW, "netherflow.k.setpanel.list", Kind::Seg(&["Pages", "One long list"]), "Pages", "One long list: every page under its name, scrolled."),
-    // (the phone's own sliding pages follow these two: Leaves.kt)
-    Knob { kt: true, ..sp(s::STRIP_ROW, "netherflow.k.setpanel.strip", Kind::Seg(&["Names and dots", "Names only", "Dots only"]), "Names and dots", "The strip over the pages.") },
+    // (the phone's own sliding pages follow these two: Leaves.kt. The strip, and the room between the rows: the Classic panels' alone)
+    Knob { kt: true, when: CLASSIC, ..sp(s::STRIP_ROW, "netherflow.k.setpanel.strip", Kind::Seg(&["Names and dots", "Names only", "Dots only"]), "Names and dots", "The strip over the pages.") },
     Knob { kt: true, ..sp(s::OPENS_ROW, "netherflow.k.setpanel.opens", Kind::Seg(&["The page you left", "The first page", "Kept across restarts"]), "The page you left", "The page Settings opens on.") },
     sp(s::NOTES_ROW, "netherflow.k.setpanel.notes", Kind::Seg(&["Shown", "Hidden", "Only for the row you point at"]), "Shown", "The small words under each row. On a phone a long press on a row shows them."),
-    Knob { pc: true, ..sp(s::SPACING_ROW, "netherflow.k.setpanel.spacing", Kind::Seg(&["Normal", "Compact", "Roomy"]), "Normal", "The room between the rows.") },
+    Knob { pc: true, when: CLASSIC, ..sp(s::SPACING_ROW, "netherflow.k.setpanel.spacing", Kind::Seg(&["Normal", "Compact", "Roomy"]), "Normal", "The room between the rows.") },
     Knob { pc: true, ..sp(s::FIND_ROW, "netherflow.k.setpanel.find", Kind::Seg(&["Clears on close", "Keeps it"]), "Clears on close", "What you typed in Find, once Settings closes.") },
 ];
 
@@ -374,8 +374,10 @@ impl App {
         let top = if below + size.y <= view.bottom() - 4. { below } else { (row.top() - size.y - 2.).max(view.top() + 4.) };
         let b = Rect::from_min_size(pos2(row.left() + 4., top), size);
         let p = p.with_clip_rect(view);
-        p.rect_filled(b, 10., fade(th.bg, 0.97));
-        p.rect_stroke(b, 10., Stroke::new(1., th.hair()), StrokeKind::Inside);
+        if !crate::themes::look::piece(&p, b, 10., fade(th.bg, 0.6), 0., 1.) {
+            p.rect_filled(b, 10., fade(th.bg, 0.97));
+            p.rect_stroke(b, 10., Stroke::new(1., th.hair()), StrokeKind::Inside);
+        }
         p.galley(pos2(b.left() + 10., crate::ui::css_top(&g, b.top() + 8., None)), g, th.ink(0.6));
     }
 
@@ -415,7 +417,7 @@ impl App {
             log.push(format!("{words}@{:.0}:{:.0}", ir.center().x, ir.center().y));
             let hr = crate::ui::hit(ui, &format!("setpanel-mi{i}"), ir, words);
             let on = crate::screen::css(&ctx, egui::Id::unique(("setpanel-mi-h", i)), hr.hovered(), 0.2, crate::island::EASE); // (.mi: .2 s, CSS's ease)
-            pm.rect_filled(ir, 10., fade(th.hair(), on));
+            crate::themes::look::band(&pm, th, ir, 10., on);
             self.icons.paint(&pm, if plus { &crate::icons::PLUS } else { &crate::icons::MINUS }, pos2(ir.left() + 19., ir.center().y), 16., th.a);
             lbl(words, th.ink).max(ir.width() - 50.).paint(&pm, pos2(ir.left() + 40., ir.center().y), Align2::LEFT_CENTER);
             if hr.clicked() {

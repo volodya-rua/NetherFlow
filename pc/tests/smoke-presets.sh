@@ -23,7 +23,7 @@ go "set:Island colour=Pick=#123456,set:Island background=Black,presetadd,addcode
     'presets now theme Spider | mood Custom | background Spider | anim Scroll | size 100 | island look Edge | jump 10 | 360 Orbit | eq true Rock' \
     'items 2: ^Before Night drive (' '/ Night drive (' '| soul word "glow" | no design' 'layout Classic |'
 # (Before takes it back; a wrong code and a newer one say why; a preset saved, shared, deleted at its second press only)
-go "usepreset:0,look,presetadd,addcode:hello,look,look,addcode:NF9-abc,look,look" 6.5 'presets now theme NetherFlow | mood Auto' 'islandcol #123456' '| soul word "" |' '| read That isn'"'"'t a NetherFlow settings code |' '| read This code is from a newer NetherFlow'
+go "usepreset:0,look,presetadd,addcode:hello,look,look,addcode:NF9-abc,look,look" 6.5 'presets now theme NetherFlow | mood Rise' 'islandcol #123456' '| soul word "" |' '| read That isn'"'"'t a NetherFlow settings code |' '| read This code is from a newer NetherFlow'
 go "presetname:Mine,presetsave,look,sharepreset:0,look,presetdel:0,look,presetdel:0,look" 6.5 'saved "Mine": ' 'presets dlg Share' 'deleted "' 
 # (the look and the song page shared: in a profile with a Design layout and a word of its own, the code's are in force,
 # as they fit there (Volume held to its limits, as the app shows it; the theme's own background, Spider, dropped without

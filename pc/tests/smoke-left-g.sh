@@ -26,13 +26,13 @@ for v in whole electron-newer no-idb no-lib vol-zero; do
 done
 
 # no current app (a test run without --current-app looks nowhere): no question, and Settings has no row for it
-ggo g-none "" "look,settings,look" 2.5 'settings 28 rows'
+ggo g-none "" "look,settings,look" 2.5 'settings 32 rows'
 ! grep -q 'takeover' "$T/log" || { echo "FAILED, run $n: the current app looked for in a test run"; grep takeover "$T/log" | head -3; exit 1; }
 # found, and this library empty: asked by itself; Esc is Not now, and that's kept
 ggo g-no ca-whole "look,key:Escape,look" 2.5 '   takeover asking | found 1 | busy false | asked by itself' '   takeover - | found 1 | busy false | not now'
 grep -qF '"netherflow.takeover":"no"' "$T/g-no/store.json" || { echo "FAILED, run $n: Not now wasn't kept"; exit 1; }
 # (started again: not asked again; Settings has its row — Classic's 15, and Your other NetherFlow)
-ggo g-no ca-whole "look,settings,look" 2.5 'settings 29 rows' '   takeover - | found 1 | busy false | -'
+ggo g-no ca-whole "look,settings,look" 2.5 'settings 33 rows' '   takeover - | found 1 | busy false | -'
 ! grep -q 'takeover asking' "$T/log" || { echo "FAILED, run $n: asked again after Not now"; exit 1; }
 # (then brought over from Settings: Not now wasn't a bringing over — the settings both have come too, as they would have)
 ggo g-no ca-whole "look,set:Your other NetherFlow=Bring over,look,takeover:yes,look,look,look" 4.5 '   takeover asking | found 1 | busy false | asked' '| settings 31 | notes 0 |'
@@ -46,7 +46,7 @@ ggo g-y ca-whole "look,click:815:484,look,look,look,look,settings,look,moods,loo
     'takeover done | liked 1505 | lists 5 | albums 2 | recent 3 | terms 3 | artists 2 | pods 1 | books 1 | lives 1 | saved 2 | lost 1 | settings 31 | notes 0 | from ' '| dl 1 | stats true | joined 1 | pics 1' \
     "   takeover said | found 1 | busy false | Your library is here: From your other NetherFlow: 1505 liked songs, 5 playlists, 2 albums, 3 songs played lately, your stats, 3 searches, 2 artists followed, 1 podcast, 1 audiobook, 1 concert, 2 saved songs, 1 song still to save and 31 settings. 1 saved song couldn't come: its file wasn't found (Crystal Garden). Your background picture didn't come over: add it in the mood menu." \
     '   collab "Mixed with Ana" c0ffee12ab ' \
-    'settings 64 rows | size 100% | zoom 1 | jump 15 | folders true | show Cover | beat Flame' 'mood Ember now Ember | bgbeat false | bg Smoke' \
+    'settings 68 rows | size 100% | zoom 1 | jump 15 | folders true | show Cover | beat Flame' 'mood Ember now Ember | bgbeat false | bg Smoke' \
     '| look Slam |'
 gcheck g-y whole
 grep -qF '"netherflow.voice":"35"' "$T/g-y/store.json" && grep -qF '"netherflow.lt.crystal clear|the testers":[2,5.5,9,12.5]' "$T/g-y/store.json" ||

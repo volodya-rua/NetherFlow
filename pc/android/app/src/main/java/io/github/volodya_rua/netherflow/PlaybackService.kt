@@ -43,7 +43,9 @@ class PlaybackService : MediaBrowserService() {
         @Volatile private var t = 0.0
         @Volatile private var d = 0.0
         @Volatile var running: PlaybackService? = null; private set
-        private var told = 0L // (when the song's place was said)
+        var told = 0L; private set // (when the song's place was said)
+        /** What's left of the song, ms (a station: hours). */
+        val rest get() = if (d > 0) ((d - t).coerceAtLeast(0.0) * 1000).toLong() else 6 * 3_600_000L
         // (the engine's emptied while the next song's sound is looked for: the service, its notification and what keeps the
         // phone awake stay for it — with the screen off, Android 12 and later let no new one start, and the music ended there)
         @Volatile private var waiting = false
@@ -123,6 +125,9 @@ class PlaybackService : MediaBrowserService() {
             refresh(ctx)
         }
 
+        /** Android has just let its notification in (Phone.player): there at once, not at the next song. */
+        fun allowed(ctx: Context) { if (status != 0) refresh(ctx) }
+
         // (Core.fromRust, "lyric")
         fun sung(ctx: Context, line: String) { if (line != sung) { sung = line; if (status != 0) refresh(ctx) } }
 
@@ -138,11 +143,13 @@ class PlaybackService : MediaBrowserService() {
         private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
         // (the notification, the lock screen and the widget made off the screen's own thread: 15 ms of it at each song, they were)
-        private val work = android.os.Handler(android.os.HandlerThread("playing").apply { start() }.looper)
+        val work = android.os.Handler(android.os.HandlerThread("playing").apply { start() }.looper)
         private fun refresh(ctx: Context) = work.post {
             val s = running
             if (s != null && (s.started || status == 0)) s.show()
-            else if (status != 0) { // (or only a car looking at it: started now, so it outlives the car's look)
+            else if (status != 0) main.post { // (or only a car looking at it: started now, so it outlives the car's look; from
+                // the thread it starts on: asked for while that one's held up, Android ends an app whose service is late)
+                Core.act?.let { Phone.player(it) }
                 try {
                     ctx.startForegroundService(Intent(ctx, PlaybackService::class.java))
                 } catch (e: Exception) { // (out of sight with nothing playing: Android won't start one then)
@@ -167,9 +174,10 @@ class PlaybackService : MediaBrowserService() {
     @Volatile private var started = false // (by a song loaded: a car or the phone's controls may only be looking at it)
     private var note: String? = null // (what the car's told meanwhile: open the app first)
 
-    override fun onGetRoot(client: String, uid: Int, hints: Bundle?): BrowserRoot {
+    override fun onGetRoot(client: String, uid: Int, hints: Bundle?): BrowserRoot? {
         val ok = Car.trusted(this, client, uid)
         Log.i("NetherFlow", "browse: $client ${if (ok) "the library" else "the controls alone"}")
+        if (!ok && Build.VERSION.SDK_INT < 28) return null // (Android 8 can't say later who's asking for a list)
         // (its lists as lists; search by voice and in the car's own search)
         return BrowserRoot(if (ok) Car.ROOT else "none", if (!ok) null else Bundle().apply {
             putBoolean("android.media.browse.SEARCH_SUPPORTED", true)
@@ -179,8 +187,11 @@ class PlaybackService : MediaBrowserService() {
         })
     }
 
-    override fun onLoadChildren(parent: String, result: Result<MutableList<MediaBrowser.MediaItem>>) =
-        result.sendResult(if (parent == "none") mutableListOf() else Car.children(this, parent))
+    // (an app let in to the controls can ask for any list by its name: who's asking is looked at here, not at the door alone)
+    override fun onLoadChildren(parent: String, result: Result<MutableList<MediaBrowser.MediaItem>>) {
+        val ok = Build.VERSION.SDK_INT < 28 || currentBrowserInfo.let { Car.trusted(this, it.packageName, it.uid) }
+        result.sendResult(if (ok) Car.children(this, parent) else mutableListOf())
+    }
 
     // (a car's own ask: to the app if it's open; else said on the car's screen, as the app plays from its own window)
     private fun fromCar(what: String, text: String) {
@@ -220,7 +231,8 @@ class PlaybackService : MediaBrowserService() {
                 Log.i("NetherFlow", "audio focus $change")
                 when (change) {
                     AudioManager.AUDIOFOCUS_LOSS -> { if (status == 2) lostAt = android.os.SystemClock.elapsedRealtime(); focused = false; focusPaused = false; key("pause") }
-                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (status == 2) { focusPaused = true; key("pause") }
+                    // (taken by the speech recognition NetherFlow asked: voice.rs has paused the song itself, and plays it on)
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (status == 2 && !Listen.on) { focusPaused = true; key("pause") }
                     AudioManager.AUDIOFOCUS_GAIN -> if (focusPaused) { focusPaused = false; key("play") }
                     // (LOSS_TRANSIENT_CAN_DUCK: Android lowers the music itself)
                 }
@@ -235,8 +247,10 @@ class PlaybackService : MediaBrowserService() {
                     return true
                 }
                 override fun onPlay() = if (status == 0) fromCar("play", "") else key("play")
-                override fun onPlayFromMediaId(id: String?, extras: Bundle?) = fromCar("id", id.orEmpty())
-                override fun onPlayFromSearch(q: String?, extras: Bundle?) = fromCar("search", q.orEmpty())
+                // (by its place in a list, or by a name: for whoever may see the lists alone — the song's title is there for anybody once it plays)
+                private fun may() = Build.VERSION.SDK_INT < 28 || session.currentControllerInfo.let { Car.trusted(this@PlaybackService, it.packageName, it.uid) }
+                override fun onPlayFromMediaId(id: String?, extras: Bundle?) { if (may()) fromCar("id", id.orEmpty()) }
+                override fun onPlayFromSearch(q: String?, extras: Bundle?) { if (may()) fromCar("search", q.orEmpty()) }
                 // (paused by you: not played again when a short interruption ends)
                 override fun onPause() { focusPaused = false; key("pause") }
                 override fun onStop() { focusPaused = false; key("pause") }
@@ -246,7 +260,9 @@ class PlaybackService : MediaBrowserService() {
                 override fun onRewind() = key("seekbackward")
                 override fun onSeekTo(pos: Long) = key("seekto ${pos / 1000.0}")
             })
-            setSessionActivity(PendingIntent.getActivity(this@PlaybackService, 0, Intent(this@PlaybackService, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            setSessionActivity(open)
+            // (what Android takes for given now, vivo's island still asks for)
+            @Suppress("DEPRECATION") setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
             isActive = true
         }
         sessionToken = session.sessionToken
@@ -265,9 +281,10 @@ class PlaybackService : MediaBrowserService() {
         return START_NOT_STICKY
     }
 
-    private fun action(icon: Int, label: String, act: String) =
-        Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label,
-            PendingIntent.getService(this, act.hashCode(), Intent(this, PlaybackService::class.java).setAction(act), PendingIntent.FLAG_IMMUTABLE)).build()
+    /** NetherFlow itself, from a tap on the song. */
+    val open: PendingIntent get() = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+    fun press(act: String): PendingIntent = PendingIntent.getService(this, act.hashCode(), Intent(this, PlaybackService::class.java).setAction(act), PendingIntent.FLAG_IMMUTABLE)
+    private fun action(icon: Int, label: String, act: String) = Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, press(act)).build()
 
     private var saidMeta: List<Any?>? = null
     @Synchronized fun show() {
@@ -276,11 +293,15 @@ class PlaybackService : MediaBrowserService() {
         // (said only as it changes: the phone's controls and a car's screen read the cover anew for each one)
         val meta = listOf(title, by, album, d, cover)
         if (meta != saidMeta) { saidMeta = meta; session.setMetadata(MediaMetadata.Builder()
+            // (a name of its own for every song: a phone's island knows another one by it)
+            .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, "$title | $artist")
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, by)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, (d * 1000).toLong())
             .apply { cover?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) } }
+            // (what vivo's island may show of it: its buttons 1, words 2, cover 4, place 16)
+            .apply { if (Isle.vivo) putLong("vivomusicmix.media.metadata.support_event", 23) }
             .build()) }
         session.setPlaybackState(PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
@@ -314,17 +335,24 @@ class PlaybackService : MediaBrowserService() {
             if (noisyWanted) registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), RECEIVER_EXPORTED) else unregisterReceiver(noisy)
             noisyOn = noisyWanted
         }
+        val press = listOf(action(android.R.drawable.ic_media_previous, "Previous", "prev"),
+            action(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "Pause" else "Play", "play"),
+            action(android.R.drawable.ic_media_next, "Next", "next"))
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title).setContentText(by).setLargeIcon(cover)
-            .setContentIntent(session.controller.sessionActivity)
-            .setOngoing(playing).setShowWhen(false).setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(action(android.R.drawable.ic_media_previous, "Previous", "prev"))
-            .addAction(action(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "Pause" else "Play", "play"))
-            .addAction(action(android.R.drawable.ic_media_next, "Next", "next"))
+            .setContentIntent(open)
+            .setOngoing(playing).setShowWhen(false).setVisibility(Notification.VISIBILITY_PUBLIC).setCategory(Notification.CATEGORY_TRANSPORT)
+            .apply { press.forEach { addAction(it) } }
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
             .build()
-        if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) else startForeground(ID, n)
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) else startForeground(ID, n)
+        } catch (e: Exception) { // (started by another app that's out of sight, as any may: Android says no then; asked anew at the next change)
+            Log.w("NetherFlow", "playback service: $e")
+            started = false
+        }
+        Isle.show(this, press)
         if (status == 0) { // (nothing loaded: the service goes — after its start, which Android asks for first)
             started = false
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -339,6 +367,7 @@ class PlaybackService : MediaBrowserService() {
         Core.nativeSend("shown", "0")
         main.postDelayed({
             status = 0
+            Isle.hide(this)
             NowPlayingWidget.refresh(this) // (nothing on: a tap opens the app)
             android.os.Process.killProcess(android.os.Process.myPid())
         }, 500)
@@ -349,6 +378,7 @@ class PlaybackService : MediaBrowserService() {
             running = null
             hold(false)
             status = 0
+            Isle.hide(this)
             NowPlayingWidget.refresh(this)
             if (noisyOn) unregisterReceiver(noisy)
             noisyOn = false

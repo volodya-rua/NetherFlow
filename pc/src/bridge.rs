@@ -135,6 +135,8 @@ pub struct State {
     // (songs YouTube Music has nothing for, and those Apple has no cover of: not asked again — kept between runs)
     nofit: HashSet<String>,
     nocover: HashSet<String>,
+    was: HashSet<String>,   // (… those an earlier version found none for: they say so, and are asked for once more)
+    shown: HashSet<String>, // (imported songs drawn lately: their covers are asked for first)
     live: u32,
     wait: f64,
     misses: u32,
@@ -184,6 +186,10 @@ fn miss_of(prep: &Value) -> HashSet<String> {
     prep["miss"].as_array().map_or(HashSet::new(), |a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
 }
 
+// the songs Apple's catalogue has no cover of
+const BARE: &str = "netherflow.bridge.bare";
+const WAS: &str = "netherflow.bridge.nocover"; // (till 1.6.10, looked for less well)
+
 // the pace: seconds between two covers asked (the page's PREP_GAP, "kept a knob": the tests' NETHERFLOW_PREP_GAP)
 fn prep_gap() -> f64 {
     static GAP: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
@@ -214,7 +220,8 @@ fn song_key(title: &str, artist: &str) -> String {
 }
 
 /// Whether a catalogue's song is the one a list names (the page's fitsSong): its name (or the name with more after it),
-/// its first artist, its length within 8 s, and the same version — a remix for a remix, never a cover.
+/// its first artist (however it's written: near_name), its length within 8 s, and the same version — a remix for a remix,
+/// never a cover.
 fn fits_song(title: &str, artist: &str, dur: f64, s: &Track) -> bool {
     if s.dur != 0. && dur != 0. && (dur - s.dur).abs() > 8. {
         return false; // (first: the names of most needn't be read)
@@ -223,7 +230,7 @@ fn fits_song(title: &str, artist: &str, dur: f64, s: &Track) -> bool {
     let (vw, sw): (Vec<String>, HashSet<String>) = (words(title), words(&s.title).into_iter().collect());
     !a.is_empty()
         && (a == b || a.starts_with(&format!("{b} ")) || b.starts_with(&format!("{a} ")))
-        && (who.is_empty() || format!(" {} ", words(artist).join(" ")).contains(&format!(" {who} ")))
+        && (who.is_empty() || format!(" {} ", words(artist).join(" ")).contains(&format!(" {who} ")) || search::artists_of(artist, true).iter().any(|a| near_name(a, &who)))
         && !uploads::versions_of(&s.title).iter().any(|w| !vw.contains(w))
         && !vw.iter().any(|w| uploads::other_word(w) && !sw.contains(w))
         && !(uploads::said_other(title) && !uploads::said_other(&s.title))
@@ -422,12 +429,83 @@ fn itunes_song(v: &Value) -> Option<Track> {
     (v["wrapperType"] == "track").then(|| Track { id: v["trackId"].as_u64().unwrap_or(0).to_string(), title: s("trackName"), artist: s("artistName"), album: s("collectionName"), dur: v["trackTimeMillis"].as_f64().unwrap_or(0.) / 1000., art: s("artworkUrl100"), preview: s("previewUrl"), artist_id: v["artistId"].as_u64().unwrap_or(0), genre: s("primaryGenreName"), ..Default::default() })
 }
 
-/// A song's cover as Apple's catalogue has the very song ("": not there): the page's coverFind.
+const LATER: &str = "later";
+/// A song's cover as Apple's catalogue has the very song ("": not there): the page's coverFind, asked by all its artists in the
+/// store where the person is; not there: by the first of them in the US one (as the app's search goes on), then by its name
+/// alone, for a store that writes its artist otherwise (alone) — each as long after as another song would be, the person's
+/// own searches first. Nowhere: another version's (cover_near). Err(LATER): not now — a phone's off Wi-Fi, or Apple rests.
 fn cover_find(t: &Track) -> Result<String, String> {
-    let term: String = format!("{} {}", t.artist, clean(&t.title)).trim().chars().take(120).collect();
-    let list = itunes("search", &[("term", &term), ("entity", "song"), ("limit", "10")])?;
-    let fit = list.iter().find(|x| x["wrapperType"] == "track" && x["artworkUrl100"].as_str().is_some_and(|a| !a.is_empty()) && fits_song(x["trackName"].as_str().unwrap_or(""), x["artistName"].as_str().unwrap_or(""), x["trackTimeMillis"].as_f64().unwrap_or(0.) / 1000., t));
-    Ok(fit.map_or(String::new(), |x| x["artworkUrl100"].as_str().unwrap_or("").to_string()))
+    let (first, home) = (search::first_artist(&t.artist), search::country());
+    let mut asks = vec![(t.artist.trim(), home, "10"), (first.trim(), "US", "10"), ("", home, "50")];
+    asks.dedup();
+    let mut got: Vec<Track> = Vec::new();
+    for (i, (who, store, most)) in asks.into_iter().enumerate() {
+        let term: String = format!("{who} {}", clean(&t.title)).trim().chars().take(120).collect();
+        if term.is_empty() {
+            break; // (a song with no name)
+        }
+        if i > 0 {
+            std::thread::sleep(Duration::from_secs_f64(prep_gap()));
+            while let Some(ago) = search::asked_ago().filter(|ago| *ago < 8.) {
+                std::thread::sleep(Duration::from_secs_f64((8. - ago).max(0.1)));
+            }
+        }
+        if crate::phone::metered() || net::apple_rest() > 0. {
+            return Err(LATER.into());
+        }
+        let list = itunes("search", &[("term", &term), ("entity", "song"), ("limit", most), ("country", store)])?;
+        got.extend(list.iter().filter_map(itunes_song).filter(|x| !x.art.is_empty() && (most == "10" || alone(x, t))));
+        if let Some(x) = got.iter().find(|x| cover_fits(x, t)) {
+            return Ok(x.art.clone());
+        }
+    }
+    Ok(cover_near(&got, t).map_or(String::new(), |x| x.art.clone()))
+}
+
+/// Whether a song found by its name alone may be the one a list names: a longer word of one's artist in the other's, a letter
+/// off at most ("Vetui Sundara": "Veturi Sundararama Murthy"), or a film's song (by its singer there, by its composer in the
+/// list). Any other of that name, even as long, is somebody else's (measured: 3 of 3, of a film 11 of 11 the song itself).
+fn alone(x: &Track, t: &Track) -> bool {
+    let long = |s: &str| words(s).into_iter().filter(|w| w.chars().count() > 3).collect::<Vec<_>>();
+    long(&x.artist).iter().any(|a| long(&t.artist).iter().any(|b| near_name(a, b))) || x.album.contains("Soundtrack") || x.title.contains("(From \"")
+}
+
+/// The song in another version, for its picture's sake when the very one isn't there: the same name but for what says which
+/// version — a letter off in a longer word only at its own length — by one of its artists; the nearest in length.
+fn cover_near<'a>(l: &'a [Track], t: &Track) -> Option<&'a Track> {
+    let name = |s: &str| words(&clean(s)).into_iter().filter(|w| !["mix", "edit"].contains(&w.as_str()) && !uploads::other_word(w)).collect::<Vec<_>>().join(" ");
+    let who = |s: &str| search::artists_of(s, true);
+    let by = |a: &str, b: &str| near_name(a, b) && (words(a).len() > 1 || words(a) == words(b)); // (Adela isn't Adele)
+    let (n, far) = (name(&t.title), |x: &Track| (x.dur - t.dur).abs());
+    l.iter()
+        .filter(|x| !n.is_empty() && (name(&x.title) == n || x.dur > 0. && far(x) < 3. && near_name(&name(&x.title), &n)))
+        .filter(|x| who(&x.artist).iter().any(|a| who(&t.artist).iter().any(|b| by(a, b))))
+        .min_by_key(|x| if t.dur > 0. { (far(x) * 10.) as i64 } else { 0 })
+}
+
+/// Whether a catalogue's song is the one a list names, for its picture's sake: as fits_song has it — or by the very name,
+/// by any of the artists the list has, or by another of its credits (a film song's singer where the list has its composer)
+/// at its very length.
+fn cover_fits(x: &Track, t: &Track) -> bool {
+    let who = |s: &str| search::artists_of(s, true);
+    let name = |s: &str| words(s.split_once(" (From ").map_or(s, |x| x.0));
+    fits_song(&x.title, &x.artist, x.dur, t)
+        || fits_song(&x.title, &t.artist, x.dur, t)
+            && words(&clean(&x.title)) == words(&clean(&t.title))
+            && (who(&x.artist).iter().any(|a| who(&t.artist).iter().any(|b| near_name(a, b))) || x.dur > 0. && (x.dur - t.dur).abs() < 0.6 && name(&x.title) == name(&t.title))
+}
+
+/// One artist's name written two ways ("The Jackson 5": "Jackson 5"): a "The" or a "Ms." more, a letter of a longer word
+/// another, missing or too many.
+fn near_name(a: &str, b: &str) -> bool {
+    let said = |s: &str| words(s).into_iter().filter(|w| !["the", "ms", "mr", "mrs", "dr", "dj"].contains(&w.as_str())).collect::<Vec<_>>();
+    let near = |x: &String, y: &String| {
+        let (x, y): (Vec<char>, Vec<char>) = (x.chars().collect(), y.chars().collect());
+        let k = x.iter().zip(&y).take_while(|(a, b)| a == b).count();
+        x == y || x.len().min(y.len()) > 4 && (x.get(k + 1..) == y.get(k + 1..) || x.get(k + 1..) == y.get(k..) || x.get(k..) == y.get(k + 1..))
+    };
+    let (a, b) = (said(a), said(b));
+    !a.is_empty() && a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| near(x, y))
 }
 
 // what a failed read says, as the page says it: so a person can do something about it
@@ -537,7 +615,13 @@ impl App {
         read::set_query(self.store.get("netherflow.bridge.spotifyQuery"));
         self.bridge.kept = self.store.json("netherflow.bridge.lists").as_object().cloned().unwrap_or_default();
         self.bridge.kept.retain(|id, r| record_ok(r) && (id == LIKED || self.lib.playlist(id).is_some())); // (a playlist deleted since: its record goes too)
-        (self.bridge.nofit, self.bridge.nocover) = (ids_of(self.store.json("netherflow.bridge.nofit")), ids_of(self.store.json("netherflow.bridge.nocover")));
+        (self.bridge.nofit, self.bridge.nocover) = (ids_of(self.store.json("netherflow.bridge.nofit")), ids_of(self.store.json(BARE)));
+        let mut was = ids_of(self.store.json(WAS));
+        if !was.is_empty() {
+            self.lib.liked.iter().chain(self.lib.playlists.iter().flat_map(|p| &p.tracks)).filter(|t| pending(t) && !t.art.is_empty()).for_each(|t| drop(was.remove(&t.id)));
+        }
+        self.bridge.was = was;
+        self.bridge.nocover.iter().chain(&self.bridge.was).for_each(|id| crate::screen::bare(id, true));
         self.bridge_wake(15.); // (every list's covers looked at 15 s after the start — an import's at once)
         // (the imported playlists looked after by themselves: 20 s after the start, then every hour — the page's autoImports)
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
@@ -654,14 +738,22 @@ impl App {
                 self.bridge_place(g.found);
                 self.keep_pace(); // (YouTube's pace, kept between runs)
                 self.bridge_match();
+                self.bridge_prep(); // (a list with every cover in now: said)
             }
             Msg::Cover(list, id, r) => {
                 self.bridge.prep_live = false;
+                if self.t > self.bridge.prep_at {
+                    self.bridge.prep_at = self.t + prep_gap(); // (asked in the US store too: the next song's as long after that)
+                }
                 match r {
                     Ok(art) if !art.is_empty() => {
                         self.bridge.prep_fails = 0;
                         self.bridge.covers += 1;
                         self.covers.remove(&id); // (drawn bare before: its picture asked for now)
+                        crate::screen::bare(&id, false);
+                        if self.bridge.was.remove(&id) {
+                            self.bridge_looked(true);
+                        }
                         for l in std::iter::once(&mut self.lib.liked).chain(self.lib.playlists.iter_mut().map(|p| &mut p.tracks)) {
                             for t in l.iter_mut().filter(|t| t.id == id && t.art.is_empty()) {
                                 t.art = art.clone();
@@ -672,12 +764,13 @@ impl App {
                     }
                     Ok(_) => {
                         self.bridge.prep_fails = 0;
-                        if let Some(miss) = self.bridge.kept.get_mut(&list).and_then(|r| r["prep"]["miss"].as_array_mut()) {
+                        if let Some(miss) = self.bridge.kept.get_mut(&list).and_then(|r| r.get_mut("prep")?.get_mut("miss")?.as_array_mut()) {
                             miss.push(json!(id)); // (Apple hasn't it: not asked for again — it gets its cover when it's matched)
                         }
                         self.bridge_keep();
                         self.bridge_none(true, id);
                     }
+                    Err(e) if e == LATER => {} // (bridge_prep waits for that)
                     // (Apple not answering, or asking for a pause: a longer one each time)
                     Err(_) => {
                         self.bridge.prep_fails += 1;
@@ -1203,9 +1296,16 @@ impl App {
         }
         t.sort_by_key(|x| x.0);
         let t: Vec<Track> = t.into_iter().map(|x| x.1).collect();
+        let none = self.bridge.nocover.len() + self.bridge.was.len();
         for x in t.iter().filter(|x| !x.art.is_empty() && bare.contains(&x.id)) {
             self.covers.remove(&x.id); // (a cover it has now, drawn bare before: asked for)
             self.playing_art(&x.id, &x.art);
+            if self.bridge.nocover.remove(&x.id) | self.bridge.was.remove(&x.id) {
+                crate::screen::bare(&x.id, false);
+            }
+        }
+        if self.bridge.nocover.len() + self.bridge.was.len() < none {
+            self.bridge_looked(true);
         }
         let id = p.unwrap_or_else(|| self.lib.new_playlist(&pl.name, crate::epoch_ms()));
         // (played from as it fills in: what's new joins the queue — shuffling, among the songs to pick)
@@ -1294,7 +1394,13 @@ impl App {
     /// A song drawn in a row (song_row; the phone's, by its cover asked for): one not matched yet is wanted now — the
     /// latest first.
     pub fn bridge_seen(&mut self, id: &str) {
-        let b = &self.bridge;
+        let b = &mut self.bridge;
+        if id.starts_with("q:") && !b.shown.contains(id) {
+            if b.shown.len() > 60 {
+                b.shown.clear(); // (scrolled past: those still there are drawn again)
+            }
+            b.shown.insert(id.to_string());
+        }
         if id.starts_with("q:") && !b.tried.contains(id) && !b.nofit.contains(id) && !b.want.iter().any(|x| x.id == id) {
             let t = std::iter::once(&self.lib.liked).chain(self.lib.playlists.iter().map(|p| &p.tracks)).flatten().find(|t| t.id == id).map(bare);
             self.bridge_want(t.into_iter().collect());
@@ -1401,17 +1507,29 @@ impl App {
 
     // a song YouTube Music had nothing for (cover: Apple had no cover of it): kept, so it isn't asked for again
     fn bridge_none(&mut self, cover: bool, id: String) {
-        let (set, key) = if cover { (&mut self.bridge.nocover, "netherflow.bridge.nocover") } else { (&mut self.bridge.nofit, "netherflow.bridge.nofit") };
+        if cover {
+            crate::screen::bare(&id, true); // (looked for: its rows may say so)
+            self.bridge.was.remove(&id);
+        }
+        let set = if cover { &mut self.bridge.nocover } else { &mut self.bridge.nofit };
         if set.insert(id) {
-            let mut all: Vec<&String> = set.iter().collect();
-            all.sort();
-            let keep: Vec<&String> = all.into_iter().rev().take(8000).collect();
-            self.store.set(key, json!(keep));
+            self.bridge_looked(cover);
+        }
+    }
+    fn bridge_looked(&mut self, cover: bool) {
+        let (set, key) = if cover { (&self.bridge.nocover, BARE) } else { (&self.bridge.nofit, "netherflow.bridge.nofit") };
+        let mut all: Vec<&String> = set.iter().collect();
+        all.sort();
+        let keep: Vec<&String> = all.into_iter().rev().take(8000).collect();
+        self.store.set(key, json!(keep));
+        if cover {
+            self.store.set(WAS, json!(self.bridge.was));
         }
     }
 
     // one at a time, every 5 s, none for 8 s after the app last asked Apple for itself — a search, an artist's page,
-    // Explore's lists — as the page's itunesAt (Apple's room is the person's first); Liked songs first, as the page's
+    // Explore's lists — as the page's itunesAt (Apple's room is the person's first), nor while it rests; the songs on the
+    // screen first, then those never asked for (a new list's), then the others, Liked songs before the lists, as the page's
     // prepTargets; a list done: said
     fn bridge_prep(&mut self) {
         if self.bridge.prep_live || !net::on() {
@@ -1423,36 +1541,45 @@ impl App {
         if crate::phone::metered() {
             return self.bridge_wake(self.t + 60.); // (a phone's: on Wi-Fi alone)
         }
-        let at = self.bridge.prep_at.max(search::asked_ago().map_or(0., |ago| self.t + 8. - ago));
+        let lists: Vec<String> = std::iter::once(LIKED.to_string()).chain(self.lib.playlists.iter().map(|p| p.id.clone())).collect();
+        let had = |a: &Self, id: &str| a.bridge.kept.get(id).map_or_else(HashSet::new, |r| miss_of(&r["prep"]));
+        for id in &lists {
+            let miss = had(self, id);
+            let left = self.prep_list(id).map(|(name, l)| (name, l.iter().any(|t| self.prep_waits(t, &miss))));
+            if left.as_ref().is_some_and(|l| l.1) {
+                continue;
+            }
+            // (every cover in — or the list's gone: said, and it's done)
+            let Some(r) = self.bridge.kept.get_mut(id).and_then(Value::as_object_mut).filter(|r| r.contains_key("prep")) else { continue };
+            r.remove("prep");
+            self.bridge_keep();
+            if let Some((name, _)) = left {
+                self.bridge_say(false, format!("{name}: every cover in{}", match miss.len() { 0 => String::new(), 1 => " (one song gets its cover when played)".into(), n => format!(" ({n} get theirs when played)") }));
+            }
+        }
+        let at = self.bridge.prep_at.max(search::asked_ago().map_or(0., |ago| self.t + 8. - ago)).max(self.t + net::apple_rest());
         if self.t < at {
             return self.bridge_wake(at);
         }
-        // (every list: Liked songs first, then the lists as the library has them — an imported one just now said when
-        // all its covers are in)
-        let lists: Vec<String> = std::iter::once(LIKED.to_string()).chain(self.lib.playlists.iter().map(|p| p.id.clone())).collect();
-        for id in lists {
-            let miss = self.bridge.kept.get(&id).map_or_else(HashSet::new, |r| miss_of(&r["prep"]));
-            let next = self.prep_list(&id).map(|(name, l)| (name, l.iter().find(|t| self.prep_waits(t, &miss)).cloned()));
-            let Some((name, Some(t))) = next else {
-                // (every cover in — or the list's gone: said, and it's done)
-                let Some(r) = self.bridge.kept.get_mut(&id).and_then(Value::as_object_mut).filter(|r| r.contains_key("prep")) else { continue };
-                r.remove("prep");
-                self.bridge_keep();
-                if let Some((name, None)) = next {
-                    self.bridge_say(false, format!("{name}: every cover in{}", match miss.len() { 0 => String::new(), 1 => " (one song gets its cover when played)".into(), n => format!(" ({n} get theirs when played)") }));
-                }
-                continue;
-            };
-            let _ = name;
-            (self.bridge.prep_live, self.bridge.prep_at) = (true, self.t + prep_gap());
-            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-            std::thread::spawn(move || {
-                let r = cover_find(&t);
-                let _ = tx.send(crate::Msg::Bridge(Msg::Cover(id, t.id.clone(), r)));
-                ctx.request_repaint();
-            });
-            return;
+        let first: [fn(&State, &str) -> bool; 3] = [|b, id| b.shown.contains(id), |b, id| !b.was.contains(id), |_, _| true];
+        let next = first.iter().find_map(|f| {
+            lists.iter().find_map(|id| {
+                let miss = had(self, id);
+                self.prep_list(id)?.1.iter().find(|t| pending(t) && f(&self.bridge, &t.id) && self.prep_waits(t, &miss)).map(|t| (id.clone(), t.clone()))
+            })
+        });
+        if let Some((id, t)) = next {
+            self.prep_ask(id, t);
         }
+    }
+    fn prep_ask(&mut self, id: String, t: Track) {
+        (self.bridge.prep_live, self.bridge.prep_at) = (true, self.t + prep_gap());
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let r = cover_find(&t);
+            let _ = tx.send(crate::Msg::Bridge(Msg::Cover(id, t.id.clone(), r)));
+            ctx.request_repaint();
+        });
     }
 
     // the matcher and the covers looked at again at `at` (one wait at a time: the sooner kept)
@@ -1482,7 +1609,9 @@ impl App {
         let fresh = self.t - self.bridge.drawn > 0.25; // (just opened: the box takes the keys)
         self.bridge.drawn = self.t;
         let p = c.p.clone(); // (it comes in as one layer, settling, as all that opens does: smooth.rs)
-        p.rect_filled(c.s, 0., th.bg);
+        if !crate::themes::look::slab(&p, &th, c.s, 0., 1.) {
+            p.rect_filled(c.s, 0., th.bg);
+        }
 
         // ---------- the top line ----------
         let back = link(ui, &p, "imp-back", pos2(pad, 36.4), "← Back", th.ink);
@@ -1501,15 +1630,18 @@ impl App {
         let typed = !self.bridge.q.trim().is_empty();
         let fs = if typed { (0.05 * w).clamp(30., 72.) } else { (0.10 * w).clamp(44., 160.) };
         let top = 64.8 + if typed { 0.01 } else { 0.04 } * h;
-        let field = Rect::from_min_size(pos2(pad, top), vec2(w - 2. * pad, 1.08 * fs));
         let font = egui::FontId::new(fs, egui::FontFamily::Name("poster".into()));
         let ink = th.ink;
+        // (as tall as the face's own line, .08em under it, then its line: Search's, find.rs)
+        let lh = ui.fonts_mut(|f| f.layout_no_wrap("A".into(), font.clone(), ink)).rows.first().and_then(|r| r.glyphs.first()).map_or(1.08 * fs, |g| g.font_ascent.round() + (g.font_height - g.font_ascent).round());
+        let field = Rect::from_min_size(pos2(pad, top), vec2(w - 2. * pad, lh));
         // (shown in capitals, kept as pasted: a link's letters are its own)
         let mut capitals = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _wrap: f32| {
             let up: String = text.as_str().chars().map(|ch| { let mut u = ch.to_uppercase(); match (u.next(), u.next()) { (Some(a), None) => a, _ => ch } }).collect();
-            let format = egui::TextFormat { font_id: egui::FontId::new(fs, egui::FontFamily::Name("poster".into())), color: ink, extra_letter_spacing: 0.01 * fs, line_height: Some(fs), ..Default::default() };
+            let format = egui::TextFormat { font_id: egui::FontId::new(fs, egui::FontFamily::Name("poster".into())), color: ink, extra_letter_spacing: 0.01 * fs, line_height: Some(lh), ..Default::default() };
             ui.fonts_mut(|f| f.layout_job(egui::text::LayoutJob::single_section(up, format)))
         };
+        let hint = egui::text::LayoutJob::single_section("PASTE A LINK".into(), egui::TextFormat { font_id: font.clone(), color: th.ink(0.16), extra_letter_spacing: 0.01 * fs, line_height: Some(lh), ..Default::default() });
         if !over {
             self.more_paste(&ctx);
         }
@@ -1517,7 +1649,7 @@ impl App {
             .scope(|ui| {
                 field_look(ui, &th);
                 ui.set_clip_rect(p.clip_rect());
-                let edit = egui::TextEdit::singleline(&mut self.bridge.q).font(font.clone()).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).desired_width(field.width()).hint_text(egui::RichText::new("PASTE A LINK").font(font.clone()).color(th.ink(0.16))).layouter(&mut capitals);
+                let edit = egui::TextEdit::singleline(&mut self.bridge.q).font(font.clone()).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).desired_width(field.width()).hint_text(hint).layouter(&mut capitals);
                 ui.put(field, edit)
             })
             .inner;
@@ -1527,7 +1659,7 @@ impl App {
             resp.request_focus();
         }
         let enter = resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
-        let line = top + 1.08 * fs;
+        let line = field.bottom() + 0.08 * fs;
         p.hline(pad..=w - pad, line + 0.5, Stroke::new(1., if resp.has_focus() { th.a } else { th.hair() }));
 
         // ---------- how it's going ----------
@@ -1555,15 +1687,21 @@ impl App {
             let on = ctx.animate_bool_with_time(egui::Id::unique((&id, "h")), hr.hovered(), crate::cursor::secs(0.2));
             if pill {
                 // (the page's pill: the mood's colour, dim until there's a link to import)
-                p.rect_filled(r, 999., fade(ui::mix(th.a, th.ink, 0.18 * on), if typed { 1. } else { 0.35 }));
-                lbl(words, th.bg).w(500.).paint(&p, r.center(), Align2::CENTER_CENTER);
+                let ink = crate::themes::look::bead(&p, &th, r, true, on, typed).unwrap_or_else(|| {
+                    p.rect_filled(r, crate::themes::look::ends(r), fade(ui::mix(th.a, th.ink, 0.18 * on), if typed { 1. } else { 0.35 }));
+                    th.bg
+                });
+                lbl(words, ink).w(500.).paint(&p, r.center(), Align2::CENTER_CENTER);
             } else {
-                p.rect_filled(r, 999., fade(th.a, 0.14 * on));
-                p.rect_stroke(r, 999., Stroke::new(1., th.a), StrokeKind::Inside);
+                let ink = crate::themes::look::bead(&p, &th, r, false, on, true).unwrap_or_else(|| {
+                    p.rect_filled(r, crate::themes::look::ends(r), fade(th.a, 0.14 * on));
+                    p.rect_stroke(r, crate::themes::look::ends(r), Stroke::new(1., th.a), StrokeKind::Inside);
+                    th.a
+                });
                 if let Some(ic) = ic {
-                    self.icons.paint(&p, ic, pos2(r.left() + 21.5, r.center().y), 15., th.a);
+                    self.icons.paint(&p, ic, pos2(r.left() + 21.5, r.center().y), 15., ink);
                 }
-                lbl(words, th.a).paint(&p, pos2(r.left() + 37., r.center().y), Align2::LEFT_CENTER);
+                lbl(words, ink).paint(&p, pos2(r.left() + 37., r.center().y), Align2::LEFT_CENTER);
             }
             if hr.clicked() {
                 acts.extend(act);
@@ -1647,8 +1785,27 @@ mod tests {
         assert!(!fits_song("Crystal Clear", "The Testers", 230., &s), "nine seconds longer: another recording");
         assert!(!fits_song("Crystal Clear (Live)", "The Testers", 215., &s), "a live take for the studio one");
         assert!(!fits_song("Crystal Clearwater", "The Testers", 215., &s) && !fits_song("Crystal Clear", "Somebody", 215., &s));
+        assert!(fits_song("Crystal Clear", "Testers", 215., &s) && fits_song("Crystal Clear", "Friends, The Testors", 215., &s), "its artist's name written a little otherwise");
         let remix = Track { title: "Crystal Clear (Remix)".into(), ..s.clone() };
         assert!(!fits_song("Crystal Clear", "The Testers", 215., &remix), "the original for the remix");
+        // (its picture: by the artist's name written otherwise too, by another of its credits at its very length alone)
+        let a = |title: &str, artist: &str, dur: f64| Track { title: title.into(), artist: artist.into(), dur, ..Default::default() };
+        let fits = |x: &Track, t: &Track| cover_fits(x, t);
+        assert!(fits(&a("Who's Lovin' You", "Jackson 5", 243.), &a("Who's Lovin' You", "The Jackson 5", 0.)) && fits(&a("Ex-Factor", "Lauryn Hill", 327.), &a("Ex-Factor", "Ms. Lauryn Hill", 0.)));
+        assert!(fits(&a("Samjhawan", "Jawad Ahmed, Sharib Toshi & Arijit Singh", 269.2), &a("Samjhawan", "Jawad Ahmad", 269.)) && fits(&a("Aaj Se Teri (From \"Padman\")", "Arijit Singh", 312.2), &a("Aaj Se Teri", "Amit Trivedi", 312.)));
+        assert!(!fits(&a("Know You Miss Me", "Fancy", 324.), &a("Know You Miss Me", "Ayparia", 325.)));
+        assert!(!fits(&a("Take Me to Church (Glee Cast Version)", "Glee Cast", 244.2), &a("Take me to Church", "YAB\u{d8}II", 244.)) && !fits(&a("Stay", "Rihanna", 240.), &a("Stay", "Zedd", 0.)) && !fits(&a("Hello", "Adele", 295.), &a("Hello", "Adela", 100.)));
+        // (… or another version of it by the same artist, never somebody else's song of that name)
+        let near = |x: Track, t: &Track| cover_near(&[x], t).is_some();
+        assert!(near(a("Evare Nuvvu Lofi Mix (From \"Rajubhai\")", "Yuvan Shankar Raja & Harish Raghavendra", 283.5), &a("Evare Nuvvu", "Yuvan Shankar Raja", 251.)) && near(a("Miss You (Argy Remix)", "Oliver Tree & Robin Schulz", 175.7), &a("Miss You - Sped Up Version", "Oliver Tree", 172.)));
+        assert!(near(a("Chor Bazaari", "Pritam, Neeraj Shridhar & Sunidhi Chauhan", 257.4), &a("Chor Bazari (From \"Love Aaj Kal \")", "Neeraj Shridhar", 257.)) && !near(a("Lovers", "Some Body", 200.), &a("Lover", "Some Body", 180.)));
+        assert!(!near(a("Hello", "Adele", 295.), &a("Hello", "Adela", 100.)) && !near(a("SugarCrash! (Originally Performed By ElyOtto) [Karaoke]", "Singer's Edge Karaoke", 81.6), &a("SugarCrash!", "ElyOtto", 80.)));
+        // (… and by its name alone, never another's of that name and length)
+        let who = |x: &str, t: &str| alone(&a("Song", x, 200.), &a("Song", t, 200.));
+        assert!(who("Sowmya", "Sowmya Raoh") && who("Veturi Sundararama Murthy, S.P. Balasubrahmanyam", "Vetui Sundara") && who("Sreeram & Malathi", "Sreerama Chandra"));
+        assert!(!who("Neon Jungle", "YAB\u{d8}II") && !who("WRMF", "BLAZE VORTEX") && !who("The Band", "The Who"));
+        let film = Track { album: "Varsham (Original Motion Picture Soundtrack)".into(), ..a("Mellaga", "S.P. Charan & Sumangali", 320.) };
+        assert!(alone(&film, &a("Mellaga", "Devi Sri Prasad", 320.)) && alone(&a("Gala Gala (From \"Raw\")", "K. Vedaa", 245.2), &a("Gala Gala", "Dhinesh Kanagara Thinam", 245.)));
         // a waiting song's cover: Spotify's own, from its picture host only
         let song = |art: &str| read::Song { title: "Crystal Clear".into(), artist: "The Testers".into(), dur: 215, art: art.into(), ..Default::default() };
         assert_eq!(pending_track(&song("https://i.scdn.co/image/ab67616d0000b273abc")).art, "https://i.scdn.co/image/ab67616d0000b273abc");
@@ -1660,6 +1817,41 @@ mod tests {
         assert_eq!(read_error("network: http status: 429"), "Too many lists read just now: try again in a minute");
         assert_eq!(read_error("Spotify page changed"), "Couldn't read that playlist: it may be private");
         assert_eq!(read_error("YouTube didn't answer: try again in a moment"), "Couldn't read that playlist: YouTube didn't answer: try again in a moment");
+    }
+
+    // Apple rests as long as it says, ten minutes at least: no cover's asked of it then
+    #[test]
+    fn no_cover_is_asked_while_apple_rests() {
+        net::apple_no(Some("1200"));
+        net::apple_no(None); // (said again, without a time: the longer one holds)
+        assert!(net::apple_rest() > 1190. && !net::apple_room());
+        let t = Track { title: "A Song".into(), artist: "Somebody".into(), ..Default::default() };
+        assert_eq!(cover_find(&t), Err(LATER.to_string()));
+    }
+
+    // songs of real lists that had no cover, on Apple's own answers to what cover_find asks (NETHERFLOW_COVERS: a folder of
+    // them, never in the repo): how many have one now, and whose
+    #[test]
+    #[ignore]
+    fn songs_without_a_cover_get_theirs() {
+        let Ok(dir) = std::env::var("NETHERFLOW_COVERS") else { return };
+        let song = |v: &Value, k: [&str; 4]| Track { title: v[k[0]].as_str().unwrap_or("").into(), artist: v[k[1]].as_str().unwrap_or("").into(), dur: v[k[2]].as_f64().unwrap_or(0.) / 1000., art: v[k[3]].as_str().unwrap_or("").into(), album: v["collectionName"].as_str().unwrap_or("").into(), ..Default::default() };
+        let (mut n, mut strict, mut got) = (0, 0, 0);
+        let dirs: Vec<&std::path::Path> = dir.split(';').map(std::path::Path::new).collect(); // (this store's answers, the US one's, by the name alone)
+        for f in std::fs::read_dir(dirs[0]).unwrap().flatten() {
+            let v: Vec<Value> = dirs.iter().filter_map(|d| serde_json::from_slice(&std::fs::read(d.join(f.file_name())).ok()?).ok()).collect();
+            let t = song(&v[0]["song"], ["title", "artist", "ms", "-"]);
+            let of = |v: &Value| v["got"].as_array().unwrap().iter().map(|x| song(x, ["trackName", "artistName", "trackTimeMillis", "artworkUrl100"])).filter(|x| !x.art.is_empty()).collect::<Vec<Track>>();
+            let list: Vec<Track> = v.iter().flat_map(|v| of(v).into_iter().filter(|x| v["alone"].is_null() || alone(x, &t))).collect(); // (alone: asked by its name alone)
+            n += 1;
+            strict += list.iter().any(|x| fits_song(&x.title, &x.artist, x.dur, &t)) as u32;
+            let fits = list.iter().find(|x| cover_fits(x, &t));
+            if let Some(x) = fits.or_else(|| cover_near(&list, &t)) {
+                got += 1;
+                println!("{}{} | {} | {:.1}  <-  {} | {} | {:.1}", if fits.is_some() { "" } else { "(near) " }, t.title, t.artist, t.dur, x.title, x.artist, x.dur);
+            }
+        }
+        println!("{got} of {n} (as before: {strict})");
     }
 
     // ---------- every song of a list in its place, as many times as the list has it ----------

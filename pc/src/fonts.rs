@@ -509,6 +509,7 @@ pub fn install(ctx: &egui::Context, profile: Option<&std::path::Path>) {
     *BASE.lock().unwrap_or_else(|e| e.into_inner()) = base.iter().filter_map(|n| Some((n.clone(), (**f.font_data.get(n)?).clone()))).collect();
     ctx.set_fonts(f);
     ctx.add_font_provider(Arc::new(Lyrics));
+    let _ = CTX.set(ctx.clone());
     // The text's weight as the page's (Chromium on Windows): light letters on a dark page drawn fuller at their edges,
     // dark ones on a light page (Stickman's paper) as they come, as a fuller edge filled them in; set for egui's dark and
     // light style alike, so the app's text doesn't change with the system's theme, and again at each pass's start as the
@@ -1341,6 +1342,37 @@ pub fn faces(role: u8, t: &str) -> Vec<FontData> {
     chain(in_use(), role, scripts(t)).into_iter().filter_map(open).collect()
 }
 
+fn has(f: &FontData, c: char) -> bool {
+    use skrifa::MetadataProvider;
+    skrifa::FontRef::from_index(f.font.as_ref().as_ref(), f.index).is_ok_and(|f| f.charmap().map(c).is_some_and(|g| g.to_u32() != 0))
+}
+
+// (heavy faces for a poster word's letters ours lack: Windows' own — Cyrillic and Greek, Japanese, Korean, Chinese, the
+// rest —, and where there are none the app's own Cyrillic)
+const HEAVY: [&str; 8] = ["impact.ttf", "YuGothB.ttc", "malgunbd.ttf", "msyhbd.ttc", "seguibl.ttf", "segoeuib.ttf", "MartianMono-cyrillic.woff2", "MartianMono-cyrillic-ext.woff2"];
+static CTX: OnceLock<egui::Context> = OnceLock::new(); // (egui, that finds the system's faces for any other: install)
+
+/// What a poster word is drawn in (spread.rs), as files: the poster face (`theme`: the theme's own), then the lyric font's
+/// for the words' scripts; letters none of them has in the heavy face with the most of them, else in the system's.
+pub fn poster(theme: Option<&str>, t: &str) -> Vec<FontData> {
+    let own = theme.map_or(FACES.iter().find(|f| f.0 == "poster").map_or(&[][..], |f| f.1), |f| style(f, false));
+    let mut out: Vec<FontData> = own.iter().copied().chain(chain(in_use(), 0, scripts(t))).filter_map(open).collect();
+    let mut left: Vec<char> = t.chars().filter(|c| c.is_alphabetic() && !out.iter().any(|f| has(f, *c))).collect();
+    let heavy = |n: &&'static str| Some(open(n)?.tweak(FontTweak { coords: VariationCoords::new(n.starts_with("Martian").then_some((b"wght", 800.))), ..Default::default() }));
+    while let Some(&c) = left.first() {
+        let heavy = HEAVY.iter().rev().filter_map(heavy).filter(|f| has(f, c)).max_by_key(|f| left.iter().filter(|c| has(f, **c)).count());
+        let f = heavy.or_else(|| {
+            CTX.get()?.fonts_mut(|f| {
+                f.has_glyph(&FontId::proportional(14.), c);
+                f.discovered_fonts().iter().map(|i| i.data.clone()).find(|d| has(d, c))
+            })
+        });
+        left.retain(|x| *x != c && !f.as_ref().is_some_and(|f| has(f, *x)));
+        out.extend(f);
+    }
+    out
+}
+
 /// A pair by its name — one of the pairs, or past them a theme's own — else the one in use (a story's lyrics: story.rs).
 pub fn pair_k(name: &str) -> usize {
     if name.starts_with("own:") {
@@ -1664,6 +1696,18 @@ pub fn chip_w(p: &Painter, name: &str) -> Option<f32> {
     own_chip(p.ctx(), name);
     let job = chips_open(p.ctx()).then(|| chip_job(name, Color32::WHITE)).flatten()?;
     chips_made(p, name, &job).then(|| p.layout_job(job).size().x + 26.)
+}
+
+/// A choice's name alone in its own face, its letters `size` high (the magazine's page of them): None till it's open.
+pub fn face(p: &Painter, name: &str, size: f32, col: Color32) -> Option<Arc<egui::Galley>> {
+    own_chip(p.ctx(), name);
+    let mut job = chips_open(p.ctx()).then(|| chip_job(name, col)).flatten()?;
+    job.sections.truncate(1);
+    let s = &mut job.sections[0];
+    (s.format.font_id.size, s.format.extra_letter_spacing) = (size, 0.02 * size);
+    let end = s.byte_range.end.0;
+    job.text.truncate(end);
+    chips_made(p, name, &job).then(|| p.layout_job(job))
 }
 
 /// A choice's words, in the middle of its chip `b` (false: its faces aren't open yet).
@@ -2390,6 +2434,15 @@ mod tests {
         assert_eq!((f[Sc::Urdu as usize], f[Sc::Orya as usize], f[Sc::Sinh as usize]), (Some("NotoNastaliqUrdu-400-arabic.woff2"), None, None));
         let c = chain(0, 0, scripts("नमस्ते வணக்கம்"));
         assert!(c.contains(&f[Sc::Deva as usize].unwrap()) && c.contains(&f[Sc::Taml as usize].unwrap()), "the song page's own");
+    }
+
+    // a poster word in letters the poster face lacks: each in a face that has it (Cyrillic everywhere; Windows' own have more)
+    #[test]
+    fn a_poster_word_in_any_letters() {
+        for t in ["ОЛЕНА", "ΕΛΕΝΗ", "美咲", "かな", "지민", "刘诗"].into_iter().take(if cfg!(windows) { 6 } else { 1 }) {
+            let f = poster(None, t);
+            assert!(t.chars().all(|c| f.iter().any(|f| has(f, c))) && f.len() == poster(None, "A").len() + 1, "{t}: in one face more");
+        }
     }
 
     // a mixed line laid out: each run in its own face — Latin in the pair's, Hindi and Tamil in their moods'

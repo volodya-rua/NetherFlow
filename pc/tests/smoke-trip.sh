@@ -72,9 +72,9 @@ tr_trail() {
 # Settings › Drive mode › Start: over everything, the song and what's next; its play button pauses and plays, next and
 # previous, the skips (10 s each way), Like; Speak — no voice pack here: the voice's question opens over it, and Esc
 # shuts the question alone; a swipe left is the next song, right the one before; Space, → and ← do as the buttons,
-# and the app's other keys are kept from it (M changes no mood); Exit — the mood menu after it: Auto, as it was
+# and the app's other keys are kept from it (M changes no mood); Exit — the mood menu after it: the mood as it was
 tr_go "settings,look,set:Drive mode=Start,look,click:640:601,look,click:640:601,look,click:859:601,look,click:421:601,look,click:841:746,look,click:439:746,look,click:569:746,look,click:705:746,look,key:Escape,look,drag:900:214:600:214,look,drag:600:214:900:214,look,key:Space,look,key:Space,look,key:ArrowRight,look,key:ArrowLeft,look,key:m,look,click:1039:49,look,moods,look" 18 \
-    'up next नया गीत | liked false | playing true | line - | clock ' 'moods 4 rows | mood Auto now Cover'
+    'up next नया गीत | liked false | playing true | line - | clock ' 'moods 4 rows | mood Rise now Rise'
 want="set:Drive => Crystal clear | playing true | liked false
 click:640:601 => Crystal clear | playing false | liked false
 click:640:601 => Crystal clear | playing true | liked false

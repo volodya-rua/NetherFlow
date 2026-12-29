@@ -6,4 +6,6 @@ pub(super) const TABLE: &[Knob] = &[
     // (its rows from before, with today's value: an empty profile's on a computer)
     row("Hide controls", "Full screen"),
     row("Volume slider", "Ruler"),
+    Knob { key: "netherflow.playwords", kind: Kind::Seg(&["On", "Off"]), kt: true, ..row(crate::screen::WORDS, "On") },
+    Knob { key: "netherflow.qtag", kind: Kind::Seg(&["On", "Off"]), ..row(crate::plays::TAG, "On") },
 ];

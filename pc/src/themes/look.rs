@@ -11,7 +11,7 @@ use eframe::egui::emath::Rot2;
 use eframe::egui::epaint::{Mesh, RectShape, Vertex, WHITE_UV};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, TextureHandle, TextureId, Vec2};
 use std::f32::consts::{FRAC_PI_4, PI, SQRT_2, TAU};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 use std::sync::Mutex;
 
 fn name() -> &'static str {
@@ -268,9 +268,148 @@ pub static FROST: AtomicBool = AtomicBool::new(false);
 
 /// The frosted background's look (the panel behind the controls and the icons: screen.rs plate) — the backdrop and what's
 /// over it blurred under the page's colour `bg`, deep at the top and clearer towards the foot, a hairline lit from above,
-/// a light shadow — at `rect` (physical pixels), its corners `rad` px, `kind` a pane's (2 whole … 2.4 gone).
+/// a light shadow — at `rect` (physical pixels), its corners `rad` px, `kind` a pane's (2 whole … 2.4 gone); a sheet of
+/// glass in Glass (glass.wgsl).
 pub fn frost_pane(rect: [f32; 4], rad: f32, kind: f32, bg: [f32; 4]) -> crate::gfx::Pane {
-    crate::gfx::Pane { rect, prm: [rad, 2., 0.6, kind], tint: [bg[0], bg[1], bg[2], 0.55] }
+    let (what, shade, a) = if glass() { (of(3.), 0., 1.) } else { (2., 0.6, 0.55) };
+    crate::gfx::Pane { rect, prm: [rad, what, shade, kind], tint: [bg[0], bg[1], bg[2], a], ..Default::default() }
+}
+
+/// The mood menu's Glass, as this frame has it (screen.rs's draw): 0 Frost, 1 Clear, 2 Smoke.
+pub static KIND: AtomicU8 = AtomicU8::new(0);
+
+// (a pane's `what`, which glass it is in its fraction: glass.wgsl)
+fn of(what: f32) -> f32 {
+    what + 0.25 * KIND.load(Relaxed) as f32
+}
+
+/// The Glass theme on, where a graphics card draws (themes.rs, screen.rs's draw): every panel, menu and button of glass,
+/// everything else NetherFlow's own — the background, the mood, the words' faces, the timeline.
+pub fn glass() -> bool {
+    crate::gfx::LENS.load(Relaxed)
+}
+/// Hide controls, how far, and how far down what it fades has moved, while that's drawn (screen.rs; hide_now ends it): a pane
+/// can be neither faded nor moved afterwards.
+static HIDE: [std::sync::atomic::AtomicU32; 2] = [const { std::sync::atomic::AtomicU32::new(0) }; 2];
+pub fn hiding(k: f32, dy: f32) {
+    HIDE[0].store(k.to_bits(), Relaxed);
+    HIDE[1].store((k * dy).to_bits(), Relaxed);
+}
+
+/// Where a pane at `r` is on the screen: a pane is drawn at a place of its own, the whole window its rect — so what moves the
+/// shapes round it later leaves it where it was. In a part a layout has moved (place.rs), and with the controls as they hide.
+pub fn there(r: Rect) -> Rect {
+    crate::place::to(r).translate(vec2(0., f32::from_bits(HIDE[1].load(Relaxed))))
+}
+
+// (a pane of glass at `r`, its corners `rad`: `what` it is (3 a panel, 4 a button, 5 the light on a dome of it over what's
+// drawn there: glass.wgsl), `on` how much the pointer is on it, `k` of it come in, `tint` a panel's page colour, a button's
+// light in it)
+fn glass_at(p: &Painter, r: Rect, rad: f32, what: f32, on: f32, k: f32, tint: Color32) {
+    let (s, t, k) = (p.ctx().pixels_per_point(), egui::Rgba::from(tint).to_srgba_unmultiplied(), k * p.opacity() * (1. - 2. * f32::from_bits(HIDE[0].load(Relaxed))).max(0.));
+    if k <= 0. || !p.clip_rect().intersects(r.expand(110.)) {
+        return; // (its shadow's reach and all, out of sight)
+    }
+    let (r, rad) = (there(r), rad * crate::place::scale());
+    let pane = crate::gfx::Pane { rect: [r.min.x * s, r.min.y * s, r.width() * s, r.height() * s], prm: [rad * s, of(what), on, 2. + 0.4 * (1. - k)], tint: t.map(|v| v as f32 / 255.), ..Default::default() };
+    p.add(crate::gfx::Layer::new(None, vec![pane]).callback(p.ctx().viewport_rect()));
+}
+
+/// Settings › Button shape: the capsule, or a box with its corners rounded.
+pub const SHAPE: &str = "Button shape";
+pub const SHAPES: &[&str] = &["Capsule", "Box"];
+/// … as this frame has it (screen.rs's draw).
+pub static BOX: AtomicBool = AtomicBool::new(false);
+
+/// The corners of a button at `r`: its ends round, or a box's.
+pub fn ends(r: Rect) -> f32 {
+    if BOX.load(Relaxed) { (0.3 * r.height()).clamp(6., 14.) } else { 999. }
+}
+
+/// A round button's disc about `c`, or a box as wide.
+pub fn disc(p: &Painter, c: Pos2, r: f32, fill: Color32, line: Stroke) {
+    let at = Rect::from_center_size(c, Vec2::splat(2. * r));
+    if BOX.load(Relaxed) { p.rect(at, ends(at), fill, line, StrokeKind::Middle) } else { p.circle(c, r, fill, line) };
+}
+
+// (a button of glass — button's, with Glass on: its own shape and size kept; picked, or the page's .pill, lit in the mood's
+// colour)
+fn glass_button(p: &Painter, th: &Th, r: Rect, kind: B, sel: bool, over: f32, live: bool) -> Look {
+    let k = if live { 1. } else { 0.4 };
+    let lit = kind == B::Pill || sel && kind == B::Seg;
+    glass_at(p, r, ends(r), 4., if live { over } else { 0. }, k, fade(th.a, if lit { 1. } else { 0. }));
+    let ink = if lit { th.bg } else if matches!(kind, B::Step | B::Nudge) { mix(th.ink, th.a, over) } else { th.ink };
+    Look { ink: fade(ink, k), at: Vec2::ZERO, shadow: None }
+}
+
+/// Glass: a button the app draws its own box of, at `r`, as a bead of it — `sel`: lit in the mood's colour —, and the
+/// colour its words take. None with Glass off: its owner draws its own.
+pub fn bead(p: &Painter, th: &Th, r: Rect, sel: bool, over: f32, live: bool) -> Option<Color32> {
+    glass().then(|| glass_button(p, th, r, if sel { B::Pill } else { B::Seg }, sel, over, live).ink)
+}
+
+/// The app's own .pill at `r`, full of the mood's colour (a bead of glass lit in it, with Glass); its words' colour.
+pub fn pill(p: &Painter, th: &Th, r: Rect) -> Color32 {
+    bead(p, th, r, true, 0., true).unwrap_or_else(|| {
+        p.rect_filled(r, ends(r), th.a);
+        th.bg
+    })
+}
+
+/// … its .pill.ghost, a ring of that colour (a clear bead).
+pub fn ghost(p: &Painter, th: &Th, r: Rect) -> Color32 {
+    bead(p, th, r, false, 0., true).unwrap_or_else(|| {
+        p.rect_stroke(r, ends(r), Stroke::new(1., th.a), StrokeKind::Inside);
+        th.a
+    })
+}
+
+/// What's under the pointer, a menu's row or a card (`k` of it come in), its corners `rad`: a band, the ink at 14 %; a
+/// strip of glass with Glass.
+pub fn band(p: &Painter, th: &Th, r: Rect, rad: f32, k: f32) {
+    if glass() {
+        glass_at(p, r, rad, 4., 1., k, Color32::TRANSPARENT);
+    } else {
+        p.rect_filled(r, rad, fade(th.hair(), k));
+    }
+}
+
+/// Glass: a card, a box or a switch at `r`, `k` of it come in, as a piece of it with `lit` in it (its alpha: how much).
+/// False with Glass off: its owner draws its own.
+pub fn piece(p: &Painter, r: Rect, rad: f32, lit: Color32, over: f32, k: f32) -> bool {
+    if glass() {
+        glass_at(p, r, rad, 4., over, k, lit);
+    }
+    glass()
+}
+
+/// … a panel of it, for what has no Cx at hand.
+pub fn slab(p: &Painter, th: &Th, r: Rect, rad: f32, k: f32) -> bool {
+    if glass() {
+        glass_at(p, r, rad, 3., 0., k, th.bg);
+    }
+    glass()
+}
+
+/// Glass: the panel at `r` once more, over what has been drawn on it since — a list's find row (pages.rs), which its songs
+/// go on under —: the very picture it is there, cut to where it's put. None with Glass off.
+pub fn again(c: &Cx, r: Rect, rad: f32) -> Option<egui::Shape> {
+    let (s, bg) = (c.ppp, egui::Rgba::from(c.th.bg).to_srgba_unmultiplied());
+    let pane = crate::gfx::Pane { rect: [r.min.x * s, r.min.y * s, r.width() * s, r.height() * s], prm: [rad * s, of(6.), 0., 2.], tint: bg.map(|v| v as f32 / 255.), ..Default::default() };
+    glass().then(|| egui::Shape::Callback(crate::gfx::Layer::new(None, vec![pane]).callback(c.s)))
+}
+
+/// A piece of glass whatever theme is on: the theme's own card (cards.rs, the mood page's).
+pub fn sample(p: &Painter, r: Rect, rad: f32, over: f32) {
+    glass_at(p, r, rad, 4., over, 1., Color32::TRANSPARENT);
+}
+
+/// Glass: a disc about `c`, `r` its radius, under a dome of it — the play button (over the cover turning in it), a slider's
+/// knob; `rad` its corners (999: round).
+pub fn dome(p: &Painter, c: Pos2, r: f32, rad: f32) {
+    if glass() {
+        glass_at(p, Rect::from_center_size(c, Vec2::splat(2. * r)), rad, 5., 0., 1., Color32::TRANSPARENT);
+    }
 }
 
 /// With Settings › Frosted panels on, a panel or a menu the app draws its own of at `r` (corners `rad`, `k` of it come in)
@@ -278,7 +417,7 @@ pub fn frost_pane(rect: [f32; 4], rad: f32, kind: f32, bg: [f32; 4]) -> crate::g
 /// together, Play on, Sync, the queue, the boxes, the menus, the lists' grounds, Search (the user's word, 22 Dec). True
 /// when drawn; false (off, or software graphics): its owner draws its own, as before.
 pub fn frost(c: &Cx, p: &Painter, r: Rect, rad: f32, k: f32) -> bool {
-    if !FROST.load(Relaxed) {
+    if !FROST.load(Relaxed) && !glass() {
         return false;
     }
     let (s, bg) = (c.ppp, c.th.bg);
@@ -330,7 +469,7 @@ pub fn panel(c: &Cx, p: &Painter, r: Rect, still: bool) -> Option<Th> {
                 p.rect_filled(r, 6., rgba(14, 10, 26, 0.92));
             } else {
                 let k = c.ppp;
-                p.add(crate::gfx::Layer::new(None, vec![crate::gfx::Pane { rect: [r.min.x * k, r.min.y * k, r.width() * k, r.height() * k], prm: [6. * k, 1., 0., 2.], tint: [14. / 255., 10. / 255., 26. / 255., 0.86] }]).callback(c.s));
+                p.add(crate::gfx::Layer::new(None, vec![crate::gfx::Pane { rect: [r.min.x * k, r.min.y * k, r.width() * k, r.height() * k], prm: [6. * k, 1., 0., 2.], tint: [14. / 255., 10. / 255., 26. / 255., 0.86], ..Default::default() }]).callback(c.s));
             }
             // (a sheen down its top, comic halftone printed into its far corner, a web caught in its near one)
             let sh = Rect::from_min_max(r.min + vec2(1., 2.), pos2(r.right() - 1., r.top() + (r.height() * 0.35).min(120.)));
@@ -412,7 +551,7 @@ pub fn panel(c: &Cx, p: &Painter, r: Rect, still: bool) -> Option<Th> {
                 p.rect_filled(r, 4., rgba(13, 17, 21, 0.9));
             } else {
                 let k = c.ppp;
-                p.add(crate::gfx::Layer::new(None, vec![crate::gfx::Pane { rect: [r.min.x * k, r.min.y * k, r.width() * k, r.height() * k], prm: [4. * k, 1., 0., 2.], tint: [13. / 255., 17. / 255., 21. / 255., 0.9] }]).callback(c.s));
+                p.add(crate::gfx::Layer::new(None, vec![crate::gfx::Pane { rect: [r.min.x * k, r.min.y * k, r.width() * k, r.height() * k], prm: [4. * k, 1., 0., 2.], tint: [13. / 255., 17. / 255., 21. / 255., 0.9], ..Default::default() }]).callback(c.s));
             }
             // (lit from above like brushed gunmetal, a bright lip under the amber, a dark foot, a screw in each corner)
             let top = Rect::from_min_max(r.min + vec2(1., 3.), pos2(r.right() - 1., r.top() + 64.));
@@ -507,6 +646,9 @@ pub fn seg_taller() -> f32 {
 /// (`sel`), under the pointer (`over`, 0…1), faint where it can't be pressed (`live` false). Its box drawn; back, how its
 /// words go on it. None: no theme on, the app's own.
 pub fn button(p: &Painter, th: &Th, r: Rect, kind: B, sel: bool, over: f32, live: bool) -> Option<Look> {
+    if glass() {
+        return Some(glass_button(p, th, r, kind, sel, over, live));
+    }
     let s = on()?;
     let (ink, a, white) = (th.ink, th.a, Color32::WHITE);
     // (faint: the page's :disabled — .stepper .step .35, .pill.ghost .5, Settings' .pill .6; .nudge itself at .75)
@@ -552,7 +694,7 @@ pub fn button(p: &Painter, th: &Th, r: Rect, kind: B, sel: bool, over: f32, live
             let back = if lit { mix(rgba(14, 10, 26, 0.85), a, 0.85) } else if kind == B::Ghost { rgba(0, 0, 0, 0.) } else { mix(rgba(14, 10, 26, 0.7), rgba(40, 30, 70, 0.8), over) };
             let line = mix(rgba(190, 205, 255, 0.22), a, over);
             if (over > 0. || lit) && !crate::smooth::software() {
-                p.add(RectShape::filled(r, 4., f(fade(a, if lit { 0.35 } else { 0.3 * over }))).with_blur_width(16.));
+                crate::ui::whole(p, r, r.expand(8.)).add(RectShape::filled(r, 4., f(fade(a, if lit { 0.35 } else { 0.3 * over }))).with_blur_width(16.)); // (whole at its list's edge)
             }
             p.rect_filled(r, 4., f(back));
             if kind != B::Ghost {
@@ -746,6 +888,11 @@ pub fn core(p: &Painter, th: &Th, c: Pos2, k: f32, art: Option<(TextureId, Rect)
 /// its back and its line drawn; back, what its words, its number and its ⋯ turn to under the pointer. None: no theme
 /// on, the app's own.
 pub fn row(p: &Painter, th: &Th, r: Rect, on: f32) -> Option<[Color32; 3]> {
+    if glass() {
+        p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1., th.hair()));
+        glass_at(p, Rect::from_min_max(r.min, r.max - vec2(0., 1.)), 0., 4., 0., on, th.a); // (a bar of glass lit in the mood's colour)
+        return Some([th.bg; 3]);
+    }
     let s = super::on()?;
     let (ink, a, bg, white) = (th.ink, th.a, th.bg, Color32::WHITE);
     let body = Rect::from_min_max(r.min, r.max - vec2(0., 1.));
@@ -856,13 +1003,17 @@ pub fn toast_font() -> (f32, f32, f32, f32, f32) {
     }
 }
 
-/// A toast in a theme: its box at `r` and its words `g` in it, `pad` in from its left, all `k` faded in. False: no
-/// theme on, the app's own.
-pub fn toast(p: &Painter, th: &Th, r: Rect, g: &std::sync::Arc<egui::Galley>, k: f32, pad: f32) -> bool {
-    let Some(s) = on() else { return false };
+/// A toast in a theme: its box at `r` (the app's own corners: `round`) and its words `g` in it, `pad` in from its left,
+/// all `k` faded in. False: no theme on, the app's own.
+pub fn toast(p: &Painter, th: &Th, r: Rect, round: f32, g: &std::sync::Arc<egui::Galley>, k: f32, pad: f32) -> bool {
     let f = |c: Color32| fade(c, k);
     let at = r.min + vec2(pad, 11.);
     let words = |col: Color32, at: Pos2, turn: f32| p.add(egui::epaint::TextShape::new(at, g.clone(), col).with_override_text_color(f(col)).with_angle(turn));
+    if slab(p, th, r, round, k) {
+        words(th.ink, pos2(r.center().x - g.size().x * 0.5, at.y), 0.);
+        return true;
+    }
+    let Some(s) = on() else { return false };
     match s.name {
         // (highlighter yellow, a little askew, a soft shadow)
         "Stickman" => {
@@ -925,28 +1076,37 @@ pub fn toast(p: &Painter, th: &Th, r: Rect, g: &std::sync::Arc<egui::Galley>, k:
     true
 }
 
-/// The round buttons' disc under the pointer (the page's .skip, .icon-btn): a square in Blocks and Tactical, 4 px corners
-/// in Ops, round otherwise.
-pub fn round_back(p: &Painter, c: Pos2, d: f32, col: Color32) {
+/// The round buttons' disc under the pointer (the page's .skip, .icon-btn), `h` of it come in: a square in Blocks and
+/// Tactical, 4 px corners in Ops, a bead of glass in Glass, round otherwise (Settings › Button shape: or a box).
+pub fn round_back(p: &Painter, th: &Th, c: Pos2, d: f32, h: f32) {
+    let r = Rect::from_center_size(c, vec2(d, d));
+    if glass() {
+        return glass_at(p, r, ends(r), 4., 1., h, Color32::TRANSPARENT);
+    }
+    let col = fade(th.hair(), h);
     match name() {
-        "Blocks" | "Tactical" => p.rect_filled(Rect::from_center_size(c, vec2(d, d)), 0., col),
-        "Ops" => p.rect_filled(Rect::from_center_size(c, vec2(d, d)), 4., col),
+        "Blocks" | "Tactical" => p.rect_filled(r, 0., col),
+        "Ops" => p.rect_filled(r, 4., col),
+        _ if BOX.load(Relaxed) => p.rect_filled(r, ends(r), col),
         _ => p.circle_filled(c, d * 0.5, col),
     };
 }
 
 /// The same made to fit words, as wide as `r` (the header's tools by their names: Settings › Top buttons): a pill — a
 /// box in Blocks and Tactical, 4 px corners in Ops; a square `r` round_back's own.
-pub fn pill_back(p: &Painter, r: Rect, col: Color32) {
+pub fn pill_back(p: &Painter, th: &Th, r: Rect, h: f32) {
     if (r.width() - r.height()).abs() < 0.01 {
-        return round_back(p, r.center(), r.width(), col);
+        return round_back(p, th, r.center(), r.width(), h);
+    }
+    if glass() {
+        return glass_at(p, r, ends(r), 4., 1., h, Color32::TRANSPARENT);
     }
     let round = match name() {
         "Blocks" | "Tactical" => 0.,
         "Ops" => 4.,
-        _ => r.height() * 0.5,
+        _ => ends(r).min(r.height() * 0.5),
     };
-    p.rect_filled(r, round, col);
+    p.rect_filled(r, round, fade(th.hair(), h));
 }
 
 /// A cover's corners in a theme (`what`: the page's class — row img, now-cover, album img, acard i, ap-art): square in

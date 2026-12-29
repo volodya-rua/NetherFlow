@@ -41,10 +41,10 @@ pub enum Msg {
     Dev(u64, Said),
     /// What a song is, for the TV (its stream looked up), or why it can't be: which load it was.
     Media(u64, Result<Media, String>),
-    /// A word for the panel (a Fire TV woken, or not).
-    Note(String),
-    /// A Fire TV woken: NetherFlow on it, found — played on.
-    Woke(Vec<Dev>, Dev),
+    /// A word for the panel (a Fire TV woken, or not): which pick's.
+    Note(u64, String),
+    /// A Fire TV woken: NetherFlow on it, found — played on, if nothing else was picked since.
+    Woke(u64, Vec<Dev>, Dev),
 }
 
 // what the TV plays: a full song's upload (its stream looked up for the TV), Audius's file, an episode or a station (its
@@ -69,7 +69,9 @@ pub struct State {
     s: Option<mpsc::Sender<Cmd>>, // (its session: what it's told)
     sid: u64,                     // (whose words are heard: that session's)
     next: u64,                    // (the last pick)
+    pub(crate) coming: String,    // (the device picked, by its id, till it's reached or not)
     src: Option<Src>,             // (what it plays; None: nothing yet)
+    got: Option<String>,          // (the address it was given for that, once it's known)
     fs: Option<uploads::Ready>,   // (the computer's own stream, kept for the song's coming back)
     found: u64,                   // (the load whose stream was the TV's at once: main.rs's self.load)
     want: bool,                   // (playing there, as far as this app's concerned)
@@ -122,6 +124,8 @@ fn media(src: Src, t: &Track, at: f64, known: &[crate::search::Yt], door: u16) -
         Src::Here => return Err("here only".into()),
         Src::Url(u) => (u, String::new()),
         Src::Vid(v) => stream(&v)?,
+        // (an episode, a chapter or a concert's song saved here: its own address, never a song looked for by its name)
+        Src::Find if !t.ep.is_empty() => (t.ep.clone(), String::new()),
         Src::Find => match uploads::resolve(t, known, "best", &crate::can_play(), door, &|| false)? {
             r if r.vid.is_empty() => (crate::stream::source(&r.url).unwrap_or_default(), r.mime),
             r => stream(&r.vid)?,
@@ -140,6 +144,21 @@ fn mime_of(u: &str) -> String {
     let p = u.split(['?', '#']).next().unwrap_or("").to_lowercase();
     let ends = |e: &[&str]| e.iter().any(|x| p.ends_with(x));
     (if ends(&[".m4a", ".mp4", ".aac"]) { "audio/mp4" } else if ends(&[".ogg", ".oga"]) { "audio/ogg" } else if ends(&[".flac"]) { "audio/flac" } else { "audio/mpeg" }).into()
+}
+
+// a TV or a speaker, by what it's called and its maker's words for it; neither says: as before
+fn what(words: &str) -> &'static str {
+    const SPEAKER: &[&str] = &["speaker", "sound", "audio", "sonos", "home mini", "nest mini", "google home", "cast group", "receiver", "denon", "marantz", "yamaha", "wiim", "volumio", "hi-fi", "hifi", "homepod"];
+    const TV: &[&str] = &["chromecast", "bravia", "viera", "oled", "qled", "webos", "shield", "projector", "kodi", "roku"];
+    let w = words.to_lowercase();
+    let has = |l: &[&str]| l.iter().any(|x| w.contains(x));
+    if has(SPEAKER) {
+        "Speaker"
+    } else if has(TV) || w.split(|c: char| !c.is_alphanumeric()).any(|t| t.ends_with("tv")) {
+        "TV"
+    } else {
+        "TV or speaker"
+    }
 }
 
 // the panel's rows as a look goes on (list: what it has found so far): one shown keeps its place, the new ones come
@@ -182,7 +201,18 @@ impl App {
                 Some(d) => self.cast_to(d),
                 None => {}
             },
-            Act::Here => self.cast_stop(false),
+            Act::Here => {
+                self.cast_let_go();
+                self.cast_stop(false);
+            }
+        }
+    }
+
+    // one still being reached: not wanted any more (its answer is an older pick's: cast_opened)
+    fn cast_let_go(&mut self) {
+        if !std::mem::take(&mut self.cast.coming).is_empty() {
+            self.cast.next += 1;
+            self.cast.note.clear();
         }
     }
 
@@ -203,7 +233,7 @@ impl App {
             Msg::Media(n, r) if n == self.cast.n && self.cast.s.is_some() => match r {
                 Ok(m) => {
                     self.note(format!("cast load {} | {} | {} | at {:.1}", m.title, m.mime, m.url, m.at));
-                    self.cast.lt = m.at;
+                    (self.cast.lt, self.cast.got) = (m.at, Some(m.url.clone()));
                     self.cast_cmd(Cmd::Load(n, m));
                 }
                 Err(e) if e == "here only" => self.cast_failed(&e),
@@ -215,11 +245,14 @@ impl App {
                 }
             },
             Msg::Media(..) => {}
-            Msg::Note(s) => self.cast.note = s,
-            Msg::Woke(list, d) => {
+            Msg::Note(n, s) if n == self.cast.next => (self.cast.note, self.cast.coming) = (s, String::new()),
+            Msg::Note(..) => {} // (another picked since)
+            Msg::Woke(n, list, d) => {
                 // (that look ended as it answered: the others' rows stay)
                 self.cast.list = merged(std::mem::take(&mut self.cast.list), list, Some(&d), false);
-                self.cast_to(d);
+                if n == self.cast.next {
+                    self.cast_to(d); // (still the one wanted)
+                }
             }
         }
     }
@@ -256,6 +289,16 @@ impl App {
     /// The song's stream a TV plays, once found (the lyrics part: the length that plays, and its upload).
     pub fn cast_ready(&self) -> Option<&uploads::Ready> {
         self.cast.fs.as_ref().filter(|_| self.casting() && self.cast.found == self.load)
+    }
+
+    /// Where a TV has a song saved here from (plays.rs): "" YouTube's very upload of it, else the address found for it; None: not
+    /// known yet.
+    pub fn cast_from(&self) -> Option<&str> {
+        match &self.cast.src {
+            Some(Src::Vid(_)) => Some(""),
+            Some(Src::Find) => self.cast.got.as_deref(),
+            _ => None,
+        }
     }
 
     /// A found song's stream, found while a TV plays (main.rs's stream_found): the TV given it, from `at` — the
@@ -421,7 +464,7 @@ impl App {
             p.rect_stroke(panel, 18., Stroke::new(1., th.ink(0.14)), StrokeKind::Inside);
         } else {
             let px = [panel.min.x * ppp, panel.min.y * ppp, panel.width() * ppp, panel.height() * ppp];
-            p.add(gfx::Layer::new(None, vec![gfx::Pane { rect: px, prm: [18. * ppp, 1., 0., 2.], tint: [self.pal[0][0], self.pal[0][1], self.pal[0][2], 0.72] }]).callback(c.s));
+            p.add(gfx::Layer::new(None, vec![gfx::Pane { rect: px, prm: [18. * ppp, 1., 0., 2.], tint: [self.pal[0][0], self.pal[0][1], self.pal[0][2], 0.72], ..Default::default() }]).callback(c.s));
         }
         ui.interact(panel, egui::Id::unique("cast-panel"), Sense::CLICK | Sense::DRAG); // (nothing under it takes its presses)
         if ctx.input(|i| i.pointer.hover_pos()).is_some_and(|at| panel.contains(at)) {
@@ -505,6 +548,12 @@ impl App {
         (rows, note, cs.looking)
     }
 
+    /// What a row's device is, in a word (the magazine's page: never its maker's name — spread/playon.rs).
+    pub(crate) fn cast_what(&self, a: &Act) -> &'static str {
+        let Act::Pick(id) = a else { return "" };
+        self.cast.list.iter().find(|d| d.id == *id).map_or("", |d| if d.kind == Kind::FireTv { "TV" } else { what(&format!("{} {}", d.name, d.model)) })
+    }
+
     // ---------- the panel's insides ----------
 
     // the TVs and speakers on the Wi-Fi looked for (index.html's castLook)
@@ -532,9 +581,9 @@ impl App {
     // a device picked: the song moves there, from where it is (index.html's castTo) — once it's reached
     fn cast_to(&mut self, d: Dev) {
         if self.cast.s.is_some() && self.cast.dev.as_ref().is_some_and(|x| x.id == d.id) {
-            return;
+            return self.cast_let_go();
         }
-        self.cast.note = format!("Connecting to {}…", d.name);
+        (self.cast.note, self.cast.coming) = (format!("Connecting to {}…", d.name), d.id.clone());
         self.cast.next += 1;
         let (sid, tx, ctx) = (self.cast.next, self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
@@ -558,6 +607,7 @@ impl App {
             }
             return;
         }
+        self.cast.coming.clear();
         let s = match r {
             Ok(s) => s,
             Err(e) => {
@@ -576,6 +626,9 @@ impl App {
             self.eng.hold(0, at);
             let t = self.pl.current.clone().unwrap_or_default();
             self.cast.fs = self.fs.take();
+            if self.cast.fs.is_some() {
+                self.cast.found = self.load; // (this song's: cast_ready)
+            }
             self.cast.src = if !t.src.is_empty() {
                 Some(Src::Here)
             } else if self.saved_file(&t).is_some() {
@@ -606,8 +659,9 @@ impl App {
     // a Fire TV without NetherFlow open on it (found by DIAL, its own casting): NetherFlow opened on it from here, then
     // played on as soon as it's in the list; not on it (or it won't be opened that way): how to put it there
     fn cast_wake(&mut self, d: Dev) {
-        self.cast.note = format!("Opening NetherFlow on {}…", d.name);
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        (self.cast.note, self.cast.coming) = (format!("Opening NetherFlow on {}…", d.name), d.id.clone());
+        self.cast.next += 1;
+        let (n, tx, ctx) = (self.cast.next, self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
             let say = |m: Msg| {
                 let _ = tx.send(crate::Msg::Cast(m));
@@ -615,8 +669,8 @@ impl App {
             };
             match dev::wake(&d) {
                 "opened" => {}
-                "off" => return say(Msg::Note(format!("Couldn't reach {}: it may be asleep, or on another Wi-Fi.", d.name))),
-                _ => return say(Msg::Note(format!("Open NetherFlow on {} and it shows here. Not on it? In the Downloader app, go to github.com/volodya-rua/NetherFlow/releases/tag/v1.6.5", d.name))),
+                "off" => return say(Msg::Note(n, format!("Couldn't reach {}: it may be asleep, or on another Wi-Fi.", d.name))),
+                _ => return say(Msg::Note(n, format!("Open NetherFlow on {} and it shows here. Not on it? In the Downloader app, go to github.com/volodya-rua/NetherFlow/releases/tag/v1.6.5", d.name))),
             }
             // (opened: a few seconds for it to start, then in the list — looked for for 36 s, till it answers)
             let t0 = std::time::Instant::now();
@@ -625,10 +679,10 @@ impl App {
                 std::thread::sleep(std::time::Duration::from_millis(1000));
                 let list = dev::devices(2000, |l| it(l).is_some());
                 if let Some(it) = it(&list) {
-                    return say(Msg::Woke(list, it));
+                    return say(Msg::Woke(n, list, it));
                 }
             }
-            say(Msg::Note(format!("NetherFlow on {} isn't answering: it takes version 1.6.5 there, with its Settings › \"Let phones and computers on this Wi-Fi play here\" on", d.name)));
+            say(Msg::Note(n, format!("NetherFlow on {} isn't answering: it takes version 1.6.5 there, with its Settings › \"Let phones and computers on this Wi-Fi play here\" on", d.name)));
         });
     }
 
@@ -640,7 +694,7 @@ impl App {
         let at = self.cast_at(at);
         self.cast.n += 1;
         let n = self.cast.n;
-        (self.cast.loading, self.cast.held, self.cast.src) = (true, Some((at, self.t)), Some(src.clone()));
+        (self.cast.loading, self.cast.held, self.cast.src, self.cast.got) = (true, Some((at, self.t)), Some(src.clone()), None);
         let t = self.pl.current.clone().unwrap_or_default();
         let (tx, ctx, known, door) = (self.tx.clone(), self.ctx.clone(), self.uploads.get(&t.id).cloned().unwrap_or_default(), self.door);
         std::thread::spawn(move || {
@@ -850,12 +904,23 @@ mod tests {
     }
 
     #[test]
+    fn a_tv_or_a_speaker() {
+        for (words, is) in [("[TV] Samsung 7 Series (55) Samsung Electronics UE55NU7400", "TV"), ("Dad's office LG Electronics OLED55C1", "TV"), ("Den Google Chromecast Audio", "Speaker"), ("Bedroom Chromecast Ultra", "TV"), ("Kitchen Sonos, Inc. One", "Speaker"), ("AndroidTV Mi", "TV"), ("Attic Acme Renderer 1", "TV or speaker")] {
+            assert_eq!(what(words), is, "{words}");
+        }
+    }
+
+    #[test]
     fn what_an_address_is() {
         assert_eq!((mime_of("https://a.example/x.m4a?x=1"), mime_of("https://a.example/song.FLAC"), mime_of("https://a.example/v?id=1&itag=140")), ("audio/mp4".into(), "audio/flac".into(), "audio/mpeg".into()));
         // a song file, or an address only this computer can reach: no TV's
         let t = Track { title: "A".into(), ..Default::default() };
         assert_eq!(media(Src::Here, &t, 0., &[], 0).unwrap_err(), "here only");
         assert_eq!(media(Src::Url("http://127.0.0.1:9/p.m4a".into()), &t, 0., &[], 0).unwrap_err(), "here only");
+        // (an episode saved here: its own address, no song looked for by its name)
+        let ep = Track { ep: "https://host.example/12.mp3?x=1".into(), title: "Episode 12".into(), ..Default::default() };
+        let m = media(Src::Find, &ep, 0., &[], 0).unwrap();
+        assert_eq!((m.url.as_str(), m.mime.as_str()), ("https://host.example/12.mp3?x=1", "audio/mpeg"));
         let m = media(Src::Url("https://audio.example/p.m4a".into()), &Track { art: "https://is1.example/a/100x100bb.jpg".into(), dur: 30., ..t }, 12., &[], 0).unwrap();
         assert_eq!((m.mime.as_str(), m.at, m.dur), ("audio/mp4", 12., 30.));
     }

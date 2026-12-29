@@ -214,7 +214,8 @@ fun Modifier.slab(pal: Pal, q: (() -> Float)? = null, glass: Boolean = true): Mo
     // controls' plate: a panel's coloured words stay clear over a bright background)
     val frosted = glass && Ui.look.frosted // (glass: false over a ground of its own — Wheel mode)
     val real = frosted && Frost.has
-    clip(r).then(if (frosted) Modifier.frost() else Modifier).drawBehind {
+    if (real && glassy > 0) clip(r).frost(lens = Lens(pal) { q?.invoke() ?: 19.dp.toPx() }).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    else clip(r).then(if (frosted) Modifier.frost() else Modifier).drawBehind {
         if (real) drawRect(Brush.verticalGradient(listOf(pal.bg(0.84f), pal.bg(0.62f))))
         else {
             // (the computer's is frosted glass over the moving background: the mood's own ground, its two colours glowing through)

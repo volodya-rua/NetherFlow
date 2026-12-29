@@ -39,7 +39,11 @@ impl App {
         if !self.people.tg.status.is_empty() {
             b.push(text(&self.people.tg.status, "note"));
         }
-        json!({ "key": "together", "t": "Listen together", "blocks": b })
+        let (word, line) = match role {
+            Role::Off => ("Together".to_string(), format!("Up to {} people hear the same song", together::TG_MAX)),
+            _ => (together::show(&code), format!("{} of {} listening", self.people.tg.members.len(), together::TG_MAX)),
+        };
+        json!({ "key": "together", "t": "Listen together", "word": word, "line": line, "blocks": b })
     }
 
     /// The things Listen together and sharing open over everything: a request, the share sheet, Mix with a friend's name.

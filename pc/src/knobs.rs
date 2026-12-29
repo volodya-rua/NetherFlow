@@ -74,6 +74,9 @@ pub struct Knob {
 /// A line's defaults (`..BASE`).
 pub const BASE: Knob = Knob { label: "", key: "", kind: Kind::Seg(&[]), today: "", note: "", group: None, door: Door::Customize, pc: false, kt: false, when: None, old: &[] };
 
+/// `when`: the choices only the Classic panels have (spread.rs: the Experimental ones don't use them).
+const CLASSIC: Option<(&str, &str)> = Some((crate::spread::ROW, crate::spread::LOOKS[0]));
+
 /// A row from before, named with today's value.
 pub const fn row(label: &'static str, today: &'static str) -> Knob {
     Knob { label, today, ..BASE }
@@ -342,6 +345,9 @@ pub fn rgb(store: &Store, k: &Knob) -> Option<u32> {
 impl App {
     /// A knob's value now, by its name: as kept, else today's ("" for no knob).
     pub fn knob(&self, label: &str) -> String {
+        if label == crate::spread::ROW && crate::phone::tv() {
+            return crate::spread::LOOKS[0].into(); // (a TV's panels stay beside its song, whatever a settings code says)
+        }
         find(label).map_or_else(String::new, |k| value(k, self.store.get(k.key)))
     }
 
@@ -411,6 +417,9 @@ impl App {
         if find(label).is_some() {
             return self.knob(label);
         }
+        if label == "Theme" {
+            return self.theme_name().into(); // (the mood menu's cards: none of the rows below)
+        }
         self.part_row(label).or_else(|| self.mood_base().into_iter().chain(self.setting_rows_in(true)).find(|r| r.label == label).map(|r| r.cur)).unwrap_or_default()
     }
 
@@ -443,6 +452,9 @@ impl App {
         let ok = fit(k, v).is_some();
         if ok {
             self.knobs_put(label, v);
+            if label == crate::spread::ROW && self.panel == Some(crate::Panel::Settings) {
+                crate::swipe::want_now(label); // (Settings itself drawn the other way: still where that was pressed)
+            }
         }
         ok || new(k)
     }

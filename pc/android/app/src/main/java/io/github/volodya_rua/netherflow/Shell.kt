@@ -66,6 +66,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -137,7 +138,7 @@ fun Shell() {
     var kept by remember { mutableStateOf<Page?>(null) }
     val screen = when { sheet == null -> null; sheet.key in SCREENS -> sheet; sheet.full || sheet.key == "wheel" -> null; else -> kept }
     val screens = remember { mutableStateMapOf<String, Page>() }
-    val at = screen?.let { if (it.key == "eq") "screen:eq" else "screen:settings" }
+    val at = screen?.let { "screen:" + if (it.key == "customize") "settings" else it.key }
     SideEffect { kept = screen; if (screen != null) screens[at!!] = screen }
     // (a page opened from the song's — Go to artist, a mood from its panel —: that goes down to show it)
     turn.to(at ?: Ui.page)
@@ -157,7 +158,8 @@ fun Shell() {
     LaunchedEffect(head, top, right) { Core.nativeSend("hud", if (head) "$right $top" else "0 0") }
     // (the backdrop under home's words and the library's toned down, a page's own ground plain, as 1.6.5's: Rust draws it so,
     // and lifts it for the song)
-    val dim = if (wheel) 1f else if (home(turn.key)) 0.25f else if (turn.key == "Some(Library)") 0.42f else 1f
+    // (Glass: a page is a sheet of it over the backdrop as it is under home — Ground)
+    val dim = if (wheel) 1f else if (home(turn.key) || glassy > 0) 0.25f else if (turn.key == "Some(Library)") 0.42f else 1f
     LaunchedEffect(dim) { Core.nativeSend("dim", "$dim") }
     // (a TV: what's on top, and so what its remote works — Tv.kt)
     if (Core.tv) LaunchedEffect(Unit) {
@@ -181,12 +183,26 @@ fun Shell() {
         // the app's one screen — its head, home's words or the song, the song's controls — and the other pages over it
         val front by remember { derivedStateOf { home(turn.key) || up.k > 0.5f } }
         Front(up, turn, Modifier.zIndex(if (front) 1f else 0f))
+        Ground(up, glassy > 0 && !wheel && !home(turn.key))
         Pages(up, turn) { k -> if (k == at) screen else screens[k] }
         Sheets()
+        if (!Core.tv) Quick()
         Wheel()
         Toasts(up, turn, Modifier.align(Alignment.BottomCenter).zIndex(3f))
     } }
     if (Core.tv) CompositionLocalProvider(LocalBringIntoViewSpec provides Near(0.2f)) { all() } else all()
+}
+
+// The Glass theme: a page is a thick frosted sheet of it the screen over (Glass.kt), there as it opens and gone as the
+// song's page comes up.
+@Composable
+private fun Ground(up: Lift, on: Boolean) {
+    val k = animateFloatAsState(if (on) 1f else 0f, tween(260), label = "ground")
+    val there by remember { derivedStateOf { k.value > 0f && up.k < 1f } }
+    if (!there) return
+    FrostWant(true, page = true)
+    val pal = LocalPal.current
+    Spacer(Modifier.fillMaxSize().zIndex(0.4f).frost({ k.value * (1f - up.k * 1.7f).coerceAtLeast(0f) }, Lens(pal, whole = true)))
 }
 
 // Every page but home: what comes rises in row by row from the top (Blocks.kt, Rise), what goes moves on a little and
@@ -211,27 +227,32 @@ private fun Pages(up: Lift, turn: Turn, screen: (String) -> Page?) {
     } }
 }
 
-/** The soft panel behind the icons and the controls (Settings › Controls › Frosted background: Rust says when), `x` in from the sides. */
+/** The soft panel behind the icons and the controls (Settings › Controls › Frosted background: Rust says when), `x` in from the
+ *  sides; `boxes`: one round each group of them, where the user has them (Boxes.kt). */
 @Composable
-fun Modifier.plate(x: Dp): Modifier {
+fun Modifier.plate(x: Dp, boxes: Boxes? = null): Modifier {
     val pal = LocalPal.current
     val on = animateFloatAsState(if (Ui.look.plate) 1f else 0f, tween(250), label = "plate")
     // (as the PC's: what's behind really blurred — Frost.kt —, the page's colour deep at the top, the background coming through
     // towards the foot, a hairline lit from above; its corners the theme's own — square in Blocks and Tactical, small in Ops.
     // Till Rust's first blurred picture: the page's colour alone, deeper)
-    val box = { d: DrawScope ->
-        with(d) {
-            val at = Offset(x.toPx(), 0f); val s = Size(size.width - 2 * at.x, size.height)
-            RoundRect(Rect(at, s), CornerRadius(when (Ui.look.skin) { "Blocks", "Tactical" -> 0f; "Ops" -> 4.dp.toPx(); else -> minOf(26.dp.toPx(), s.height / 2) }))
-        }
-    }
+    val den = LocalDensity.current
+    val all = { d: DrawScope -> boxes?.drops(d) ?: with(d) { val b = Rect(Offset(x.toPx(), 0f), Size(size.width - 2 * x.toPx(), size.height)); listOf(Drop(b, Boxes.corner(b, d))) } }
+    val here = if (boxes == null) this else onSizeChanged { val i = with(den) { x.toPx() }; boxes.bar = Rect(i, 0f, it.width - i, it.height.toFloat()) }
     val real = Frost.has
-    return frost({ on.value }) { Path().apply { addRoundRect(box(this@frost)) } }.drawBehind {
+    if (real && glassy > 0) {
+        val at = remember { mutableStateOf(Rect.Zero) }
+        return here.onGloballyPositioned { at.value = it.boundsInRoot() }.frost({ on.value }, Lens(pal, x, give = { under(it) }, boxes = boxes) { h -> minOf(26.dp.toPx(), h / 2) }, boxes)
+            .graphicsLayer { alpha = 1f - under(at.value); compositingStrategy = CompositingStrategy.ModulateAlpha }
+    }
+    return here.frost({ on.value }, boxes = boxes) { Path().apply { for (p in all(this@frost)) if (p.path != null) addPath(p.path) else addRoundRect(RoundRect(p.r, CornerRadius(p.c))) } }.drawBehind {
         val k = on.value
-        if (k > 0f) {
-            val b = box(this); val at = Offset(b.left, b.top); val s = Size(b.width, b.height); val r = CornerRadius(b.topLeftCornerRadius.x)
-            drawRoundRect(Brush.verticalGradient(if (real) listOf(pal.bg(0.75f * k), pal.bg(0.39f * k)) else listOf(pal.bg(0.92f * k), pal.bg(0.66f * k)), 0f, s.height), at, s, r)
-            drawRoundRect(Brush.verticalGradient(if (real) listOf(pal.ink(0.34f * k), pal.ink(0.12f * k)) else listOf(pal.ink(0.3f * k), pal.ink(0.1f * k)), 0f, s.height), at, s, r, style = Stroke(1.dp.toPx()))
+        if (k > 0f) for (p in all(this)) {
+            val at = p.r.topLeft; val s = p.r.size; val r = CornerRadius(p.c)
+            val body = Brush.verticalGradient(if (real) listOf(pal.bg(0.75f * k), pal.bg(0.39f * k)) else listOf(pal.bg(0.92f * k), pal.bg(0.66f * k)), 0f, size.height) // (the whole plate's, whatever stands in it: no box changes as two join)
+            val rim = Brush.verticalGradient(if (real) listOf(pal.ink(0.34f * k), pal.ink(0.12f * k)) else listOf(pal.ink(0.3f * k), pal.ink(0.1f * k)), 0f, size.height)
+            if (p.path != null) { drawPath(p.path, body); drawPath(p.path, rim, style = Stroke(1.dp.toPx())) }
+            else { drawRoundRect(body, at, s, r); drawRoundRect(rim, at, s, r, style = Stroke(1.dp.toPx())) }
         }
     }
 }
@@ -250,6 +271,8 @@ fun Top(k: () -> Float, flat: Boolean, old: Boolean, has: (String) -> Boolean, p
     val wide = LocalWindowInfo.current.containerSize.width - e.getLeft(den, LayoutDirection.Ltr) - e.getRight(den, LayoutDirection.Ltr) // (a bar at its side: not the head's)
     val slim = one && !flat && wide < 700 * den.density // (New on a small phone: "FM" would be under the mood)
     val small = old || slim || one && !flat && l.skin in HUDS // (half the screen's width, and a clock in it)
+    val own by remember { derivedStateOf { Lay.edit || Lay.at.isNotEmpty() } }
+    val any = Lay.of("top").any(has) // (all of them taken away: no box with nothing in it)
     Column(Modifier.fillMaxWidth().padding(top = if (one || flat) 0.dp else 12.dp)) {
         Box(Modifier.fillMaxWidth().height(52.dp)) {
             if (there) Box(Modifier.align(Alignment.CenterStart).padding(start = 2.dp).graphicsLayer { alpha = k(); translationX = (k() - 1f) * 18.dp.toPx() }) { Tool("BACK", 20.dp, 44.dp, { pal.ink }, f = back) }
@@ -261,8 +284,8 @@ fun Top(k: () -> Float, flat: Boolean, old: Boolean, has: (String) -> Boolean, p
                 }
                 if (old) {
                     Box(Modifier.weight(1f), Alignment.Center) { Mood(l) }
-                    Arranged("top", Modifier.plate(0.dp), has = has, part = part)
-                } else if (flat && !Core.tv) Arranged("top", Modifier.weight(1f).plate(18.dp).padding(horizontal = 30.dp), has = has, part = part) else Spacer(Modifier.weight(1f).widthIn(min = 6.dp))
+                    if (any) Arranged("top", Modifier.plate(0.dp), has = has, part = part)
+                } else if (flat && !Core.tv && any) Arranged("top", Modifier.weight(1f).plate(18.dp).padding(horizontal = 30.dp), has = has, part = part) else Spacer(Modifier.weight(1f).widthIn(min = 6.dp))
                 if (!Core.tv && !old) Mood(l)
             }
             // (a TV: the mood in the middle and the icons at the right, as 1.6.5's)
@@ -272,7 +295,7 @@ fun Top(k: () -> Float, flat: Boolean, old: Boolean, has: (String) -> Boolean, p
                 Arranged("top", Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).width(48.dp * n).fillMaxHeight(), has = has, part = part)
             }
         }
-        if (!flat && !Core.tv) Parts(true, Modifier.fillMaxWidth().height(46.dp).plate(8.dp), has, part) { Arranged("top", Modifier.fillMaxSize().padding(horizontal = 16.dp), has = has, part = part) }
+        if (!flat && !Core.tv && (own || any)) Parts(true, Modifier.fillMaxWidth().height(46.dp), 8.dp, 0.dp, Modifier, has, part) { Arranged("top", Modifier.fillMaxSize().padding(horizontal = 16.dp), has = has, part = part) }
     }
 }
 
@@ -310,6 +333,7 @@ private fun PageView(p: Page) {
 // Settings and the Equalizer as screens: what their panels held, on a page's own ground, the whole screen theirs.
 @Composable
 private fun ScreenView(p: Page) {
+    if (magazine()) return Spread(p)
     Box(Modifier.fillMaxSize().windowInsetsPadding(edges.union(WindowInsets.ime)).padding(horizontal = 16.dp, vertical = 10.dp), Alignment.TopCenter) {
         Box(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
             CompositionLocalProvider(LocalRoom provides PANEL) {
@@ -324,7 +348,7 @@ private fun AnimatedContentTransitionScope<Page>.step(): ContentTransform {
     val d = if (initialState.deep && !targetState.deep) -1 else 1
     return (fadeIn(tween(120, 20)) + slideInHorizontally(spring(1f, 1500f)) { d * it / 7 }) togetherWith (fadeOut(tween(70)) + slideOutHorizontally(spring(1f, 1500f)) { -d * it / 12 })
 }
-private val SCREENS get() = if (Core.tv) emptySet() else setOf("settings", "customize", "eq") // (a TV: beside the song, as 1.6.5's)
+private val SCREENS get() = if (Core.tv) emptySet() else if (magazine()) PAGES else setOf("settings", "customize", "eq") // (a TV: beside the song, as 1.6.5's)
 
 // A long list comes a part of the screen at a time, over the first few pictures of its page's or panel's coming in: all of
 // it in one took that picture the time of several.
@@ -344,16 +368,43 @@ fun bitwise(): Modifier {
 // (pulled down: everything of it closed, not a step back)
 private fun shut() = Core.press("shut")
 
+// (Glass: how much a plate has gone, where it is, to an open panel lying over all of it — that one's glass alone is seen then)
+private var under by mutableStateOf<(Rect) -> Float>({ 0f })
+
 /** What an open panel hides of the screen (Player.kt's Disc). */
 var over: () -> Rect = { Rect.Zero }
     private set
+
+/** Pulled down past its own top, by its list or its head: it comes along — `y`, in parts of the screen, `tall` —, and lets go
+ *  far enough down. `held`: not now. */
+class Pull(private val y: Sprung, private val tall: Float, private val scope: CoroutineScope, private val held: () -> Boolean) : NestedScrollConnection {
+    private var mine = true // (false: this touch has moved the list — back at its top it stops there, the panel stays)
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (available.y >= 0 || y.x <= 0f || held()) return Offset.Zero
+        val by = maxOf(available.y, -y.x * tall)
+        y.put((y.x + by / tall).coerceAtLeast(0f))
+        return Offset(0f, by)
+    }
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (consumed.y != 0f && y.x <= 0f) mine = false
+        if (available.y <= 0 || !mine || source != NestedScrollSource.UserInput || held()) return Offset.Zero
+        y.put((y.x + available.y / tall).coerceIn(0f, 1f))
+        return Offset(0f, available.y)
+    }
+    override suspend fun onPreFling(available: Velocity): Velocity {
+        mine = true
+        if (y.x <= 0f || held()) return Velocity.Zero
+        if (y.x > 0.16f || available.y > 900) shut() else scope.launch { y.close(0f) }
+        return available
+    }
+}
 
 // A panel is a drop at the finger that opened it, swelling to its place on the computer's spring as what's in it comes;
 // closed, it goes back there. Pulled down, it goes on down.
 @Composable
 private fun Sheets() {
     val pal = LocalPal.current
-    val s = Ui.sheet?.takeUnless { it.key == "wheel" || it.key in SCREENS } // (Wheel mode: a screen of its own — Wheel.kt; Settings and the Equalizer: pages — Pages)
+    val s = Ui.sheet?.takeUnless { it.key == "wheel" || it.key in SCREENS || it.key == "sound" && magazine() } // (Wheel mode: a screen of its own — Wheel.kt; Settings and the Equalizer: pages — Pages; the sound menu: Spread.kt's Quick)
     var last by remember { mutableStateOf<Page?>(null) }
     if (s != null && last !== s) last = s
     val scope = rememberCoroutineScope()
@@ -370,31 +421,7 @@ private fun Sheets() {
     val p = last ?: return
     FrostWant(Ui.look.frosted && skin.isEmpty()) // (Settings › Frosted panels: Rust blurs what it draws while one shows — Frost.kt)
     val tall = LocalWindowInfo.current.containerSize.height.toFloat()
-    // (pulled down past its own top, by its list or its head: it comes along, and lets go far enough down)
-    val pull = remember(tall) {
-        object : NestedScrollConnection {
-            fun held() = Ui.sheet?.must != false // (going already, or one that stays till it is answered)
-            var mine = true // (false: this touch has moved the list — back at its top it stops there, the panel stays)
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (available.y >= 0 || y.x <= 0f || held()) return Offset.Zero
-                val by = maxOf(available.y, -y.x * tall)
-                y.put((y.x + by / tall).coerceAtLeast(0f))
-                return Offset(0f, by)
-            }
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (consumed.y != 0f && y.x <= 0f) mine = false
-                if (available.y <= 0 || !mine || source != NestedScrollSource.UserInput || held()) return Offset.Zero
-                y.put((y.x + available.y / tall).coerceIn(0f, 1f))
-                return Offset(0f, available.y)
-            }
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                mine = true
-                if (y.x <= 0f || held()) return Velocity.Zero
-                if (y.x > 0.16f || available.y > 900) shut() else scope.launch { y.close(0f) }
-                return available
-            }
-        }
-    }
+    val pull = remember(tall) { Pull(y, tall, scope) { Ui.sheet?.must != false } } // (going already, or one that stays till it is answered)
     val den = LocalDensity.current.density
     val still by remember { derivedStateOf { open.x == 1f } }
     // (a panel with pages of its own is as tall as the one in it — Leaves.kt —: drawn so, its room laid out once)
@@ -414,6 +441,12 @@ private fun Sheets() {
             val b = base
             if (open.x != 1f || y.x != 0f || Ui.look.frosted || skin.isNotEmpty() || b == null || !b.isAttached) Rect.Zero
             else card().translate(b.localToRoot(Offset.Zero)).deflate(19f * den)
+        }
+        // (a bar the open panel covers: gone while it does, back softly over its last few points as the panel's pulled away)
+        under = { r ->
+            val s = seen(); val b = base
+            if (s <= 0f || b == null || !b.isAttached) 0f
+            else { val c = card().translate(b.localToRoot(Offset.Zero)); s * (3f - maxOf(c.left - r.left, c.top - r.top, r.right - c.right, r.bottom - c.bottom) / (8f * den)).coerceIn(0f, 1f) }
         }
     }
     Box(Modifier.fillMaxSize().zIndex(2f)) {
@@ -492,7 +525,7 @@ fun Warm() {
             if (at == WARM.size + 2) {
                 Spacer(Modifier.padding(40.dp).fillMaxSize().slab(LocalPal.current, { 60f }, glass = false))
                 Box(Modifier.padding(12.dp).fillMaxSize().graphicsLayer { alpha = 0.9f; compositingStrategy = CompositingStrategy.Offscreen; clip = true; shape = Part(Rect(0f, 0f, size.width, size.height * 0.9f), 60f) }) {
-                    CompositionLocalProvider(LocalRoom provides PANEL) { SheetView(p, remember { Fit() }) }
+                    if (magazine()) Spread(p) else CompositionLocalProvider(LocalRoom provides PANEL) { SheetView(p, remember { Fit() }) }
                 }
             }
         } else { val p = remember { made("""{"key":"-","t":"A","find":"b","tabs":true,"blocks":[{"k":"title","t":"A"},${WARM[3]},{"k":"title","t":"b"},${WARM[2]}]}""") }
@@ -502,7 +535,7 @@ fun Warm() {
 
 // (how many of a list's items a block is: Blocks.kt)
 private fun many(b: Block, n: Int) = when (b.k) { "songs" -> if (b.move.isEmpty()) b.items.size else 1; "rows" -> b.items.size; "grid", "tiles", "moods" -> (b.items.size + n - 1) / n; "themes" -> (b.items.size + n) / (n + 1); else -> 1 }
-private fun found(l: List<Block>, q: String): List<Block> {
+fun found(l: List<Block>, q: String): List<Block> {
     val w = q.lowercase().split(' ').filter { it.isNotEmpty() }
     fun hit(s: String) = s.lowercase().let { t -> w.all { it in t } }
     return l.mapNotNull { b ->
@@ -559,9 +592,10 @@ private fun SheetView(p: Page, fit: Fit, screen: Boolean = false) {
             val at = rememberLazyListState()
             LazyColumn(body.scrolls(at), at, room) { if (l.isEmpty()) item { Txt("Nothing called that here.", mono(11.sp), Modifier.padding(20.dp)) { pal.ink(0.55f) } } else blocks(l, n) }
         } else {
-            // (a question that has to be answered: its answers always in sight, under what it says)
-            LazyColumn(body.then(if (p.by) Modifier else bitwise()).scrolls(list).thumb(list) { pal.a }, list, room) { blocks(if (p.must) p.blocks.dropLast(2) else p.blocks, n) }
-            if (p.must) { Hair(Modifier.padding(horizontal = 12.dp)); LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 8.dp)) { blocks(p.blocks.takeLast(2), n, "z") } }
+            // (a question that has to be answered, and the one after it: the answers always in sight, under what it says)
+            val foot = if (p.must) 2 else if (p.key == "insta") 1 else 0
+            LazyColumn(body.then(if (p.by) Modifier else bitwise()).scrolls(list).thumb(list) { pal.a }, list, room) { blocks(p.blocks.dropLast(foot), n) }
+            if (foot > 0) { Hair(Modifier.padding(horizontal = 12.dp)); LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 8.dp)) { blocks(p.blocks.takeLast(foot), n, "z") } }
         }
     }
 }
@@ -712,8 +746,10 @@ private fun Toasts(up: Lift, turn: Turn, modifier: Modifier) {
     LaunchedEffect(t) { if (t != null) { on = true; delay(2600); on = false } }
     val k by animateFloatAsState(if (on) 1f else 0f, if (on) spring(0.8f, 300f) else tween(220), label = "toast")
     if (t == null || k <= 0f) return
-    val foot = if (home(turn.key) || up.goal > 0.5f) (if (Core.tv) 152.dp else if (classic()) 170.dp else 262.dp) else 14.dp // (over the song's controls)
-    Box(modifier.windowInsetsPadding(if (Core.tv) edges.only(WindowInsetsSides.Bottom) else WindowInsets.navigationBars).padding(bottom = foot, start = 24.dp, end = 24.dp).graphicsLayer { alpha = k.coerceIn(0f, 1f); translationY = (1 - k) * 22.dp.toPx(); scaleX = 0.94f + 0.06f * k; scaleY = scaleX }.clip(RoundedCornerShape(20.dp)).drawBehind { drawRect(pal.ink) }.padding(horizontal = 20.dp, vertical = 11.dp)) {
-        Caps(t.t, bold = true, lines = 6, align = TextAlign.Center, ls = 0.1f) { pal.bg }
+    val clear = glassy > 0 && Frost.has
+    FrostWant(glassy > 0)
+    val foot = if (home(turn.key) || up.goal > 0.5f) (if (Core.tv) 152.dp else spare + if (classic()) 170.dp else 262.dp) else 14.dp // (over the song's controls)
+    Box(modifier.windowInsetsPadding(if (Core.tv) edges.only(WindowInsetsSides.Bottom) else WindowInsets.navigationBars).padding(bottom = foot, start = 24.dp, end = 24.dp).graphicsLayer { alpha = k.coerceIn(0f, 1f); translationY = (1 - k) * 22.dp.toPx(); scaleX = 0.94f + 0.06f * k; scaleY = scaleX }.clip(RoundedCornerShape(20.dp)).then(if (clear) Modifier.frost(lens = Lens(pal) { h -> minOf(20.dp.toPx(), h / 2) }) else Modifier.drawBehind { drawRect(pal.ink) }).padding(horizontal = 20.dp, vertical = 11.dp)) {
+        Caps(t.t, bold = true, lines = 6, align = TextAlign.Center, ls = 0.1f) { if (clear) pal.ink else pal.bg }
     }
 }

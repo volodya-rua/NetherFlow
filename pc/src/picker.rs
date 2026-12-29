@@ -96,7 +96,9 @@ impl App {
         lbl(pk.name, th.a).paint(&p, pos2(card.left() + 20., card.top() + 29.), Align2::LEFT_CENTER);
         let mut changed = false;
         let field = Rect::from_min_size(pos2(card.right() - 16. - 110., card.top() + 13.), vec2(110., 32.));
-        p.rect_stroke(field, 999., Stroke::new(1., th.hair()), egui::StrokeKind::Inside);
+        if !crate::themes::look::piece(&p, field, crate::themes::look::ends(field), Color32::TRANSPARENT, 0., 1.) {
+            p.rect_stroke(field, crate::themes::look::ends(field), Stroke::new(1., th.hair()), egui::StrokeKind::Inside);
+        }
         let typed = ui.put(field.shrink2(vec2(14., 7.)), egui::TextEdit::singleline(&mut pk.hex).frame(egui::Frame::NONE).font(egui::FontId::new(12., egui::FontFamily::Monospace)).text_color(th.ink).align(egui::Align2::CENTER_CENTER).char_limit(7));
         if typed.changed() {
             if let Some(x) = crate::moods::hex_of(pk.hex.trim()) {
@@ -182,9 +184,10 @@ impl App {
         // its foot: the one before and the one now, side by side; Cancel, Done
         let by = card.bottom() - 16. - 34.;
         let was_now = Rect::from_min_size(pos2(card.left() + 16., by), vec2(96., 34.));
-        p.rect_filled(Rect::from_min_max(was_now.min, pos2(was_now.center().x, was_now.max.y)), egui::CornerRadius { nw: 17, sw: 17, ne: 0, se: 0 }, colour(pk.was));
-        p.rect_filled(Rect::from_min_max(pos2(was_now.center().x, was_now.min.y), was_now.max), egui::CornerRadius { nw: 0, sw: 0, ne: 17, se: 17 }, colour(now));
-        p.rect_stroke(was_now, 999., Stroke::new(1., th.hair()), egui::StrokeKind::Inside);
+        let n = crate::themes::look::ends(was_now).min(17.) as u8;
+        p.rect_filled(Rect::from_min_max(was_now.min, pos2(was_now.center().x, was_now.max.y)), egui::CornerRadius { nw: n, sw: n, ne: 0, se: 0 }, colour(pk.was));
+        p.rect_filled(Rect::from_min_max(pos2(was_now.center().x, was_now.min.y), was_now.max), egui::CornerRadius { nw: 0, sw: 0, ne: n, se: n }, colour(now));
+        p.rect_stroke(was_now, crate::themes::look::ends(was_now), Stroke::new(1., th.hair()), egui::StrokeKind::Inside);
         crate::ui::txt("Before | Now", 10.5, Fam::Mono, th.ink(0.5)).paint(&p, pos2(was_now.right() + 12., was_now.center().y), Align2::LEFT_CENTER);
         let mut right = card.right() - 16.;
         let mut shut = None;

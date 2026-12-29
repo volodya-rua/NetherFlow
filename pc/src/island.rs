@@ -1198,29 +1198,34 @@ impl App {
     /// Hide controls (screen.rs, after it): what was drawn since `from`, faded as the controls go and moved `dy` (the page's
     /// header 14 px up, its bar 14 px down, the window's buttons where they are).
     pub fn hide_now(&self, ui: &egui::Ui, from: ShapeIdx, dy: f32) {
+        crate::themes::look::hiding(0., 0.);
         let k = self.island.hide.k;
         if k <= 0. {
             return;
         }
         let op = 1. - k;
+        let tf = egui::emath::TSTransform::from_translation(egui::vec2(0., dy * k));
         ui.ctx().graphics_mut(|g| {
             let list = g.entry(ui.layer_id());
             let end = list.next_idx();
             for i in from.0..end.0 {
                 list.mutate_shape(ShapeIdx(i), |s| {
-                    // ponytail: a frosted pane (the graphics card's: it can't be faded) is there till half way, then gone
-                    if op < 0.5 && matches!(s.shape, egui::Shape::Callback(_)) {
-                        s.shape = egui::Shape::Noop;
+                    // ponytail: a frosted pane (the graphics card's: it can't be faded) is there till half way, then gone —
+                    // and where it goes already (look.rs, there)
+                    if matches!(s.shape, egui::Shape::Callback(_)) {
+                        if op < 0.5 {
+                            s.shape = egui::Shape::Noop;
+                        }
+                        s.clip_rect = tf * s.clip_rect;
+                        return;
                     }
                     epaint::shape_transform::adjust_colors(&mut s.shape, move |c| {
                         if *c != Color32::PLACEHOLDER {
                             *c = c.gamma_multiply(op);
                         }
                     });
+                    s.transform(tf);
                 });
-            }
-            if dy != 0. {
-                list.transform_range(from, end, egui::emath::TSTransform::from_translation(egui::vec2(0., dy * k)));
             }
         });
     }

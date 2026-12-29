@@ -768,7 +768,7 @@ impl App {
             }
             let hr = ui::hit(ui, &format!("folderpic-mi{i}"), seen, &words);
             let on = crate::screen::css(&ctx, egui::Id::unique(("folderpic-mi-h", i)), hr.hovered(), 0.2, crate::island::EASE); // (.mi: .2 s, CSS's ease)
-            pm.rect_filled(ir, 10., fade(th.hair(), on));
+            crate::themes::look::band(&pm, &th, ir, 10., on);
             self.icons.paint(&pm, ic, pos2(ir.left() + 19., ir.center().y), 16., th.a);
             lbl(&words, th.ink).max(ir.width() - 50.).paint(&pm, pos2(ir.left() + 40., ir.center().y), Align2::LEFT_CENTER);
             if hr.clicked() {

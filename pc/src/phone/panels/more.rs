@@ -20,7 +20,7 @@ impl App {
         }
     }
     pub(super) fn more_over(&mut self) -> Option<Value> {
-        self.together_over().or_else(|| self.parts_over()).or_else(|| self.boxes_over()).or_else(|| self.sing_sheet())
+        self.together_over().or_else(|| self.voice_box()).or_else(|| self.parts_over()).or_else(|| self.boxes_over()).or_else(|| self.sing_sheet())
     }
     pub(super) fn more_word(&mut self, ctx: &egui::Context, word: &str) -> bool {
         // (a press with a value: its word, "=", the value — so the name ends at the first ":" or "=")

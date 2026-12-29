@@ -57,22 +57,22 @@ go "list:0,look,sort:Custom,look,click:588:296,type:Trip,key:Enter,look,click:65
 # Settings: the gear's panel in Classic, its first page (Basics); Advanced pressed — every row; swiped to the page with
 # "Skip back / forward" (swipe.rs; since panels end over the bar's time, the row heads a page of its own), + pressed
 # (11 s); a choice whose part isn't built says so; the size and the folders through their rows' own names; Esc shuts it
-go "settings,look,click:1005:203,look,page:Skip back / forward,look,look,click:1005:208,look,set:Lyrics size=Large,look,set:Interface size=125%,look,look,set:Interface size=100%,set:Folders on the home screen=Off,look,key:Escape,look" 9     'settings 28 rows | size 100% | zoom 1 | jump 10' 'settings 62 rows' 'jump 11' 'size Large | align Left' 'size 125% | zoom 1.25' 'zoom 1 | jump 11 | folders false' 'panel None'
+go "settings,look,click:1005:203,look,page:Skip back / forward,look,look,click:1005:208,look,set:Lyrics size=Large,look,set:Interface size=125%,look,look,set:Interface size=100%,set:Folders on the home screen=Off,look,key:Escape,look" 9     'settings 32 rows | size 100% | zoom 1 | jump 10' 'settings 66 rows' 'jump 11' 'size Large | align Left' 'size 125% | zoom 1.25' 'zoom 1 | jump 11 | folders false' 'panel None'
 # (started again: what was chosen was kept)
-go "settings,look" 2.5 'settings 62 rows | size 100% | zoom 1 | jump 11 | folders false'
+go "settings,look" 2.5 'settings 66 rows | size 100% | zoom 1 | jump 11 | folders false'
 # the stage's views: Show and the ring's look are kept; the Visualiser gets a row of its own, a press on its stage
 # changes nothing (its look only from Settings), a look picked is kept
-go "settings,set:Show=Cover,set:Beat style=Flame,look,set:Show=Visualiser,look,key:Escape,stage,click:640:300,look,set:Visualiser=Lace,settings,look" 6 'settings 62 rows | size 100% | zoom 1 | jump 11 | folders false | show Cover | beat Flame' 'settings 63 rows | size 100% | zoom 1 | jump 11 | folders false | show Visualiser | beat Flame | vis Ether Ether' 'vis Lace'
+go "settings,set:Show=Cover,set:Beat style=Flame,look,set:Show=Visualiser,look,key:Escape,stage,click:640:300,look,set:Visualiser=Lace,settings,look" 6 'settings 66 rows | size 100% | zoom 1 | jump 11 | folders false | show Cover | beat Flame' 'settings 67 rows | size 100% | zoom 1 | jump 11 | folders false | show Visualiser | beat Flame | vis Ether Ether' 'vis Lace'
 grep -q 'said Visualiser' "$T/log" && { echo "FAILED, run $n: a press on the Visualiser changed its look"; exit 1; }
 # (started again: kept) V: the cover again, and back; the bar's cover does the same
-go "settings,look,key:Escape,stage,key:v,settings,look,key:Escape,stage,click:424:731,settings,look,set:Show=Lyrics,set:Beat style=Wave,look" 6.5 'show Visualiser | beat Flame | vis Lace Lace' 'settings 62 rows | size 100% | zoom 1 | jump 11 | folders false | show Lyrics | beat Flame' 'show Lyrics | beat Wave'
+go "settings,look,key:Escape,stage,key:v,settings,look,key:Escape,stage,click:424:731,settings,look,set:Show=Lyrics,set:Beat style=Wave,look" 6.5 'show Visualiser | beat Flame | vis Lace Lace' 'settings 66 rows | size 100% | zoom 1 | jump 11 | folders false | show Lyrics | beat Flame' 'show Lyrics | beat Wave'
 # the mood menu: Auto takes the cover's colours; swiped to the moods' page, a mood pressed is the mood; to the page with
 # Background beat, its On pressed; Esc shuts it; M is the next mood; Auto again by its row's name
-go "moods,look,page:Ember,look,look,click:765:166,look,page:Background beat,look,look,click:501:414,look,key:Escape,look,key:m,moods,look,set:Mood=Auto,look" 8.6 'moods 4 rows | mood Auto now Cover | bgbeat false' 'mood Ember now Ember | bgbeat false' 'mood Ember now Ember | bgbeat true' 'panel None' 'mood Acid now Acid' 'mood Auto now Cover | bgbeat true'
+go "moods,look,page:Ember,look,look,click:765:166,look,page:Background beat,look,look,click:501:414,look,key:Escape,look,key:m,moods,look,set:Mood=Auto,look" 8.6 'moods 4 rows | mood Rise now Rise | bgbeat false' 'mood Ember now Ember | bgbeat false' 'mood Ember now Ember | bgbeat true' 'panel None' 'mood Acid now Acid' 'mood Auto now Cover | bgbeat true'
 # (started again: kept)
 go "set:Mood=Glacier,moods,look,set:Mood=Auto,set:Background beat=Off,look" 3.5 'mood Glacier now Glacier | bgbeat true' 'mood Auto now Cover | bgbeat false'
 # the mood menu's Background row: one pressed is put on — Pictures too (none of your own yet: the mood's gradient)
-go "moods,look,page:Cosmos,look,look,click:549:397,look,set:Background=Pictures,look,set:Background=Fractal,look" 5.8 'bgbeat false | bg Smoke' 'bgbeat false | bg Cosmos' 'bgbeat false | bg Pictures' 'bgbeat false | bg Fractal'
+go "moods,look,page:Cosmos,look,look,click:549:397,look,set:Background=Pictures,look,set:Background=Fractal,look" 5.8 'bgbeat false | bg Tide' 'bgbeat false | bg Cosmos' 'bgbeat false | bg Pictures' 'bgbeat false | bg Fractal'
 # (started again: kept) then every other one that's built, and Smoke again
 go "moods,look,set:Background=Nebula,set:Background=Silk,set:Background=Kaleido,set:Background=Cosmos,look,set:Background=Smoke,look" 5 'bg Fractal' 'bg Cosmos' 'bg Smoke'
 # GoFlow's own word (the mood menu's Your word row, under Background while GoFlow is on): typed in the box, a space and

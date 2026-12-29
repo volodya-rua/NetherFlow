@@ -47,9 +47,13 @@ fn arrow(ui: &mut egui::Ui, th: &Th, id: &str, clip: Rect, mid: f32, right: bool
     let ctx = ui.ctx().clone();
     let lit = ctx.animate_bool_with_time(egui::Id::unique((&name, "h")), r.hovered(), crate::cursor::secs(0.2));
     let p = ui.painter().with_clip_rect(clip.intersect(ui.clip_rect()));
-    let ink = ui::mix(th.ink, th.a, lit);
-    p.circle_filled(c, d * 0.5, fade(th.bg, 0.78 * show));
-    p.circle_stroke(c, d * 0.5, Stroke::new(1., fade(ui::mix(th.ink(0.3), th.a, lit), show)));
+    let mut q = p.clone();
+    q.multiply_opacity(show);
+    let ink = crate::themes::look::bead(&q, th, Rect::from_center_size(c, vec2(d, d)), false, lit, true).unwrap_or_else(|| {
+        crate::themes::look::disc(&p, c, d * 0.5, fade(th.bg, 0.78 * show), Stroke::NONE);
+        crate::themes::look::disc(&p, c, d * 0.5, egui::Color32::TRANSPARENT, Stroke::new(1., fade(ui::mix(th.ink(0.3), th.a, lit), show)));
+        ui::mix(th.ink, th.a, lit)
+    });
     let s = if right { 1. } else { -1. };
     let st = Stroke::new(1.6, fade(ink, show));
     p.line_segment([c + vec2(-3. * s, -6.), c + vec2(3. * s, 0.)], st);

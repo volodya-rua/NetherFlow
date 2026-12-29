@@ -44,6 +44,8 @@ object Core {
         app = a.applicationContext
         Ui.ppp = ppp
         Phone.start(a.applicationContext)
+        // (whose store is searched first: search.rs, country)
+        android.system.Os.setenv("LANG", "en_" + java.util.Locale.getDefault().country, true)
         nativeStart(a.applicationContext, a.filesDir.path, ppp)
         if (tv) nativeSend("tv", if (hears) "1" else "deaf")
     }
@@ -70,6 +72,7 @@ object Core {
         tv = a.getSystemService(android.app.UiModeManager::class.java).currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
             || pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) || pm.hasSystemFeature("amazon.hardware.fire_tv")
             || debug && a.intent?.getBooleanExtra("nfTv", false) == true
+        Isle.test = debug && a.intent?.getBooleanExtra("nfIsle", false) == true
         hears = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_MICROPHONE) && android.speech.SpeechRecognizer.isRecognitionAvailable(a)
     }
 
@@ -92,6 +95,7 @@ object Core {
             "notify" -> Phone.notify(c, data)
             "phone" -> ui { Phone.ask(it, data) }
             "warm" -> Images.warm(data)
+            "covers" -> Images.again()
             "library" -> PlaybackService.library(c, data)
             "meta" -> PlaybackService.meta(c, data)
             "state" -> PlaybackService.state(c, data)
@@ -112,11 +116,12 @@ object Core {
         }
     }
 
-    // The frost's picture (Frost.kt): what Rust draws, blurred, w × h as RGBA — lent, copied before this returns —; the
-    // page's colour (r, g, b) and how much of it lies over the backdrop (k).
+    // The frost's picture (Frost.kt): what Rust draws, blurred, w × h as RGBA — lent, copied before this returns —, Glass's
+    // much softer one after it (w2 × h2); 0 × 0: that one isn't there. The page's colour (r, g, b) and how much of it lies
+    // over the backdrop (k).
     @Suppress("unused") // (called from Rust: android.rs, frost_out)
-    @JvmStatic fun frost(b: java.nio.ByteBuffer, w: Int, h: Int, r: Float, g: Float, bl: Float, k: Float): Boolean =
-        Frost.took(b, w, h, androidx.compose.ui.graphics.Color(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), bl.coerceIn(0f, 1f), k.coerceIn(0f, 1f)))
+    @JvmStatic fun frost(b: java.nio.ByteBuffer, w: Int, h: Int, w2: Int, h2: Int, r: Float, g: Float, bl: Float, k: Float): Boolean =
+        Frost.took(b, w, h, w2, h2, androidx.compose.ui.graphics.Color(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), bl.coerceIn(0f, 1f), k.coerceIn(0f, 1f)))
 
     // A picture Rust's own reader isn't built for (WebP, GIF, HEIC…): Android's decoder, its first frame — the width and
     // height (4 bytes each), then RGBA; `premul`: colours multiplied by their cover. Null if it can't be read.

@@ -50,11 +50,19 @@ impl App {
 
     /// The menu, over the player.
     pub fn sounds_over(&mut self, ui: &mut egui::Ui, c: &Cx, acts: &mut Vec<Act>) {
-        if !self.sounds.open {
+        let there = self.sounds.seen == Some(self.t);
+        self.sounds.open &= self.menu.is_none() && self.ask.is_none() && there;
+        if self.magazine(c.w, c.h) {
+            // (the magazine's: steps over the button, seen till they've sunk — spread/quick.rs)
+            crate::themes::field(true);
+            let r = if there { self.spread_quick(ui, c, self.sounds.by, acts) } else { crate::spread::quick::down(&c.ctx) };
+            crate::themes::field(false);
+            if r.is_positive() {
+                self.sounds.r = r;
+            }
             return;
         }
-        if self.menu.is_some() || self.ask.is_some() || self.sounds.seen != Some(self.t) {
-            self.sounds.open = false;
+        if !self.sounds.open {
             return;
         }
         let (ctx, p, th, w, h, by) = (c.ctx.clone(), c.p.clone(), c.th, c.w, c.h, self.sounds.by);
@@ -127,9 +135,11 @@ impl App {
                 }
                 let hr = ui::hit(ui, &format!("snd-{label}-{name}"), b.intersect(view), &format!("{label}: {name}"));
                 let over = ctx.animate_bool_with_time(egui::Id::unique(("snd-h", label, name)), hr.hovered(), crate::cursor::secs(0.2));
-                let ink = if cur == name { th.a } else { th.ink };
-                pm.rect_filled(b, 999., fade(th.ink, 0.06 * over));
-                pm.rect_stroke(b, 999., Stroke::new(1., if cur == name { th.a } else { th.hair() }), StrokeKind::Inside);
+                let ink = crate::themes::look::bead(&pm, &th, b, cur == name, over, true).unwrap_or_else(|| {
+                    pm.rect_filled(b, crate::themes::look::ends(b), fade(th.ink, 0.06 * over));
+                    pm.rect_stroke(b, crate::themes::look::ends(b), Stroke::new(1., if cur == name { th.a } else { th.hair() }), StrokeKind::Inside);
+                    if cur == name { th.a } else { th.ink }
+                });
                 txt(name, 10., Fam::Mono, ink).ls(0.1).up().paint(&pm, b.center(), Align2::CENTER_CENTER);
                 if hr.clicked() && cur != name {
                     acts.push(Act::Set(label, name.to_string()));

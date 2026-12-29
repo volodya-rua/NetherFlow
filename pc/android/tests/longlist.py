@@ -75,7 +75,7 @@ try:
     tracks = [{'trackId': f's{i}', 'trackName': f'Song {i:04d}', 'artistName': f'Artist {i % 40}', 'trackTimeMillis': 200000,
                'artworkUrl100': f'https://is1-ssl.mzstatic.com/image/thumb/c{i % 60}/100x100bb.jpg'} for i in range(1, o.songs + 1)]
     give('store.json', json.dumps({'netherflow.library': {'liked': [], 'playlists': [{'id': 'long', 'name': 'Long', 'tracks': tracks}]}}))
-    give('args.txt', '\n'.join(['--mute', '--profile', F + '/t', '--net', f'http://127.0.0.1:{port}', '--do', 'agree,set:Background quality=Off,list:0']) + '\n')
+    give('args.txt', '\n'.join(['--mute', '--profile', F + '/t', '--net', f'http://127.0.0.1:{port}', '--do', 'agree,insta,set:Background quality=Off,list:0']) + '\n')
     sh('input keyevent 224'); sh('wm dismiss-keyguard')
     sh('am start -n ' + ACT)
     chip = None
