@@ -728,7 +728,7 @@ impl App {
         self.pl.repeat = crate::model::Repeat::from(self.store.get("netherflow.repeat"));
         let shuffle = self.store.get("netherflow.shuffle") == "On";
         if shuffle != self.pl.shuffle {
-            self.pl.set_shuffle(shuffle);
+            self.radio_shuffle(shuffle);
         }
         crate::fonts::pick(self.store.get("netherflow.font"));
         self.sorts = self.store.json("netherflow.libsort").as_object().cloned().unwrap_or_default();
@@ -792,7 +792,7 @@ impl App {
     /// what came. It fades in, .4 s; Esc is Not now (or closes it); nothing under it takes a press or a key.
     pub fn takeover_over(&mut self, ui: &mut egui::Ui, c: &Cx, acts: &mut Vec<crate::Act>) {
         let Some(show) = self.takeover.shown.clone() else { return };
-        if !self.about_agreed() || self.insta_due() {
+        if !self.about_agreed() || self.insta_due() || self.news_due() {
             return; // (one at a time: about.rs)
         }
         let (ctx, th, w, h) = (c.ctx.clone(), c.th, c.w, c.h);

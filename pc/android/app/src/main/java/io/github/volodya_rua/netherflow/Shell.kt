@@ -424,6 +424,10 @@ private fun Sheets() {
     val pull = remember(tall) { Pull(y, tall, scope) { Ui.sheet?.must != false } } // (going already, or one that stays till it is answered)
     val den = LocalDensity.current.density
     val still by remember { derivedStateOf { open.x == 1f } }
+    // (the queue ends over the song's controls, however many songs it has, and scrolls)
+    val bars = with(LocalDensity.current) { edges.getTop(this) + edges.getBottom(this) }
+    val free = (tall - bars - Ui.foot) / den - HEAD_H.value - 8f
+    val ends = if (p.key == "queue" && Ui.foot > 0 && free > 200f) free else tall / den * if (p.full) 1f else 0.82f
     // (a panel with pages of its own is as tall as the one in it — Leaves.kt —: drawn so, its room laid out once)
     val fit = remember { Fit() }
     val card = { val h = fit.h?.invoke(); if (h == null) rest else rest.copy(bottom = minOf(rest.bottom, rest.top + h)) }
@@ -459,7 +463,7 @@ private fun Sheets() {
             }.slab(pal, { round(drop()) }))
             Box(Modifier.fillMaxSize().windowInsetsPadding(edges.union(WindowInsets.ime)).padding(start = 16.dp, end = 16.dp, top = if (p.full && (Core.tv || tall / den > 560)) HEAD_H else 10.dp, bottom = if (p.bar) 134.dp else 12.dp), if (p.full) (if (Core.tv) Alignment.TopEnd else Alignment.TopCenter) else if (p.bar) Alignment.BottomCenter else Alignment.Center) {
                 // (the computer's panel: a card near black, a thin line round it, clear of the screen's sides)
-                Box((if (p.by) Modifier.beside({ at }) { base } else if (p.bar) Modifier.widthIn(max = 300.dp) else Modifier.widthIn(max = 560.dp).fillMaxWidth()).heightIn(max = (tall / den * if (p.full) 1f else 0.82f).dp).onPlaced { rest = base?.localBoundingBoxOf(it, false) ?: Rect.Zero }.then(if (still && fit.h == null) Modifier.slab(pal) else if (still) Modifier.graphicsLayer { if (Ui.look.frosted && Frost.has) compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+                Box((if (p.by) Modifier.beside({ at }) { base } else if (p.bar) Modifier.widthIn(max = 300.dp) else Modifier.widthIn(max = 560.dp).fillMaxWidth()).heightIn(max = ends.dp).onPlaced { rest = base?.localBoundingBoxOf(it, false) ?: Rect.Zero }.then(if (still && fit.h == null) Modifier.slab(pal) else if (still) Modifier.graphicsLayer { if (Ui.look.frosted && Frost.has) compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
                     // (cut as it's drawn, not as it's touched: a finger under a short page slides to the next one too)
                     clipPath(Path().apply { addRoundRect(RoundRect(Rect(0f, 0f, size.width, card().height), CornerRadius(if (skin.isEmpty()) 19.dp.toPx() else 0f))) }) { this@drawWithContent.drawContent() }
                 } else Modifier.graphicsLayer {
@@ -593,7 +597,7 @@ private fun SheetView(p: Page, fit: Fit, screen: Boolean = false) {
             LazyColumn(body.scrolls(at), at, room) { if (l.isEmpty()) item { Txt("Nothing called that here.", mono(11.sp), Modifier.padding(20.dp)) { pal.ink(0.55f) } } else blocks(l, n) }
         } else {
             // (a question that has to be answered, and the one after it: the answers always in sight, under what it says)
-            val foot = if (p.must) 2 else if (p.key == "insta") 1 else 0
+            val foot = if (p.must) 2 else if (p.key == "insta" || p.key == "news") 1 else 0
             LazyColumn(body.then(if (p.by) Modifier else bitwise()).scrolls(list).thumb(list) { pal.a }, list, room) { blocks(p.blocks.dropLast(foot), n) }
             if (foot > 0) { Hair(Modifier.padding(horizontal = 12.dp)); LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 8.dp)) { blocks(p.blocks.takeLast(foot), n, "z") } }
         }

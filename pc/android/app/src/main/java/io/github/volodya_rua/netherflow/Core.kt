@@ -72,7 +72,7 @@ object Core {
         tv = a.getSystemService(android.app.UiModeManager::class.java).currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
             || pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) || pm.hasSystemFeature("amazon.hardware.fire_tv")
             || debug && a.intent?.getBooleanExtra("nfTv", false) == true
-        Isle.test = debug && a.intent?.getBooleanExtra("nfIsle", false) == true
+        Isle.test = if (debug) a.intent?.getStringExtra("nfIsle").orEmpty() else ""
         hears = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_MICROPHONE) && android.speech.SpeechRecognizer.isRecognitionAvailable(a)
     }
 

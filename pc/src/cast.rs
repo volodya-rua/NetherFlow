@@ -738,6 +738,7 @@ impl App {
 
     // a song the TV can't play: said, here and on the status line (a song file: it's this computer's only)
     fn cast_failed(&mut self, e: &str) {
+        let want = self.cast.want;
         (self.cast.loading, self.cast.want, self.playing) = (false, false, false);
         let name = self.cast.dev.as_ref().map_or("the TV".to_string(), |d| d.name.clone());
         let why = if e == "here only" { "it's saved on this computer only".to_string() } else { format!("{name} couldn't play it") };
@@ -747,6 +748,11 @@ impl App {
         self.note(format!("cast failed | {e}"));
         self.status = format!("◇ {why}");
         self.toast = Some((format!("Not on {name}: {why}"), self.t, self.t + 6.));
+        // (a song file among Autoplay's, put next before the TV came: said, and on to the one after it — not one that's paused)
+        let theirs = want && e == "here only" && self.pl.current.as_ref().is_some_and(|c| self.radio_pick(&c.id));
+        if let Some(t) = theirs.then(|| self.pl.next()).flatten() {
+            self.start(t, 0.);
+        }
     }
 
     // what the TV says it's doing (index.html's castStatus): its own remote's pause and play followed, the song's end on
@@ -798,7 +804,10 @@ impl App {
             return self.cast_cmd(Cmd::Pause);
         }
         match self.cast.src.clone() {
-            Some(Src::Here) => self.cast_failed("here only"),
+            Some(Src::Here) => {
+                self.cast.want = true;
+                self.cast_failed("here only")
+            }
             Some(_) => {
                 (self.cast.want, self.playing) = (true, true);
                 self.cast_cmd(Cmd::Play);
@@ -831,7 +840,7 @@ impl App {
         if !gone {
             let _ = s.send(Cmd::Close);
         }
-        let (src, fs) = (self.cast.src.take(), self.cast.fs.take());
+        let (src, fs) = (self.cast.src.take(), self.cast.fs.take().filter(|_| self.cast.found == self.load)); // (this song's, not one's before it)
         self.cast.n += 1;
         (self.cast.loading, self.cast.want, self.cast.held, self.cast.last) = (false, false, None, None);
         self.eng.other_failed = false;

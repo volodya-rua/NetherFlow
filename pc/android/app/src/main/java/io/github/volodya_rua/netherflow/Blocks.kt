@@ -13,6 +13,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
@@ -24,16 +25,19 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -73,6 +77,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 // The blocks a page or a panel is made of (pc/src/phone.rs says each kind), as pieces of one long list, looking as they do
@@ -92,9 +97,12 @@ fun LazyListScope.blocks(l: List<Block>, n: Int, p: String = "") = l.forEachInde
         items(rows.size, { "$p$i:$it" }, { k }) { Rise { Line(rows[it], n, gap, high, one) } }
     }
     when (b.k) {
-        // (one gone, or put in: the others move over)
-        "songs" -> if (b.move.isNotEmpty()) item("$p$i") { Rise { Movable(b) } }
-            else itemsIndexed(b.items, { j, it -> "$p$i:$j:${it.id}" }, { _, _ -> "song" }) { j, it -> Rise(Modifier.animateItem(null, spring(1f, 420f), tween(140))) { SongRow(it, it.go.ifEmpty { "row:${b.at + j}" }, it.menu.ifEmpty { if (it.go.isEmpty()) "more:${b.at + j}" else "" }) } }
+        // (one gone, or put in: the others move over — each known by its song, one there twice by which of them it is; a long list's by their places)
+        "songs" -> if (b.move.isNotEmpty()) item("$p$i") { Rise { Movable(b) } } else {
+            val of = HashMap<String, Int>()
+            val keys = if (b.items.size > 99) null else b.items.map { "$p$i:${it.id}:${of.merge(it.id, 1, Int::plus)}" }
+            itemsIndexed(b.items, { j, it -> keys?.get(j) ?: "$p$i:$j:${it.id}" }, { _, _ -> "song" }) { j, it -> Rise(Modifier.animateItem(null, spring(1f, 420f), tween(140))) { SongRow(it, it.go.ifEmpty { "row:${b.at + j}" }, it.menu.ifEmpty { if (it.go.isEmpty()) "more:${b.at + j}" else "" }) } }
+        }
         "rows" -> itemsIndexed(b.items, { j, _ -> "$p$i:$j" }, { _, _ -> "row" }) { _, it -> Rise { RowItem(it) } }
         "grid" -> grid("grid", n, 22.dp, 8.dp) { c, m -> Card(c, m) }
         "tiles" -> grid("tiles", n, 8.dp, 4.dp) { c, m -> Tile(c, m) }
@@ -129,7 +137,7 @@ private fun One(b: Block) {
             BoxWithConstraints(Modifier.padding(start = 18.dp)) { Fit(b.t, ::serif, maxWidth, 12f, 34f) { pal.ink } }
         }
         "title" -> Row(Modifier.fillMaxWidth().padding(start = side, end = side, top = if (panel || Core.tv) 8.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Caps(b.t, Modifier.weight(1f).padding(vertical = 12.dp), 11.sp) { pal.a }
+            Caps(b.t, Modifier.weight(1f).padding(top = 12.dp, end = 10.dp, bottom = 12.dp), 11.sp) { pal.a }
             if (b.x.isNotEmpty()) Stub(b.x, color = { pal.ink(0.75f) }) { Core.press(b.go) }
         }
         "cards" -> LazyRow(Modifier.padding(vertical = 4.dp), contentPadding = PaddingValues(horizontal = side), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -187,11 +195,46 @@ private fun One(b: Block) {
             Caps("Copy", Modifier.padding(start = 12.dp), bold = true) { pal.a }
         }
         "qr" -> Qr(b)
+        "news" -> News(b)
         "colour" -> Colour(b)
         // (n: no taller than that, in the middle)
         "picture" -> if (b.n > 0) Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), Alignment.Center) { Cover(b.art, 320.dp, Modifier.height(minOf(b.n, 330).dp).aspectRatio(if (b.num > 0) b.num else 1f).clip(RoundedCornerShape(10.dp)), "") } else Cover(b.art, 320.dp, Modifier.padding(horizontal = side, vertical = 8.dp).fillMaxWidth().aspectRatio(if (b.num > 0) b.num else 1f).clip(RoundedCornerShape(6.dp)))
         "line" -> Hair(Modifier.padding(horizontal = side))
         "gap" -> Spacer(Modifier.height(14.dp))
+    }
+}
+
+/** What a version brought (pc/src/about/news.rs): each part's name, then what each point is and what's said of it — as long as it is, or (`n`) in a box no taller than that, scrolled inside. */
+@Composable
+private fun News(b: Block) {
+    val pal = LocalPal.current
+    val side = LocalRoom.current.side
+    val small = b.n > 0
+    val words = @Composable {
+        b.items.forEachIndexed { i, it ->
+            if (it.x.isNotEmpty()) Caps(it.x, Modifier.padding(top = if (i > 0) 8.dp else 0.dp, bottom = 8.dp), 11.sp) { pal.a }
+            Txt(it.t, serif(if (small) 19.sp else 23.sp), lines = 3)
+            Txt(it.s, mono(if (small) 11.sp else 12.sp), Modifier.padding(top = 3.dp, bottom = 14.dp), 60) { pal.ink(0.7f) }
+        }
+    }
+    if (!small) return Column(Modifier.fillMaxWidth().padding(horizontal = side, vertical = 7.dp)) { words() }
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val step = with(LocalDensity.current) { 90.dp.toPx() }
+    val edge = RoundedCornerShape(if (LocalRoom.current.mag) 0.dp else 12.dp) // (a page itself: lines, no round corners)
+    // (a TV: the arrows go through it, and on from its ends)
+    Column(Modifier.padding(horizontal = side, vertical = 8.dp).fillMaxWidth().ring(12.dp).spot(arrow = { _, y, _ ->
+        (if (y > 0) scroll.canScrollForward else y < 0 && scroll.canScrollBackward).also { if (it) scope.launch { scroll.animateScrollBy(y * step) } }
+    }) {}.then(if (glassy > 0 && !LocalRoom.current.mag) Modifier.bead(12.dp) else Modifier.border(1.dp, pal.ink.copy(alpha = 0.16f), edge)).clip(edge).padding(horizontal = 15.dp)) {
+        Caps(b.t, Modifier.padding(top = 14.dp, bottom = 10.dp), 11.sp)
+        // (how far down it is: a thin line at its right, as a long panel's)
+        Column(Modifier.heightIn(max = b.n.dp).drawWithContent {
+            drawContent()
+            val most = scroll.maxValue
+            if (most !in 1 until Int.MAX_VALUE) return@drawWithContent
+            val w = 3.dp.toPx(); val h = size.height * size.height / (size.height + most)
+            drawRoundRect(pal.a, Offset(size.width + 7.dp.toPx(), (size.height - h) * scroll.value / most), Size(w, h), CornerRadius(w / 2), alpha = 0.6f)
+        }.verticalScroll(scroll)) { words() }
     }
 }
 

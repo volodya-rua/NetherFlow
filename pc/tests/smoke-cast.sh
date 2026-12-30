@@ -13,14 +13,15 @@ trap 'kill $STANDIN $TV $SP $FT 2>/dev/null; rm -rf "$T"' EXIT
 timeout 20 bash -c "until [ -s '$T/tvport' ] && [ -s '$T/spport' ] && [ -s '$T/ftport' ]; do :; done" || { echo "FAILED: the pretend TVs didn't start"; exit 1; }
 
 # cgo <presses> <seconds> <what the app's log must say>… [-- <what the pretend device's log must say>…]: as go, with the
-# pretend device whose port file is $TVP (its log $TVL) the only one there is
+# pretend device whose port file is $TVP (its log $TVL) the only one there is (DEMO= cgo …: without the demo's songs, the last song
+# and its queue back; PF=<name> cgo …: another profile)
 cgo() {
     local acts="$1" secs="$2" f="$T/log"
     shift 2
     n=$((n + 1))
     rm -f "$T/log"
     : >"$TVL"
-    timeout 180 "$EXE" --offscreen --mute --demo --size 1280x800 --profile "$T/cast" --log "$T/log" $NET --cast-at "127.0.0.1:$(cat "$TVP")" --do "$acts" --quit "$secs" || { echo "FAILED, run $n: the app stopped answering or fell over ($acts)"; exit 1; }
+    timeout 180 "$EXE" --offscreen --mute ${DEMO---demo} --size 1280x800 --profile "$T/${PF:-cast}" --log "$T/log" $NET --cast-at "127.0.0.1:$(cat "$TVP")" --do "$acts" --quit "$secs" || { echo "FAILED, run $n: the app stopped answering or fell over ($acts)"; exit 1; }
     for want in "$@"; do
         [ "$want" = "--" ] && { f="$TVL"; continue; }
         grep -qF -- "$want" "$f" || { echo "FAILED, run $n: no \"$want\" after $acts"; grep -E "^(do|cast|   cast)" "$T/log" | cut -c1-200; grep -v asked "$TVL"; exit 1; }
@@ -83,12 +84,42 @@ cgo "cast,wait:cast found,look,castpick:0,look,look,saved,look,row:0,$(printf 'l
 NET=$NET_TV
 [ "$(sed '1,/^do row:0/d' "$T/log" | grep -c '^play ')" -le 1 ] || { echo "FAILED, run $n: with no internet the TV's list ran through"; grep -E "^(do|play|failed|cast|   status)" "$T/log"; exit 1; }
 
+# a song that streams, then one saved here, both on the TV; This computer: the saved one's file plays on here (30 Dec: the
+# streamed one did, under its name)
+cgo "cast,wait:cast found,look,castpick:0,look,look,search,type:crystal,look,look,look,result:4,$W,$W,saved,look,row:0,$W,$W,caststop,$W" 19 'now from YouTube | tag YouTube |  | here false' -- 'SetAVTransportURI Crystal '
+did=$(grep -o 'SetAVTransportURI [^|]* |' "$TVL" | sed 's/^SetAVTransportURI //; s/ |$//')
+[ "$(wc -l <<< "$did")" = 2 ] && [ "$(uniq <<< "$did" | wc -l)" = 2 ] || { echo "FAILED, run $n: the TV wasn't given two songs"; echo "$did"; exit 1; }
+sed '1,/^cast stopped/d' "$T/log" | grep -q 'tag Saved | .* | here true' || { echo "FAILED, run $n: not the saved song's own file, back here"; grep -E "^(do|cast|stream|   sound quality)" "$T/log" | cut -c1-200 | tail -n 14; exit 1; }
+back_here "$(tail -1 <<< "$did")"
+
 # a song the TV won't take, after one it played (tv-refuse beside its port file): on to the next, as here
 echo 'Crystal Garden' > "$T/tv-refuse"
 cgo "cast,wait:cast found,look,castpick:0,look,look,saved,look,row:0,$W,$W,next,$W,$W,$W,look" 14 "said Crystal Garden wouldn't load: on to the next" -- 'refused /ctl/av SetAVTransportURI'
 rm -f "$T/tv-refuse"
 did=$(sed 's/.*refused .ctl.av.*/x refused | /' "$TVL" | grep -v ' asked ' | cut -d' ' -f2- | sed 's/ |.*//' | grep -E '^(Set|refused)' | tr '\n' ',')
 [[ "$did" =~ ^SetAVTransportURI\ Crystal\ [A-Z][a-z]+,refused,SetAVTransportURI\ Crystal\ [A-Z][a-z]+,$ ]] || { echo "FAILED, run $n: the TV was told \"$did\""; grep -E "^(do|play|failed|cast|   status)" "$T/log"; exit 1; }
+
+# Autoplay's list kept, two of the listener's own files among its songs, and a TV: the one that stands next already is said and
+# passed over, the one that waits isn't put next at all — the music goes on there (a profile of its own: the other one's YouTube rests)
+PF=own cgo "search,type:crystal,look,look,look,result:0,look,look,look,queue,rest:6,look" 14 '| rows 7 |'
+python - "$T/own/store.json" "$(pwd -W 2>/dev/null || pwd)/tests/tune.flac" <<'END'
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+last = s["netherflow.last"]
+own = [{"trackId": "own%d" % n, "trackName": "Own Tune %d" % n, "artistName": "The Testers", "src": sys.argv[2]} for n in (1, 2)]
+last["q"].insert(last["n"] + 1, own[0])
+last["auto"]["i"].append("own1")
+last["auto"]["m"].insert(0, own[1])
+json.dump(s, open(sys.argv[1], "w", encoding="utf-8"))
+END
+PF=own DEMO= cgo "cast,wait:cast found,look,castpick:0,$W,next,$W,$W,next,$W,$W,look" 17 "said Not on Living Room TV: it's saved on this computer only"
+did=$(grep '^play ' "$T/log" | cut -d' ' -f2 | tr '\n' ' ')
+[[ "$did" =~ ^([^\ ]+\ )?Own\ [^\ ]+\ [^\ ]+\ $ ]] && [ "$(grep -o Own <<< "$did" | wc -l)" = 1 ] && [ "$(grep -o 'SetAVTransportURI [^|]*' "$TVL" | sort -u | wc -l)" -ge 2 ] || { echo "FAILED, run $n: a song file among Autoplay's stopped the music on the TV: $did"; grep -E "^(do|play|failed|said|cast|   status)" "$T/log" | cut -c1-200; grep -v asked "$TVL" | cut -c1-120; exit 1; }
+# … the other one played here, paused, and the TV picked: nothing starts by itself; Play pressed, on to the next one there
+PF=own DEMO= cgo "next,$W,next,$W,toggle,look,cast,wait:cast found,look,castpick:0,$W,$W,toggle,$W,$W,look" 19 "said Not on Living Room TV: it's saved on this computer only"
+did=$(grep '^play ' "$T/log" | cut -d' ' -f2 | tr '\n' ' ')
+[[ "$did" =~ ^[^\ ]+\ Own\ [^\ ]+\ $ ]] && grep '^do look' "$T/log" | tail -n 12 | head -n 1 | grep -q 'Own Tune 2 | playing false' && grep '^do look' "$T/log" | tail -n 1 | grep -q '| playing true' \
+    || { echo "FAILED, run $n: a paused song file of Autoplay's, a TV picked: $did"; grep -E "^(do|play|failed|said|cast|   status)" "$T/log" | cut -c1-200; exit 1; }
 
 # ---------- a Google Cast speaker ----------
 TVP=$T/spport TVL=$T/sp.log

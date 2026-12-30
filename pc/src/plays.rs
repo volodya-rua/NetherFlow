@@ -125,6 +125,7 @@ impl App {
             return;
         }
         let now = match (c, f) {
+            (Some(c), _) if how.0 && how.2 && c.src.is_empty() && self.saved_file(c).is_some() => self.cast_from().map(|u| on_tv(c, u)),
             // (a TV has a song saved here from elsewhere: told once it's known from where — cast.rs)
             (Some(c), None) if how.0 && c.src.is_empty() => self.cast_from().map(|u| on_tv(c, u)),
             (Some(c), Some(f)) if how.0 && !f.vid.is_empty() => Some(on_tv(c, "")),

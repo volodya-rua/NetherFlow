@@ -70,6 +70,7 @@ pub struct Clock {
     pub ended: bool,
     at: Option<Instant>,
     pub r: f64, // (its speed, as the engine says it: a podcast's — the song's seconds each second)
+    ease: f64, // (…and a little over or under it, on the way to the engine's last word: told)
     sought: Option<(f64, Instant)>, // (a seek the engine hasn't reached yet: where, and when it was asked)
     fading: Option<Instant>, // (a pause's fade out under way: the engine's word that it still plays passed over — the clock stays where pause was pressed)
     fade: f64, // (…and how long it takes)
@@ -78,9 +79,36 @@ pub struct Clock {
 impl Clock {
     /// Where the song is now: the last word from the engine, carried on by the clock while it plays.
     pub fn now(&self) -> f64 {
-        let run = if self.playing && !self.waiting { self.at.map_or(0., |a| a.elapsed().as_secs_f64().min(0.25)) } else { 0. };
-        let t = self.t + run * self.r;
+        self.place(Instant::now())
+    }
+
+    fn place(&self, now: Instant) -> f64 {
+        let run = if self.playing && !self.waiting { self.at.map_or(0., |a| now.saturating_duration_since(a).as_secs_f64().min(0.25)) } else { 0. };
+        let t = self.t + run * (self.r + self.ease);
         if self.d > 0. { t.min(self.d) } else { t }
+    }
+
+    // The engine's word of where the song is, read at `now` (was: the clock as this frame found it). The engine counts what
+    // the device has taken, a buffer at a time: its word is up to one early or late — a tenth of a second and more on a
+    // phone with Bluetooth. So while a song plays on, the clock goes on from where it is and is drawn to the word over a
+    // second, a tenth quicker or slower at most: set to each word, it stepped back and forth, and the words being sung with
+    // it (a user's phone, 30 Dec). Anything else — a start, a pause, a seek, a word further off — is set there at once.
+    fn told(&mut self, v: &Value, was: &Clock, now: Instant) {
+        self.t = v["t"].as_f64().unwrap_or(0.);
+        self.d = v["d"].as_f64().unwrap_or(0.);
+        self.playing = v["p"].as_bool().unwrap_or(false);
+        self.waiting = v["w"].as_bool().unwrap_or(false);
+        self.heard |= self.playing && !self.waiting;
+        self.r = v["r"].as_f64().unwrap_or(1.);
+        self.ease = 0.;
+        let on = |c: &Clock| c.playing && !c.waiting && c.heard;
+        let here = was.place(now);
+        let off = self.t - here;
+        if on(was) && on(self) && was.sought.is_none() && was.fading.is_none() && off.abs() < 0.25 {
+            (self.t, self.ease) = (here, off.clamp(-0.1, 0.1) * self.r);
+        }
+        self.at = Some(now);
+        (self.sought, self.fading) = (None, None);
     }
 }
 
@@ -206,7 +234,7 @@ impl Engine {
         let at = how["at"].as_f64().unwrap_or(-1.);
         let wait = if at < 0. { 0. } else { ((at - self.p[0].now()) / self.p[0].r.max(0.01)).clamp(0., 5.) };
         let c = &mut self.p[1];
-        (c.playing, c.at) = (true, Some(Instant::now() + std::time::Duration::from_secs_f64(wait)));
+        (c.playing, c.ease, c.at) = (true, 0., Some(Instant::now() + std::time::Duration::from_secs_f64(wait)));
         (how["op"], how["id"], how["out"]) = (json!("mix"), json!(1), json!(self.map[0]));
         self.send(how);
     }
@@ -224,7 +252,7 @@ impl Engine {
         if let Some(e) = c.fading.filter(|_| on).map(|at| at.elapsed().as_secs_f64()).filter(|&e| e < c.fade) {
             c.t += e * c.r;
         }
-        c.at = Some(Instant::now());
+        (c.at, c.ease) = (Some(Instant::now()), 0.);
         c.playing = on;
         (c.fading, c.fade) = ((!on && fade).then(Instant::now), netherflow_sound::FADE_OUT);
         self.send(json!({ "op": if on { "play" } else { "pause" }, "id": id, "fade": fade }));
@@ -240,7 +268,7 @@ impl Engine {
 
     pub fn seek(&mut self, id: usize, t: f64) {
         self.p[id].t = t;
-        self.p[id].at = Some(Instant::now());
+        (self.p[id].at, self.p[id].ease) = (Some(Instant::now()), 0.);
         self.p[id].sought = Some((t, Instant::now()));
         self.p[id].ended = false;
         self.send(json!({ "op": "seek", "id": id, "t": t }));
@@ -262,6 +290,7 @@ impl Engine {
             }
             self.spec_at = Some(Instant::now());
         }
+        let (was, now) = (self.p, Instant::now());
         while let Ok(line) = self.rx.try_recv() {
             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
             let e = v["id"].as_u64().unwrap_or(0).min(1) as usize;
@@ -275,17 +304,7 @@ impl Engine {
                 // left at the seek, not taken back for a moment to where the song was)
                 "t" if v["p"].as_bool() == Some(true) && self.p[id].fading.is_some_and(|at| at.elapsed().as_secs_f64() < 2.) => {}
                 "t" if self.p[id].sought.is_some_and(|(s, at)| (v["t"].as_f64().unwrap_or(0.) - s).abs() > 1. && at.elapsed().as_secs_f64() < 3.) => {}
-                "t" => {
-                    let c = &mut self.p[id];
-                    c.t = v["t"].as_f64().unwrap_or(0.);
-                    c.d = v["d"].as_f64().unwrap_or(0.);
-                    c.playing = v["p"].as_bool().unwrap_or(false);
-                    c.waiting = v["w"].as_bool().unwrap_or(false);
-                    c.heard |= c.playing && !c.waiting;
-                    c.r = v["r"].as_f64().unwrap_or(1.);
-                    c.at = Some(Instant::now());
-                    (c.sought, c.fading) = (None, None);
-                }
+                "t" => self.p[id].told(&v, &was[id], now),
                 "meta" => self.p[id].d = v["d"].as_f64().unwrap_or(0.),
                 "playing" => {
                     (self.p[id].waiting, self.p[id].heard) = (false, true);
@@ -339,6 +358,33 @@ mod tests {
     fn clock_runs_at_the_speed() {
         let c = Clock { t: 10., d: 100., playing: true, at: Instant::now().checked_sub(std::time::Duration::from_millis(200)), r: 1.5, ..Default::default() };
         assert!((c.now() - 10.3).abs() < 0.02, "{}", c.now());
+    }
+    // the device takes its sound a buffer at a time — a computer's 10 ms, 120 and more on a phone with Bluetooth —, so the
+    // engine's words run ahead by up to one: looked at 120 times a second, the clock never steps back, nor by more than a
+    // tenth over its pace, and stays within a buffer of the song (at 1x and a podcast's 1.5x, its words read as they come)
+    #[test]
+    fn the_clock_never_steps_back() {
+        use std::time::Duration;
+        for (buffer, r) in [(0.01, 1.), (0.04, 1.), (0.08, 1.), (0.12, 1.), (0.2, 1.), (0.12, 1.5)] {
+            let (mut c, t0) = (Clock { playing: true, waiting: true, r, ..Default::default() }, Instant::now());
+            let (mut last, mut said) = (0., -1.);
+            for k in 0..2400 {
+                let s = k as f64 / 120.;
+                let now = t0 + Duration::from_secs_f64(s);
+                let word = (s / 0.064).floor() * 0.064;
+                if word > said {
+                    said = word;
+                    let was = c;
+                    c.told(&json!({ "t": (word / buffer).floor() * buffer * r + buffer * r, "d": 100., "p": true, "w": false, "r": r }), &was, now);
+                }
+                let at = c.place(now);
+                if k > 0 {
+                    assert!((0.0..=r * 1.11 / 120.).contains(&(at - last)), "{buffer} s, {r}x: from {last} to {at} at {s}");
+                }
+                assert!((at - s * r).abs() <= (buffer + 0.02) * r, "{buffer} s, {r}x: {at} at {s}");
+                last = at;
+            }
+        }
     }
     // a seek the engine hasn't reached yet: what it still says of before it doesn't take the clock back there (the music
     // video followed it back and stuck — the mv part's run); its first word from the seek on is the clock's again

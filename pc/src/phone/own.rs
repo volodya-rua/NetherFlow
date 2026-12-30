@@ -16,17 +16,29 @@ const TWICE: &str = "Double tap"; // (on the song's page: Player.kt, stage)
 const ISLE: &str = "Song in the island"; // (the phone's own, where it doesn't come by itself: Isle.kt)
 
 // each row: its name, its choices (the first: as it comes, kept as nothing — but the lock screen's, On as it comes since
-// the user's word, 23 Dec, and the island's, On on vivo's and iQOO's phones, both their choices kept by name: own, own_do),
+// the user's word, 23 Dec, and the island's, On on vivo's and iQOO's phones, both their choices kept by name: own, own_do;
+// where a phone has the island two ways, it's Big, Small or Off: isle_row),
 // its words, where it's kept
 const ROWS: &[(&str, &[&str], &str, &str)] = &[
     ("Lyrics on the lock screen", &["Off", "On"], "The sung line under the song's name, on the widget too.", "netherflow.locklyrics"),
     (SIZE, &["100%", "110%", "125%", "150%"], "Bigger buttons, lists and words. Lyrics have their own size.", "netherflow.uisize"),
     (SIDE, &["New", "Classic"], "Phone held sideways: the new look, or Classic, as in 1.6.5.", "netherflow.sideways"),
     (TWICE, &["Off", "On"], "On the song's page: a side skips back or on, the middle pauses or plays.", "netherflow.dbltap"),
-    (ISLE, &["Off", "On"], "Can show the song beside the clock or round the camera while other apps are open.", "netherflow.isle"),
+    (ISLE, &["Off", "On", "Big", "Small"], "Can show the song beside the clock or round the camera while other apps are open.", "netherflow.isle"),
     ("In the car", &["Drive mode", "Off"], "Drive mode opens with Android Auto or your car's Bluetooth.", "netherflow.cardrive"),
     ("Play when connected", &["On", "Off"], "Plays on when Bluetooth, a cable or Android Auto connects.", "netherflow.connectplay"),
 ];
+
+// the island's choices on this phone, and the one of them that's on: kept on a phone with two, a choice still reads on one with one
+fn isle_row(two: bool, kept: &str) -> (&'static [&'static str], &'static str) {
+    let cur = match kept {
+        "Off" => "Off",
+        "Small" if two => "Small",
+        _ if two => "Big",
+        _ => "On",
+    };
+    (if two { &["Big", "Small", "Off"] } else { &["Off", "On"] }, cur)
+}
 
 /// What the phone's connected to, as Phone.kt last said it.
 #[derive(Default)]
@@ -65,9 +77,9 @@ impl App {
         self.own(TWICE) == "On"
     }
 
-    /// The song wanted in the phone's island (Kotlin's: Isle.kt).
-    pub(super) fn own_isle(&self) -> bool {
-        self.own(ISLE) == "On"
+    /// The song wanted in the phone's island, and which one (Kotlin's: Isle.kt).
+    pub(super) fn own_isle(&self) -> &str {
+        self.own(ISLE)
     }
 
     /// Settings' own of its section `n`: after the computer's there.
@@ -79,11 +91,16 @@ impl App {
             "Player" if !tv() => {
                 let mut b = vec![row(SIDE)];
                 match self.phone.own.isle.as_str() {
-                    "live" => {
-                        b.push(row(ISLE));
-                        if self.phone.own.vivo {
-                            b[1]["s"] = "Can show the song in Origin Island while other apps are open.".into();
+                    way @ ("live" | "big") => {
+                        let mut r = row(ISLE);
+                        let (opts, cur) = isle_row(way == "big", self.own(ISLE));
+                        (r["opts"], r["cur"]) = (json!(opts), cur.into());
+                        if way == "big" {
+                            r["s"] = "Can show the song in Origin Island. Big: its cover and buttons. Small: its name.".into();
+                        } else if self.phone.own.vivo {
+                            r["s"] = "Can show the song in Origin Island while other apps are open.".into();
                         }
+                        b.push(r);
                     }
                     "ask" => b.push(ask(ISLE, "Once, in vivo's settings: Audio source apps › All apps › NetherFlow.", "Open")),
                     _ => {}
@@ -245,6 +262,15 @@ mod tests {
             assert!(all.len() > 1 && say.len() < 90 && key.starts_with("netherflow."), "{n}");
         }
         assert_eq!(ROWS.iter().map(|r| r.3).collect::<std::collections::HashSet<_>>().len(), ROWS.len());
+    }
+
+    // whatever's kept, the row shows a choice it has
+    #[test]
+    fn the_islands_row() {
+        for (two, kept, cur) in [(true, "On", "Big"), (true, "Big", "Big"), (true, "Small", "Small"), (true, "Off", "Off"), (false, "On", "On"), (false, "Big", "On"), (false, "Small", "On"), (false, "Off", "Off")] {
+            let r = isle_row(two, kept);
+            assert!(r.1 == cur && r.0.contains(&cur) && r.0.iter().all(|c| ROWS.iter().any(|w| w.0 == ISLE && w.1.contains(c))), "{two} {kept}");
+        }
     }
 
     // only the lines known are kept, each a list of names

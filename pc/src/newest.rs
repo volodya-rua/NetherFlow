@@ -54,6 +54,24 @@ pub fn songs(q: &[Track]) -> Value {
     q.iter().take(5000).map(track_json).collect()
 }
 
+/// Where the list stands as the app starts: at the place kept (n), if its song's still there; else at that song. It isn't
+/// in it — its file is gone, or it was past the songs kept —: the place, as far as the list goes. And whether that's the
+/// song that was playing.
+pub fn place(last: &Value, list: &[Track]) -> Option<(usize, bool)> {
+    let song = last["on"].as_str().or(last["id"].as_str());
+    let is = |i: &usize| list.get(*i).is_some_and(|t| Some(t.id.as_str()) == song);
+    let n = last["n"].as_u64().map(|n| n as usize);
+    let there = n.filter(is).or_else(|| (0..list.len()).find(is));
+    let i = there.or(n.filter(|_| !list.is_empty()).map(|n| n.min(list.len() - 1)))?;
+    Some((i, there.is_some() && last["on"].is_null()))
+}
+
+/// The song that was playing, whole, and what was added by hand and is still to come, as kept with it.
+pub fn added(last: &Value) -> (Option<Track>, Vec<Track>) {
+    let here = |t: &Track| t.src.is_empty() || std::path::Path::new(&t.src).exists();
+    (track_from(&last["by"]).filter(here), last["up"].as_array().into_iter().flatten().filter_map(track_from).filter(here).collect())
+}
+
 impl App {
     // the list the queue's stretches are of: the playlist it was picked from, or Liked songs
     fn newest_src(&self) -> String {
@@ -63,7 +81,9 @@ impl App {
         }
     }
 
-    /// The last song as kept (main.rs's keep), but for its list: its id, where it was, and where it was picked from (f).
+    /// The last song as kept (main.rs's keep), but for its list: its id, where it was, where it was picked from (f), what
+    /// Autoplay has after it (radio.rs), its place in the list (n) and itself whole (by), and the songs added by hand (up: the
+    /// first 200) — one of them plays: the list's song it stands after (on).
     pub fn newest_last(&self, c: &Track) -> Value {
         let f = match &self.from {
             Some(View::Liked) => json!({ "v": "liked" }),
@@ -75,7 +95,9 @@ impl App {
             Some(View::Explore) => self.explore_keep().map_or(Value::Null, |k| json!({ "v": "yt", "keep": k })),
             _ => Value::Null, // (a smart playlist's, made on the spot: not kept, as the page's)
         };
-        json!({ "id": c.id, "at": self.clock().0, "f": f })
+        let on = self.pl.queue.get(self.pl.qi).filter(|_| self.pl.from_up_next).map(|t| &t.id);
+        let up: Value = self.pl.up_next.iter().take(200).map(track_json).collect();
+        json!({ "id": c.id, "at": self.clock().0, "f": f, "auto": self.radio_keep(), "n": self.pl.qi, "by": track_json(c), "on": on, "up": up })
     }
 
     /// Its list, past 5,000 songs, as stretches of the one it's from — where that's short (else song by song: songs).
@@ -93,7 +115,9 @@ impl App {
         // (past 5,000 kept as stretches of the list it's from: that list as it stands)
         let l = (self.pl.queue.len() > 5000).then(|| self.newest_src());
         let ids: Vec<&str> = l.iter().flat_map(|l| src(&self.lib, l)).map(|t| t.id.as_str()).collect();
-        (hash((list, &l, ids)), hash((round, format!("{:?}", self.from), &self.finder.picked)))
+        let auto: Vec<&str> = self.radio_ahead().map(|t| t.id.as_str()).collect();
+        let up: Vec<&str> = self.pl.up_next.iter().take(200).map(|t| t.id.as_str()).collect();
+        (hash((list, &l, ids)), hash((round, self.pl.qi, format!("{:?}", self.from), &self.finder.picked, auto, up)))
     }
 
     /// Where it was picked from, as kept with it (main.rs, as the app starts, once its list is back): a search's words
@@ -154,6 +178,17 @@ mod tests {
 
     fn list(n: usize, pre: &str) -> Vec<Track> {
         (0..n).map(|i| Track { id: format!("{pre}{i}"), ..Default::default() }).collect()
+    }
+
+    #[test]
+    fn a_kept_list_stands_where_it_stood() {
+        let two = [list(3, "t"), list(1, "t"), list(2, "x")].concat(); // (t0 twice: at 0 and 3)
+        assert_eq!(place(&json!({ "id": "t0", "n": 3 }), &two), Some((3, true)), "the second of a song there twice");
+        assert_eq!(place(&json!({ "id": "t0" }), &two), Some((0, true)), "as 1.6.11 kept it: no place");
+        assert_eq!(place(&json!({ "id": "x1", "n": 9 }), &two), Some((5, true)), "songs before it gone");
+        assert_eq!(place(&json!({ "id": "new", "n": 2, "on": "t2" }), &two), Some((2, false)), "one added by hand plays");
+        assert_eq!(place(&json!({ "id": "gone", "n": 9 }), &two), Some((5, false)), "not in it: as far as it goes");
+        assert_eq!((place(&json!({ "id": "gone" }), &two), place(&json!({ "id": "t0", "n": 0 }), &[]), place(&Value::Null, &two)), (None, None, None));
     }
 
     #[test]

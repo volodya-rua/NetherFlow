@@ -934,13 +934,14 @@ impl App {
             }
             c @ (Cmd::ShuffleOn | Cmd::ShuffleOff) => {
                 let on = c == Cmd::ShuffleOn;
-                self.pl.set_shuffle(on);
+                self.radio_shuffle(on);
                 self.store.set("netherflow.shuffle", if on { "On" } else { "" });
                 now(if on { "Shuffle on" } else { "Shuffle off" }, true)
             }
             c @ (Cmd::RepeatOne | Cmd::RepeatOff) => {
                 let one = c == Cmd::RepeatOne;
                 self.pl.repeat = if one { Repeat::One } else { Repeat::Off };
+                self.radio_look();
                 self.store.set("netherflow.repeat", self.pl.repeat.name());
                 now(if one { "Repeating this song" } else { "Repeat off" }, true)
             }

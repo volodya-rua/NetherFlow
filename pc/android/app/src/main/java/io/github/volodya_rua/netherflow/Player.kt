@@ -134,6 +134,7 @@ fun Front(up: Lift, turn: Turn, modifier: Modifier) {
         }.distinctUntilChanged().collect { Core.nativeSend("line", it) }
     }
     val there by remember { derivedStateOf { home(turn.key) || turn.moving && home(turn.was) || up.k > 0.001f } }
+    SideEffect { Ui.foot = if (there && !wide) under else 0 }
     // (the frosted background over what Rust draws, while the head or the controls are seen: not once Hide controls has
     // faded them, nor under the start film — Frost.kt)
     val shown by remember { derivedStateOf { there && seen.value > 0f && !Ui.intro } }

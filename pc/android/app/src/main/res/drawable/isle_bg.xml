@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The card NetherFlow draws for vivo's island: the island's own black, round where it stands alone. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#FF000000" />
+    <corners android:radius="24dp" />
+</shape>

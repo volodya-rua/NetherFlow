@@ -1446,12 +1446,25 @@ impl App {
         app.again_start();
         // the last song and its list: shown as they were left, Play carries on
         let last = app.store.shared("netherflow.last");
-        if let Some(i) = list.iter().position(|t| Some(t.id.as_str()) == last["id"].as_str()) {
-            // (the list as it was kept: in order, already from the song playing; shuffled, its go round carried on)
+        let (by, mut up) = newest::added(&last);
+        let mut list = list;
+        if list.is_empty() {
+            list.extend(by.clone().or_else(|| (!up.is_empty()).then(|| up.remove(0)))); // (its own files are all gone: what was added to it is there)
+        }
+        if let Some((i, here)) = newest::place(&last, &list) {
+            // (the song playing isn't the list's there — added by hand, or past the songs kept —: that one, and the list after it)
+            let by = by.filter(|_| !here);
+            // (the list as it was kept: in order, what's played of it before the song; shuffled, its go round carried on)
             app.pl.play_list(&list, i);
+            app.radio_back(&last["auto"]);
+            if !app.pl.shuffling() {
+                app.pl.queue.rotate_right(i);
+                app.pl.qi = i;
+            }
             let round = app.store.json("netherflow.shufround").clone();
             app.pl.round_back(&round);
-            app.resume = Some(last["at"].as_f64().unwrap_or(0.));
+            app.resume = Some(last["at"].as_f64().filter(|_| here || by.is_some()).unwrap_or(0.));
+            app.pl.added_back(by, up);
             app.from = if app.o.demo { None } else { app.newest_from(&last["f"]) }; // (where it was picked from, back with it: newest.rs)
         }
         if app.o.demo {
@@ -1845,11 +1858,12 @@ impl App {
     }
 
     // No internet (index.html: waitOnline; `untried`: its playTrack's own look before a song's sound is asked for): a song
-    // that stopped goes on to the next one in the list saved on this device; else it waits where it was, said so, and
-    // carries on by itself when the connection's back (radio.rs)
+    // that stopped goes on to the next one in the list saved on this device (one of Autoplay's: radio_saved); else it waits
+    // where it was, said so, and carries on by itself when the connection's back (radio.rs)
     fn offline_wait(&mut self, untried: bool) {
         // (a TV is given none of them: it waits where it is)
-        if let Some(s) = self.saved_ahead().filter(|_| !untried && !self.casting()).and_then(|i| self.pl.play_at(i)) {
+        let next = if untried || self.casting() { None } else { self.saved_ahead().or_else(|| self.radio_saved()) };
+        if let Some(s) = next.and_then(|i| self.pl.play_at(i)) {
             self.say(format!("Offline: on to {}, saved on this device", s.title));
             return self.start(s, 0.);
         }
@@ -1869,7 +1883,8 @@ impl App {
         if !off || !t.src.is_empty() || !t.ep.is_empty() || self.saved.has(&t.id) {
             return t;
         }
-        let Some(s) = self.saved_ahead().and_then(|i| self.pl.play_at(i)) else { return t };
+        let next = self.saved_ahead().or_else(|| self.radio_saved());
+        let Some(s) = next.and_then(|i| self.pl.play_at(i)) else { return t };
         self.say(format!("Offline: {} isn't saved here, so on to {}", t.title, s.title));
         s
     }
@@ -2291,7 +2306,7 @@ impl App {
             },
             Act::Shuffle => {
                 let on = !self.pl.shuffle;
-                self.pl.set_shuffle(on);
+                self.radio_shuffle(on);
                 self.store.set("netherflow.shuffle", if on { "On" } else { "" });
                 // (a phone's button says it by itself: lit, a dot under it — the user's word, 22 Dec: "instead of these popups")
                 if !crate::phone::on() {
@@ -2300,6 +2315,7 @@ impl App {
             }
             Act::Repeat => {
                 self.pl.repeat = self.pl.repeat.next();
+                self.radio_look();
                 self.store.set("netherflow.repeat", self.pl.repeat.name());
                 if !crate::phone::on() {
                     self.say(format!("Repeat: {}", self.pl.repeat.name()));
@@ -2461,7 +2477,10 @@ impl App {
                 let words = if first { format!("{} plays next", t.title) } else { format!("{} added to the queue", t.title) };
                 match self.pl.enqueue(t, first) {
                     Some(t) => self.start(t, 0.), // (nothing playing: just played)
-                    None => self.say(words),
+                    None => {
+                        self.radio_added();
+                        self.say(words);
+                    }
                 }
             }
             Act::AddTo(list, t) => {
@@ -2611,6 +2630,7 @@ impl App {
             Act::Sync(by) => self.sync_by(by),
             Act::Say(s) => self.say(s),
             Act::PlayRest(i) => {
+                let i = self.radio_up(i);
                 if let Some(t) = self.pl.play_at(i) {
                     self.start(t, 0.);
                 }
@@ -2628,6 +2648,7 @@ impl App {
                     if i < self.pl.qi {
                         self.pl.qi -= 1;
                     }
+                    self.radio_look();
                 }
             }
             Act::DropUp(i) => {

@@ -77,7 +77,8 @@ if how != 'old':
 if how == 'sums':
     open(os.path.join(root, 'files', 'SHA256SUMS'), 'w').write('%s  NetherFlow-Setup-%s.exe\n%s *%s\n' % ('0' * 64, v, sha, name))
     assets.append({'name': 'SHA256SUMS', 'size': 200, 'browser_download_url': url('SHA256SUMS')})
-json.dump({'tag_name': tag, 'name': 'NetherFlow ' + v, 'assets': assets}, open(os.path.join(root, 'latest.json'), 'w'))
+said = "Which one?\r\n\r\n## What's new in %s\r\n\r\n### New\r\n\r\n- **A thing:** it works\r\n\r\n### Fixed\r\n\r\n- **One:** a\r\n- **Two:** b\r\n\r\nThe full notes\r\n- **not this:** c" % v
+json.dump({'tag_name': tag, 'name': 'NetherFlow ' + v, 'assets': assets, 'body': said}, open(os.path.join(root, 'latest.json'), 'w'))
 print(sha)
 EOF
 up_rel() { python -I "$U/rel.py" "$U" "$1" "$2" > "$U/sha" || { echo "FAILED: the stand-in's release wasn't made"; exit 1; }; }
@@ -123,7 +124,8 @@ up_go u1 "settings,set:Update=,wait:update latest,look" 3 - "update latest ($MIN
 # restarted for, put in place as the app closes (not started: the one before kept as .old, deleted at the next start)
 up_rel v9.9.9 digest
 touch "$U/slow"
-up_go u1 "settings,set:Update=,wait:update found,look,set:Update=,wait:update got,look" 12 getting@3.6 'update found 9.9.9 (3158073 bytes, digest)' \
+up_go u1 "settings,look,set:Update=,wait:update found,look,set:Update=,wait:update got,look" 12 getting@3.6 'update found 9.9.9 (3158073 bytes, digest)' \
+    "   news - | box $MINE | New" '   news - | box 9.9.9 | New 1 | Fixed 2' \
     "   update Get NetherFlow 9.9.9 (3.2 MB) | NetherFlow 9.9.9 is out (you have $MINE)." 'update getting 9.9.9' '   update Getting… ' \
     'update got 9.9.9: size and SHA-256 checked' '   update Restart to finish | Downloaded and checked.' 'update 9.9.9 put in place as the app closed'
 rm -f "$U/slow"

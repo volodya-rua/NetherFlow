@@ -15,6 +15,7 @@
 // Quietly too: 12 s after the start, then every 3 hours, once in 20 hours at most, never offline — a newer one told once
 // (netherflow.updtold): the system's notification while the window isn't in front and Update notifications is On, else
 // a word in the app. The notification clicked: Settings (island.rs).
+use crate::about::news::{self, News};
 use crate::{net, App};
 use eframe::egui;
 use serde_json::Value;
@@ -35,6 +36,7 @@ pub struct Found {
     sha: Option<String>,  // (GitHub's digest of it)
     sums: Option<String>, // (else the release's SHA256SUMS, where its line is)
     packed: Option<(String, u64)>, // (the release's <file>.br, its address and size: smaller to get)
+    news: Option<News>, // (what's new in it, out of the release's words)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,11 +59,12 @@ pub struct State {
     settings: Option<f64>, // (Settings just opened: when its own look is due — the current app's 300 ms after it opens)
     was_open: bool,
     looked: bool, // (a look begun this run: a quiet one that failed leaves Idle, but has looked, as the current app's 'error')
+    news: Option<News>, // (a newer one's, while one is out: Settings' box says them — about/news.rs)
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { st: St::Idle, next: 12., show: false, settings: None, was_open: false, looked: false }
+        Self { st: St::Idle, next: 12., show: false, settings: None, was_open: false, looked: false, news: None }
     }
 }
 
@@ -102,8 +105,9 @@ fn pick_on(v: &Value, mine: &str, os: &str) -> Option<Found> {
     if !newer(next, mine) {
         return None;
     }
+    let news = v["body"].as_str().and_then(news::read);
     if os == "linux" {
-        return Some(Found { next: next.to_string(), url: PAGE.to_string(), size: 0, sha: None, sums: None, packed: None });
+        return Some(Found { next: next.to_string(), url: PAGE.to_string(), size: 0, sha: None, sums: None, packed: None, news });
     }
     let all = v["assets"].as_array()?;
     let a = all.iter().find(|a| a["name"].as_str() == Some(&asset(next)))?;
@@ -112,7 +116,7 @@ fn pick_on(v: &Value, mine: &str, os: &str) -> Option<Found> {
     let size = a["size"].as_u64().filter(|n| *n > 0)?;
     let br = format!("{}.br", asset(next));
     let packed = all.iter().find(|a| a["name"].as_str() == Some(&br)).and_then(|a| Some((a["browser_download_url"].as_str()?.to_string(), a["size"].as_u64().filter(|n| *n > 0 && *n < size)?)));
-    Some(Found { next: next.to_string(), url: a["browser_download_url"].as_str()?.to_string(), size, sha, sums, packed })
+    Some(Found { next: next.to_string(), url: a["browser_download_url"].as_str()?.to_string(), size, sha, sums, packed, news })
 }
 
 fn is_hex(h: &str) -> bool {
@@ -522,6 +526,9 @@ impl App {
                 if r.is_ok() {
                     self.store.set("netherflow.updchecked", crate::epoch_ms().to_string()); // (one that couldn't reach GitHub: asked again next start)
                 }
+                if let Ok(f) = &r {
+                    self.update.news = f.as_ref().and_then(|f| f.news.clone());
+                }
                 self.update.st = match r {
                     Err(e) if quiet => {
                         self.note(format!("update quiet check failed: {e}")); // (nobody asked: nothing said)
@@ -583,6 +590,11 @@ impl App {
             self.note(format!("update said {said}"));
             self.toast = Some((said, self.t, self.t + 6.));
         }
+    }
+
+    /// What's new in the newer version that's out, if one is (about/news.rs).
+    pub(crate) fn update_news(&self) -> Option<&News> {
+        self.update.news.as_ref()
     }
 
     /// The Update row's button, as things stand.
@@ -705,6 +717,11 @@ mod tests {
         let sha = "AB".repeat(32);
         let f = pick(&rel("v9.1.0", json!([exe("9.1.0", json!(format!("sha256:{sha}")))])), "0.2.0").unwrap();
         assert_eq!((f.next.as_str(), f.size, f.sha.as_deref(), f.sums), ("9.1.0", 1234, Some("ab".repeat(32).as_str()), None));
+        // (what's new in it: out of the release's words, where they say so)
+        let mut said = rel("v9.1.0", json!([exe("9.1.0", Value::Null)]));
+        assert_eq!(pick(&said, "0.2.0").unwrap().news, None);
+        said["body"] = json!("## What's new in 9.1.0\r\n\r\n### Fixed\r\n\r\n- **A thing:** works");
+        assert_eq!(pick(&said, "0.2.0").unwrap().news.map(|n| (n.v, n.parts)), Some(("9.1.0".into(), vec![("Fixed".into(), vec![("A thing".into(), "Works.".into())])])));
         // (today's 1.6.5: the current app's files only — nothing for this one)
         assert_eq!(pick(&rel("v1.6.5", json!([{ "name": "NetherFlow-Setup-1.6.5.exe", "size": 9, "browser_download_url": "x" }])), "0.2.0"), None);
         assert_eq!(pick(&rel("v0.2.0", json!([exe("0.2.0", Value::Null)])), "0.2.0"), None, "the same version: nothing to get");
@@ -736,7 +753,7 @@ mod tests {
         // the release's two files served as asked; None: no such file (404). Gives what came of it and what was asked
         let run = |br: Option<Option<&[u8]>>, plain: &[u8]| {
             let size = br.map(|b| b.map_or(10, |b| b.len() as u64));
-            let f = Found { next: "9.1.0".into(), url: "exe".into(), size: program.len() as u64, sha: None, sums: None, packed: size.map(|n| ("br".into(), n)) };
+            let f = Found { next: "9.1.0".into(), url: "exe".into(), size: program.len() as u64, sha: None, sums: None, packed: size.map(|n| ("br".into(), n)), news: None };
             let asked = std::cell::RefCell::new(Vec::new());
             let part = |url: &str, from: u64, to: u64| {
                 asked.borrow_mut().push(url.to_string());

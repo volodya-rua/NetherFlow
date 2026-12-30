@@ -590,8 +590,8 @@ impl App {
 
     /// How many songs are to come, and how long they are together (none: some of them it doesn't know).
     fn queue_ahead(&self) -> (usize, Option<f64>) {
-        let rest: Vec<&Track> = if self.pl.shuffling() { Vec::new() } else { self.pl.rest().iter().collect() };
-        let n = self.pl.up_next.len() + if self.pl.shuffling() { self.pl.round_left() } else { rest.len() };
+        let rest: Vec<&Track> = (if self.pl.shuffling() { &[][..] } else { self.pl.rest() }).iter().chain(self.radio_ahead()).collect();
+        let n = self.pl.up_next.len() + rest.len() + if self.pl.shuffling() { self.pl.round_left() } else { 0 };
         let all = !self.pl.shuffling() && self.pl.up_next.iter().chain(rest.iter().copied()).all(|t| t.dur > 0.);
         (n, all.then(|| self.pl.up_next.iter().chain(rest).map(|t| t.dur).sum()))
     }

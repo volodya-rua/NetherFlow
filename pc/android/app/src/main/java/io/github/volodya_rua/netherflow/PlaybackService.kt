@@ -36,7 +36,7 @@ class PlaybackService : MediaBrowserService() {
         private const val CHANNEL = "playing"
         private const val ID = 1
         @Volatile var title = ""; private set
-        @Volatile private var artist = ""
+        @Volatile var artist = ""; private set
         @Volatile private var album = ""
         @Volatile var cover: Bitmap? = null; private set
         @Volatile var status = 0; private set // (0 nothing, 1 paused, 2 playing)
@@ -48,7 +48,7 @@ class PlaybackService : MediaBrowserService() {
         val rest get() = if (d > 0) ((d - t).coerceAtLeast(0.0) * 1000).toLong() else 6 * 3_600_000L
         // (the engine's emptied while the next song's sound is looked for: the service, its notification and what keeps the
         // phone awake stay for it — with the screen off, Android 12 and later let no new one start, and the music ended there)
-        @Volatile private var waiting = false
+        @Volatile var waiting = false; private set
         @Volatile private var stayed = false // (paused in that wait, till the song's tried again)
         @Volatile private var fresh = false // (another song named since the engine last spoke)
         @Volatile private var again = 0L // (when a wait was said with the broken song's last seconds still sounding)
@@ -71,12 +71,13 @@ class PlaybackService : MediaBrowserService() {
             val j = JSONObject(json)
             val first = j.optString("first")
             if (first.isNotEmpty() && status != 0) return // (the first song after the app opened, as it's pressed: android.rs)
+            // (its cover first: what's told between a name and its cover would show the last song's)
+            val pic = j.optString("art").let { if (it.isEmpty()) null else BitmapFactory.decodeFile(it) }
             // (another song that's looked for: not at the last one's place — nor when the engine says it's empty a moment after)
             if (title != j.optString("title") || artist != j.optString("artist")) { fresh = true; if (waiting || stayed) { t = 0.0; d = 0.0 } }
             title = j.optString("title"); artist = j.optString("artist"); album = j.optString("album")
             again = 0L
-            val f = j.optString("art")
-            cover = if (f.isEmpty()) null else BitmapFactory.decodeFile(f)
+            if (pic == null || cover?.sameAs(pic) != true) cover = pic // (a song tried again: nothing new to tell)
             // (said at each try of a song: while it's tried, however long, the ten minutes till the service goes start over)
             if (waiting || stayed) {
                 waiting = true; stayed = false; asleep = false; status = 2
@@ -270,12 +271,17 @@ class PlaybackService : MediaBrowserService() {
         work.post { show() }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) { // (the notification's own buttons, on Androids before 13)
+    /** The notification's own buttons, on Androids before 13; the island's. */
+    fun pressed(act: String?) {
+        when (act) {
             "play" -> { focusPaused = false; key(if (status == 2) "pause" else "play") }
             "next" -> key("nexttrack")
             "prev" -> key("previoustrack")
         }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        pressed(intent?.action)
         started = true
         work.post { show() }
         return START_NOT_STICKY

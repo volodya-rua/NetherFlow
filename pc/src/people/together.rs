@@ -495,6 +495,7 @@ impl App {
                 if let (Some(n), Some(tr)) = (name_of(tg), their_track(&m["track"])) {
                     self.say(format!("{n} added {}", tr.title));
                     self.pl.enqueue(tr, false);
+                    self.radio_added();
                 }
             }
             (Role::Host, "skip") => {

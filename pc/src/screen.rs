@@ -1677,7 +1677,7 @@ impl App {
         // then)
         smooth::ahead("cards", |k| self.theme_card_ahead(&p, k));
         smooth::ahead("queue", |k| {
-            let Some(t) = self.pl.current.iter().chain(&self.pl.up_next).chain(self.pl.rest()).nth(k) else { return false };
+            let Some(t) = self.pl.current.iter().chain(&self.pl.up_next).chain(self.pl.rest()).chain(self.radio_ahead()).nth(k) else { return false };
             txt(&t.title, 18., Fam::SerifI, th.ink).galley(&p);
             lbl(&t.artist, th.ink).galley(&p);
             k < 11 // (the twelve rows it shows first)
@@ -1714,7 +1714,7 @@ impl App {
         smooth::pop(ui, "own", at, self.own_open());
         self.edges_over(ui, &cx);
         self.voice_glow(&cx); // (the header's mic glowing, listening: as it is, not grown in — voice.rs)
-        for (name, part) in [("voice", Self::voice_over as fn(&mut Self, &mut egui::Ui, &Cx, &mut Vec<Act>)), ("about", Self::about_over), ("insta", Self::insta_over), ("people", Self::people_over), ("collab", Self::collab_over), ("story", Self::story_over), ("takeover", Self::takeover_over), ("scan", Self::scan_over)] {
+        for (name, part) in [("voice", Self::voice_over as fn(&mut Self, &mut egui::Ui, &Cx, &mut Vec<Act>)), ("about", Self::about_over), ("insta", Self::insta_over), ("news", Self::news_over), ("people", Self::people_over), ("collab", Self::collab_over), ("story", Self::story_over), ("takeover", Self::takeover_over), ("scan", Self::scan_over)] {
             // (Listen together's reactions and share sheet: people/draw.rs; Mix with a friend's name box: collab.rs; Your
             // story: story.rs; Bring your library over?: takeover.rs)
             let at = smooth::mark(ui);
@@ -1904,7 +1904,12 @@ impl App {
     pub(crate) fn queue_items(&mut self) -> Vec<Item> {
         let mut items = Vec::new();
         let shuffled = self.pl.shuffling(); // (an episode's list: in its order, Shuffle on or not)
-        let left = if shuffled { self.pl.shuffle_order(50) } else { Vec::new() };
+        let mut left = if shuffled { self.pl.shuffle_order(50) } else { Vec::new() };
+        // (Autoplay's own at the end are listed under its head, while that's there: radio.rs)
+        let auto = self.pl.current.is_some() && self.pl.repeat == crate::Repeat::Off;
+        let theirs = if auto && self.radio_lists() { self.radio_tail().len() } else { 0 };
+        let own = (if shuffled { self.pl.round_left() } else { self.pl.rest().len() }).saturating_sub(theirs);
+        left.truncate(own);
         if let Some(c) = &self.pl.current {
             items.push(Item::Head("Now playing", None));
             items.push(Item::Row { t: c.clone(), play: Act::Panel(Panel::Queue), drop: None, grip: None });
@@ -1913,35 +1918,35 @@ impl App {
             items.push(Item::Head("Next in queue", Some(("Clear", Act::ClearUp))));
             items.extend(self.pl.up_next.iter().enumerate().map(|(i, t)| Item::Row { t: t.clone(), play: Act::PlayUp(i), drop: Some(Act::DropUp(i)), grip: Some((true, i)) }));
         }
-        let rest = if shuffled { 0 } else { self.pl.rest().len().min(50) };
         if !left.is_empty() {
             items.push(Item::Head("Next from the list | shuffled", Some(("Shuffle off", Act::Shuffle))));
             for t in &left {
                 let i = self.pl.queue.iter().position(|q| q.id == t.id).unwrap_or(0);
                 items.push(Item::Row { t: t.clone(), play: Act::PlayRest(i), drop: None, grip: None });
             }
-            if self.pl.round_left() > 50 {
-                items.push(Item::Note(format!("Then {} more: every song once", self.pl.round_left() - 50)));
+            if own > 50 {
+                items.push(Item::Note(format!("Then {} more: every song once", own - 50)));
             }
         }
-        // (Autoplay's own are listed under its head: radio.rs)
-        if self.pl.rest().iter().take(rest).any(|t| !self.radio_pick(&t.id)) {
+        if !shuffled && own > 0 {
             items.push(Item::Head("Next from the list", None));
             let at = self.pl.qi + 1;
-            items.extend(self.pl.rest().iter().take(50).enumerate().filter(|(_, t)| !self.radio_pick(&t.id)).map(|(k, t)| Item::Row { t: t.clone(), play: Act::PlayRest(at + k), drop: Some(Act::DropRest(at + k)), grip: Some((false, at + k)) }));
-            if self.experimental() && self.pl.rest().get(50).is_some_and(|t| !self.radio_pick(&t.id)) {
-                items.push(Item::Note(format!("Then {} more", self.pl.rest().len() - 50)));
+            items.extend(self.pl.rest().iter().take(own.min(50)).enumerate().map(|(k, t)| Item::Row { t: t.clone(), play: Act::PlayRest(at + k), drop: Some(Act::DropRest(at + k)), grip: Some((false, at + k)) }));
+            if self.experimental() && own > 50 {
+                items.push(Item::Note(format!("Then {} more", own - 50)));
             }
         }
-        if self.pl.current.is_some() && self.pl.repeat == crate::Repeat::Off {
+        let mut said = false;
+        if auto {
             let (head, switch, rows, note) = self.radio_queue();
+            said = !rows.is_empty() || note.is_some();
             items.push(Item::Head(head, Some(switch)));
             items.extend(rows.into_iter().map(|(t, play, drop)| Item::Row { t, play, drop, grip: None }));
             items.extend(note.map(|n| Item::Note(n.into())));
         }
         if self.pl.current.is_none() {
             items.push(Item::Note("Nothing playing yet. On any song, ⋯ › Add to queue.".into()));
-        } else if self.pl.up_next.is_empty() && rest == 0 && left.is_empty() && !(self.radio_on() && self.pl.repeat == crate::Repeat::Off) {
+        } else if self.pl.up_next.is_empty() && own == 0 && !said {
             items.push(Item::Note("Nothing up next. On any song, ⋯ › Add to queue.".into()));
         }
         items

@@ -117,7 +117,7 @@ object Phone {
     fun tell(added: String = "") = aside.execute {
         val bt = c.getSystemService(AudioManager::class.java)?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.lastOrNull { kind(it) == "bt" }?.productName?.toString().orEmpty()
         val auto = try { c.contentResolver.query(CAR, arrayOf("CarConnectionState"), null, null, null)?.use { it.moveToNext() && it.getInt(0) != 0 } ?: false } catch (e: Exception) { false }
-        val s = JSONObject().put("auto", auto).put("bt", bt).put("alone", Settings.canDrawOverlays(c)).put("notes", c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()).put("isle", Isle.way).put("vivo", Isle.vivo).put("added", added).toString()
+        val s = JSONObject().put("auto", auto).put("bt", bt).put("alone", Settings.canDrawOverlays(c)).put("notes", c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()).put("isle", Isle.way(c)).put("vivo", Isle.vivo).put("added", added).toString()
         if (s != said || added.isNotEmpty()) { said = s; Core.nativeSend("route", s) }
     }
 
@@ -214,7 +214,7 @@ class NowPlayingWidget : AppWidgetProvider() {
         }
 
         // (the cover small, its corners round)
-        private fun round(b: Bitmap): Bitmap {
+        fun round(b: Bitmap): Bitmap {
             val n = 192
             val out = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
             val k = n.toFloat() / minOf(b.width, b.height)

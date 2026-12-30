@@ -8,12 +8,13 @@
 //  · not heard lately; no artist of the last few songs (the latest the most), nor the same album again
 //  · songs they love that fit — liked ones, in the radios or by artists in them — one now and then, never two in a row
 //  · what they do: an artist skipped early moves down, one liked or played through moves up (kept on this device). A
-//    pick skipped early (Next) or taken out of the queue: the song after it picked again at once, away from it — that
-//    song, and less of its artist, for the rest of this listening
+//    pick skipped early (Next) or taken out of the queue: not that song again, and less of its artist, in what's still to
+//    be picked for the rest of this listening
 //  · no remix, live take or sped-up edit after an original
-// One song is queued at a time, as the one before it starts; the next few it would pick show in the queue, to play now
-// instead. A song's radio (⋯ › Start radio): that song, then songs like it without end, whether Autoplay's on or not —
-// till another list is played.
+// The seven it picked stay as they stand (30 Dec): one pressed plays now and the others still come, each song played moves
+// them up by one and one more is picked at their end — from the chosen song's radio while that has some, then from the
+// radio of the song playing. The first of them is in the queue, the rest wait (State.more). A song's radio (⋯ › Start
+// radio): that song, then songs like it without end, whether Autoplay's on or not — till another list is played.
 // Smooth mix (index.html: mixTick, mixPrepare, mixBegin, mixStep, mixAbort): 25 s before a found song's end, the next
 // one's stream is found and put in the engine's other player, silent. With FADE seconds left — or at once if the song's
 // gone quiet, or on a beat just before — the next starts and the two cross over, played by the engine itself frame by
@@ -28,6 +29,7 @@
 // timeline; till it's stopped or another song starts.
 // A song that can't be had (main.rs's song_failed): waited for and tried again by itself, or passed over (then_of) — the
 // music never ends at it while something else can play (28 Dec).
+use crate::library::{track_from, track_json};
 use crate::model::{Repeat, Track};
 use crate::ui::{fade, lbl, mmss, Th};
 use crate::{icons, net, search, uploads, App};
@@ -40,6 +42,7 @@ const MEM: &str = "netherflow.autoplay.mem";
 const MIX: &str = "netherflow.mix"; // ("Off", or nothing: on)
 const FADE: f64 = 8.;
 const AHEAD: f64 = 45.; // (the next readied this long before a song's end: found, opened and both scans in before the mix)
+const WAITING: usize = 7; // (Autoplay's songs to come, at the most)
 const SOON: f64 = 20.; // (…in YouTube's rest after a refusal: asked for as late as this, once — quiet)
 
 // (the page's own drawing for it, as the panels' icons are drawn: stroke 1.7)
@@ -65,10 +68,11 @@ pub enum Act {
     Auto(bool),
     /// A song's radio: it, then songs like it.
     Start(Track),
-    /// One of the next few Autoplay would pick (the queue shows them), pressed: it plays now.
+    /// One of Autoplay's songs waiting (the queue shows them), pressed: it plays now, the others still come.
     Spare(usize),
-    /// A pick of Autoplay's taken out of the queue (its place there): another is picked, away from it.
+    /// A pick of Autoplay's taken out — of the queue (its place there), or of those waiting: another's picked at the end.
     Drop(usize),
+    DropSpare(usize),
     /// Repeat a part, on the song playing (its Start and End still to set) — or stopped.
     Part(bool),
     /// Its bar's Start and End: where the song is now (End: the part then plays over and over).
@@ -81,11 +85,11 @@ pub enum Act {
 
 /// What its threads say back: sent as `self.tx.send(crate::Msg::Radio(..))` (then `ctx.request_repaint()`), taken in radio_msg.
 pub enum Msg {
-    /// A lookup's answer. n: which lookup; seed: the song's own upload ("": none known); seeds: the radios to rank
+    /// A lookup's answer. n: which lookup; of: the song it's for; seed: that one's own upload ("": none known); seeds: the radios to rank
     /// from, the song's own first; origin: the chosen song's; got: the radios that came (whose, its songs, the year
     /// of the song itself); spare: the artist's own songs, where the song's radio said nothing; why: YouTube couldn't be
     /// asked for some of it (uploads::REFUSED, or no_answer's — "": it was).
-    Fill { n: u64, seed: String, seeds: Vec<String>, origin: String, got: Vec<(String, Vec<Cand>, u32)>, spare: Vec<Cand>, why: String },
+    Fill { n: u64, of: String, seed: String, seeds: Vec<String>, origin: String, got: Vec<(String, Vec<Cand>, u32)>, spare: Vec<Cand>, why: String },
     /// Smooth mix: the next song's stream, found (n: which readying asked).
     Mixed { n: u64, r: Result<uploads::Ready, String> },
 }
@@ -121,11 +125,10 @@ pub struct Mem {
     pub taste: HashMap<String, f64>,
 }
 
-/// A song in the queue that Autoplay put there. seed: the radio it's from; own: its own radio's seed, once that's
-/// asked for (what it's turned down with, if it's skipped); fav: one of the listener's own.
+/// A song Autoplay picked. own: its own radio's seed, once that's asked for (what it's turned down with, if it's
+/// skipped); fav: one of the listener's own.
 #[derive(Clone, Default)]
 struct Pick {
-    seed: String,
     own: String,
     fav: bool,
 }
@@ -140,20 +143,24 @@ pub struct State {
     mem: Mem,
     /// The radios that came, by the upload they're of.
     got: HashMap<String, Vec<Cand>>,
-    /// The radios ranked from (the song playing's first); the song the listener chose, and its radio's seed.
+    /// The radios ranked from (the last song's asked for first); the song the listener chose, and its radio's seed. back:
+    /// that radio is asked for again, before any other's (after a restart).
     seeds: Vec<String>,
+    past: Vec<String>, // (the list before's: what a song goes on from that YouTube knows nothing like, nor its artist)
     origin: Option<Track>,
     origin_seed: String,
+    back: bool,
     /// Songs not to pick again, artists to pick less: for this listening.
     nope: HashSet<String>,
     cold: HashMap<String, f64>,
-    /// Autoplay's own in the queue (by their ids), and the next few it would pick.
+    /// Autoplay's own in the queue (by their ids), and those waiting to join it, in their order.
     items: HashMap<String, Pick>,
     more: Vec<(Track, Pick)>,
     /// A song's year, by its id: its radio says it (the catalogue's songs here don't carry one).
     years: HashMap<String, u32>,
-    /// The queue's songs when it was last looked at: a song that wasn't there is another list's.
+    /// The queue's songs when it was last looked at (a song that wasn't there is another list's), and which list it was.
     known: HashSet<String>,
+    list: u64,
     /// The song playing as this part last saw it start; where it was at the last frame, and how long it is.
     now: Option<Track>,
     at: (f64, f64),
@@ -544,7 +551,7 @@ fn look_up(t: &Track, seed: String, before: Vec<String>, origin: String, have: &
     };
     let origin = if origin.is_empty() { seed.clone() } else { origin };
     if seed.is_empty() && !why.is_empty() {
-        return Msg::Fill { n, seed, seeds: Vec::new(), origin, got: Vec::new(), spare: Vec::new(), why };
+        return Msg::Fill { n, of: t.id.clone(), seed, seeds: Vec::new(), origin, got: Vec::new(), spare: Vec::new(), why };
     }
     // (none, and nothing wrong — Audius's own, or not on YouTube —: on from the songs before it, or by its artist)
     let mut seeds = vec![seed.clone()];
@@ -582,15 +589,15 @@ fn look_up(t: &Track, seed: String, before: Vec<String>, origin: String, have: &
     } else {
         Vec::new()
     };
-    Msg::Fill { n, seed, seeds, origin, got, spare, why }
+    Msg::Fill { n, of: t.id.clone(), seed, seeds, origin, got, spare, why }
 }
 
 // ---------- the ranking ----------
 
-/// What the ranking looks at. played: the queue, to the song playing (the last of them); fam_w: what a song the
-/// listener loves is worth now — the most when none of the last two picks was one, nothing right after one.
+/// What the ranking looks at. played: the list as it plays, to the last song in it; fam_w: what a song the listener
+/// loves is worth now — the most when none of the last two picks was one, nothing right after one.
 pub struct Look<'a> {
-    pub played: &'a [Track],
+    pub played: &'a [&'a Track],
     pub up_next: &'a [Track],
     pub mem: &'a Mem,
     pub nope: &'a HashSet<String>,
@@ -603,11 +610,11 @@ pub struct Look<'a> {
 
 /// The radios' songs, best first (see the top of this file). rf: the song it carries on from; lists: its radio, then
 /// those of the songs before it; o: the radio of the song the listener chose, where that isn't the first of them.
-/// heard_to: how many of the songs heard lately are left out (all of them heard: only this listening's are).
+/// heard_to: how many of the songs heard lately are left out (0: only this listening's are).
 pub fn rank(l: &Look, rf: &Track, lists: &[Vec<Cand>], o: Option<&[Cand]>, heard_to: usize) -> Vec<Cand> {
     let Some((cur, before)) = lists.split_first() else { return Vec::new() };
     let key = |c: &Cand| search::song_key(&c.track());
-    let heard: HashSet<String> = l.mem.heard.iter().take(heard_to).cloned().chain(l.played.iter().map(search::song_key)).chain(l.up_next.iter().map(search::song_key)).chain(l.nope.iter().cloned()).collect();
+    let heard: HashSet<String> = l.mem.heard.iter().take(heard_to).cloned().chain(l.played.iter().map(|t| search::song_key(t))).chain(l.up_next.iter().map(search::song_key)).chain(l.nope.iter().cloned()).collect();
     let from = l.origin.unwrap_or(rf);
     let lang = match uploads::song_lang(from) {
         "" => uploads::song_lang(rf),
@@ -688,10 +695,16 @@ pub fn rank(l: &Look, rf: &Track, lists: &[Vec<Cand>], o: Option<&[Cand]>, heard
         })
         .collect();
     out.sort_by(|x, y| y.1.total_cmp(&x.1));
-    if out.is_empty() && heard_to > 0 {
-        return rank(l, rf, lists, o, 0);
-    }
     out.into_iter().map(|x| x.0).collect()
+}
+
+// which of the ranked songs comes next in the list, for a chance r: one of the best three that go there — by no artist of its
+// last three songs, and no loved one within two of another (last: their artists, whether they're loved); none does: the best
+fn next_fit(ranked: &[Cand], last: &[(Vec<String>, bool)], r: f64) -> usize {
+    let (near, loved) = (&last[last.len().saturating_sub(3)..], last.iter().rev().take(2).any(|x| x.1));
+    let fits = |c: &Cand| !(c.fav && loved) && !arts_of(&c.title, &c.artist).iter().any(|a| near.iter().any(|x| x.0.contains(a)));
+    let at: Vec<usize> = (0..ranked.len()).filter(|&i| fits(&ranked[i])).take(3).collect();
+    at.get(pick_at(at.len(), r)).copied().unwrap_or(0)
 }
 
 impl App {
@@ -719,27 +732,25 @@ impl App {
                     self.say(words);
                 }
             }
-            // (what it had queued after the song playing gives way to it)
+            // (right after the song playing: all the others still come, as they stand)
             Act::Spare(k) => {
                 if k < self.radio.more.len() {
                     let (t, p) = self.radio.more.remove(k);
-                    self.pl.queue.truncate(self.pl.qi + 1);
-                    self.radio.known.insert(t.id.clone());
-                    self.radio.items.insert(t.id.clone(), p);
-                    self.pl.queue.push(t);
-                    if let Some(t) = self.pl.play_at(self.pl.queue.len() - 1) {
+                    let i = self.queue_in(self.pl.qi + 1, t, p);
+                    if let Some(t) = self.pl.play_at(i) {
                         self.start(t, 0.);
                     }
                 }
             }
-            Act::Drop(i) => {
-                if i > self.pl.qi && i < self.pl.queue.len() && self.radio_pick(&self.pl.queue[i].id) {
-                    let t = self.pl.queue.remove(i);
-                    self.radio.items.remove(&t.id);
-                    self.turned_down(&t);
-                    self.taste(&t, -2.);
-                    self.fill();
-                }
+            Act::Drop(_) | Act::DropSpare(_) => {
+                let t = match a {
+                    Act::Drop(i) if i != self.pl.qi && self.pl.queue.get(i).is_some_and(|t| self.radio_pick(&t.id)) => self.queue_out(i),
+                    Act::DropSpare(k) if k < self.radio.more.len() => self.radio.more.remove(k).0,
+                    _ => return,
+                };
+                self.turned_down(&t);
+                self.taste(&t, -2.);
+                self.fill();
             }
             // (Repeat a part: index.html abOpen, abStop, and its bar's Start and End)
             Act::Part(on) => {
@@ -787,7 +798,7 @@ impl App {
 
     pub fn radio_msg(&mut self, m: Msg) {
         match m {
-            Msg::Fill { n, seed, seeds, origin, got, spare, why } => {
+            Msg::Fill { n, of, seed, seeds, origin, got, spare, why } => {
                 let year = got.iter().find(|g| g.0 == seed).map_or(0, |g| g.2);
                 for (id, list, _) in got {
                     if !list.is_empty() {
@@ -795,7 +806,7 @@ impl App {
                     }
                 }
                 if self.radio.pending != Some(n) {
-                    return; // (another song since, or asked again)
+                    return; // (another list since)
                 }
                 self.radio.pending = None;
                 // (past 100 songs' radios, ~20 KB each: only those in use kept — this answer's and the ones ranked from
@@ -815,16 +826,18 @@ impl App {
                     return self.carry_on(&why);
                 }
                 if year > 0 {
-                    self.radio.years.insert(t.id.clone(), year);
+                    self.radio.years.insert(of.clone(), year);
                 }
                 // (a pick's own radio: what it's turned down with, if it's skipped)
-                if let Some(p) = self.radio.items.get_mut(&t.id) {
+                if let Some(p) = self.radio.items.get_mut(&of) {
                     p.own = seed.clone();
                 }
-                if !none { // (a song and an artist YouTube has none of: on with the radio there was)
+                if !none {
                     (self.radio.seeds, self.radio.origin_seed) = (seeds, origin);
+                } else if self.radio.seeds.is_empty() {
+                    self.radio.seeds = self.radio.past.clone(); // (a song and an artist YouTube has none of: on with the radio there was)
                 }
-                if !self.pl.has_next() && (self.radio.on || self.station()) {
+                if self.carries() && !self.own_left() {
                     let (mut lists, o) = self.radios(true);
                     if lists[0].is_empty() {
                         lists[0] = spare;
@@ -833,11 +846,11 @@ impl App {
                         lists.swap(0, i);
                     }
                     if lists.iter().all(|l| l.is_empty()) {
-                        if !quiet {
+                        if !quiet && !self.pl.has_next() {
                             self.offline_pick(&t); // (no answer from YouTube Music: what's saved)
                         }
                     } else {
-                        self.queue_pick(&t, &lists, o.as_deref(), &seed);
+                        self.top_up(&lists, o.as_deref(), true);
                     }
                 }
                 self.carry_on(&why);
@@ -923,31 +936,39 @@ impl App {
         }
         // (another list played: what Autoplay had put in the last one is no longer its, and a radio is over)
         let starting = std::mem::take(&mut self.radio.starting);
-        let new = self.pl.queue.iter().any(|q| !self.radio.known.contains(&q.id));
+        let new = std::mem::replace(&mut self.radio.list, self.pl.lists) != self.pl.lists || self.pl.queue.iter().any(|q| !self.radio.known.contains(&q.id)); // (or songs added to it: an import's — bridge.rs)
         if new {
             self.radio.items.clear();
+            self.radio.more.clear();
             if !starting {
                 self.radio.station = None;
             }
         }
-        // ponytail: told by a song the queue didn't have; another list of only songs it had (the same playlist played
-        // again) keeps Autoplay's marks on them — the queue telling its lists apart when that shows
         if new || self.radio.known.len() != self.pl.queue.len() {
             self.radio.known = self.pl.queue.iter().map(|q| q.id.clone()).collect(); // (the same list: as it is)
         }
         self.radio.items.retain(|id, _| self.radio.known.contains(id));
-        if !self.radio.items.contains_key(&t.id) {
+        self.radio.more.retain(|(m, _)| m.id != t.id);
+        // (the song its picks follow: the listener's last before them — one added by hand or gone back to since changes none, nor
+        // does a file or an episode added by hand while they're looked for)
+        if self.radio.items.is_empty() && self.radio.more.is_empty() && !(self.pl.from_up_next && !(t.src.is_empty() && t.ep.is_empty())) {
             self.radio.origin = Some(t.clone());
+            let was = std::mem::take(&mut self.radio.seeds);
+            if !was.is_empty() {
+                self.radio.past = was;
+            }
+            self.radio.origin_seed.clear();
+            (self.radio.pending, self.radio.back) = (None, false);
         }
         let k = search::song_key(t);
-        self.radio.more.clear(); // (what it would pick after the last song: picked again for this one, if it's the last)
         self.radio.mem.heard.retain(|x| *x != k);
         self.radio.mem.heard.insert(0, k);
         self.keep_mem();
         (self.radio.now, self.radio.at) = (Some(t.clone()), (0., 0.));
         self.radio.dud.clear();
-        (self.radio.pending, self.radio.go, self.radio.look, self.radio.was) = (None, None, None, None);
-        (self.radio.want, self.radio.waits) = (true, t.yt.is_empty() && self.saved_file(t).is_none());
+        (self.radio.go, self.radio.look, self.radio.was) = (None, None, None);
+        (self.radio.want, self.radio.waits) = (true, t.src.is_empty() && t.yt.is_empty() && self.saved_file(t).is_none());
+        self.advance();
     }
 
     /// Every frame, after what the engine and the threads had to say: where the song is (what a skip or its end says
@@ -1041,8 +1062,7 @@ impl App {
         }
     }
 
-    /// Next pressed on a pick of Autoplay's, early on: turned down — and the song it queued after it, from that pick's
-    /// radio, picked again from the others' before it plays (as they came: no waiting).
+    /// Next pressed on a pick of Autoplay's, early on: turned down, for what's still to be picked — the list goes on as it stands.
     pub fn radio_skipped(&mut self) {
         let Some(t) = self.pl.current.clone() else { return };
         let Some(p) = self.radio.items.get(&t.id).cloned() else { return };
@@ -1053,20 +1073,6 @@ impl App {
         self.turned_down(&t);
         let own = if p.own.is_empty() { t.yt.clone() } else { p.own };
         self.radio.seeds.retain(|s| *s != own);
-        let (qi, n) = (self.pl.qi, self.pl.queue.len());
-        if !self.pl.up_next.is_empty() || self.pl.shuffling() || qi + 2 != n || self.radio.items.get(&self.pl.queue[qi + 1].id).is_none_or(|x| x.seed != own) {
-            return;
-        }
-        let (lists, o) = self.radios(false);
-        if lists.is_empty() {
-            return;
-        }
-        let Some(next) = self.pl.queue.pop() else { return };
-        let rf = if qi > 0 { self.pl.queue[qi - 1].clone() } else { self.radio.origin.clone().unwrap_or(t) };
-        let seed = self.radio.seeds.first().cloned().unwrap_or_else(|| self.radio.origin_seed.clone());
-        if !self.queue_pick(&rf, &lists, o.as_deref(), &seed) {
-            self.pl.queue.push(next);
-        }
     }
 
     /// The list's end, or Next pressed on its last song: the one Autoplay looked up as this one started; if that came to
@@ -1122,10 +1128,13 @@ impl App {
         }
     }
 
-    // whether Autoplay goes on after the song playing (a file's tags may name nothing a catalogue knows; an episode or a
-    // station: no songs like it are looked for, none follows it — as in the page)
+    // whether Autoplay goes on after the song playing (a file's tags may name nothing a catalogue knows: no list begins with
+    // one, but in a list that's there it's a song like the others; an episode or a station: no songs like it are looked for,
+    // none follows it — as in the page. One of those added by hand: as after the list's song it stands after)
     pub fn carries(&self) -> bool {
-        self.pl.current.as_ref().is_some_and(|t| t.src.is_empty() && t.ep.is_empty()) && (self.radio.on || self.station()) && self.pl.repeat == Repeat::Off
+        let r = &self.radio;
+        let goes = |t: &Track| t.ep.is_empty() && (t.src.is_empty() || !r.items.is_empty() || !r.more.is_empty());
+        (self.pl.current.as_ref().is_some_and(goes) || self.pl.listed().is_some_and(goes)) && self.radio_lists()
     }
 
     /// The song playing can't be had just now (main.rs: song_failed): what's done about it (then_of), its wait begun here —
@@ -1195,27 +1204,106 @@ impl App {
         self.radio.items.contains_key(id)
     }
 
-    pub fn radio_on(&self) -> bool {
-        self.radio.on
+    /// Whether the queue's Autoplay part lists its songs (radio_queue): it's on, or a song's radio is, and nothing repeats.
+    pub fn radio_lists(&self) -> bool {
+        (self.radio.on || self.station()) && self.pl.repeat == Repeat::Off
     }
 
-    /// The queue panel's Autoplay part, as the page lists it: its head and the switch beside it; the songs it has put
-    /// in the queue (a press plays one; ✕ takes it out, and another is picked, away from it) and the next few it would
-    /// pick (a press plays one now); or a line saying what it will do.
+    /// The queue panel's Autoplay part, as the page lists it: its head and the switch beside it; its songs to come, in the
+    /// order they play (a press plays one now, ✕ takes it out: the others stay); or a line saying what it will do.
     #[allow(clippy::type_complexity)]
     pub fn radio_queue(&self) -> (&'static str, (&'static str, crate::Act), Vec<(Track, crate::Act, Option<crate::Act>)>, Option<&'static str>) {
-        let on = self.radio.on;
-        let (rest, at) = (if self.pl.shuffling() { &[][..] } else { self.pl.rest() }, self.pl.qi + 1);
+        let on = self.radio.on || self.station();
         let mut rows = Vec::new();
         if on {
-            rows.extend(rest.iter().take(50).enumerate().filter(|(_, t)| self.radio_pick(&t.id)).map(|(k, t)| (t.clone(), crate::Act::PlayRest(at + k), Some(crate::Act::Radio(Act::Drop(at + k))))));
-            rows.extend(self.radio.more.iter().enumerate().map(|(k, (t, _))| (t.clone(), crate::Act::Radio(Act::Spare(k)), None)));
+            rows.extend(self.radio_tail().into_iter().map(|i| (self.pl.queue[i].clone(), crate::Act::PlayRest(i), Some(crate::Act::Radio(Act::Drop(i))))));
+            rows.extend(self.radio.more.iter().enumerate().map(|(k, (t, _))| (t.clone(), crate::Act::Radio(Act::Spare(k)), Some(crate::Act::Radio(Act::DropSpare(k))))));
         }
-        let mine = rest.iter().take(50).any(|t| !self.radio_pick(&t.id)) || !self.pl.up_next.is_empty();
+        let mine = self.own_left() || !self.pl.up_next.is_empty();
         let note = (on && rows.is_empty()).then_some(if self.tg_guest() {
             "What plays next comes from the session's host."
         } else if mine { "When the list ends, songs like the last one carry on." } else { "Finding songs like this one…" });
         (if on { "Autoplay | songs like this" } else { "Autoplay is off" }, (if on { "Turn off" } else { "Turn on" }, crate::Act::Radio(Act::Auto(!on))), rows, note)
+    }
+
+    /// Autoplay's songs in the queue that its part lists, by their places: those after the last of the listener's own (one
+    /// before that stands among theirs, in the order they play).
+    pub fn radio_tail(&self) -> Vec<usize> {
+        self.pl.last_to_come(|id| self.radio_pick(id))
+    }
+
+    /// Autoplay's songs waiting to join the queue, as its panel lists them (none while a list or a song repeats).
+    pub fn radio_ahead(&self) -> impl Iterator<Item = &Track> {
+        self.radio.more.iter().map(|m| &m.0).filter(|_| self.pl.repeat == Repeat::Off)
+    }
+
+    /// Autoplay's list as it's kept with the last song (newest.rs), so it's the same after a restart: which of the queue's
+    /// songs are its own, those waiting, the song they follow and that one's upload, and whose radio is on. Null: it has none.
+    pub fn radio_keep(&self) -> Value {
+        let r = &self.radio;
+        if r.items.is_empty() && r.more.is_empty() && r.station.is_none() {
+            return Value::Null;
+        }
+        json!({ "i": r.items.keys().collect::<Vec<_>>(), "m": r.more.iter().map(|m| track_json(&m.0)).collect::<Vec<_>>(), "o": r.origin.as_ref().map(track_json), "s": r.origin_seed, "r": r.station })
+    }
+
+    /// … taken up again as the app starts, the queue back already.
+    pub fn radio_back(&mut self, v: &Value) {
+        let known: HashSet<String> = self.pl.queue.iter().map(|q| q.id.clone()).collect();
+        let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+        let r = &mut self.radio;
+        r.items = list("i").iter().filter_map(|x| x.as_str().filter(|x| known.contains(*x)).map(|x| (x.to_string(), Pick::default()))).collect();
+        r.more = list("m").iter().filter_map(track_from).filter(|t| !known.contains(&t.id)).take(WAITING).map(|t| (t, Pick::default())).collect();
+        r.station = v["r"].as_str().map(String::from);
+        if r.items.is_empty() && r.more.is_empty() && r.station.is_none() {
+            return;
+        }
+        (r.known, r.list) = (known, self.pl.lists);
+        (r.origin, r.origin_seed) = (track_from(&v["o"]), v["s"].as_str().unwrap_or("").to_string());
+        r.back = r.origin.is_some() && !r.origin_seed.is_empty();
+        r.seeds = Some(r.origin_seed.clone()).filter(|_| r.back).into_iter().collect();
+    }
+
+    /// A song of the queue pressed: its place now — one of Autoplay's from further down is moved up to it, so those before it still come.
+    pub fn radio_up(&mut self, i: usize) -> usize {
+        let to = self.pl.qi + 1;
+        if i <= to || self.pl.queue.get(i).is_none_or(|t| !self.radio_pick(&t.id)) {
+            return i;
+        }
+        let t = self.pl.queue.remove(i);
+        self.pl.queue.insert(to, t);
+        to
+    }
+
+    /// A song added by hand: one Autoplay had waiting too comes once, there.
+    pub fn radio_added(&mut self) {
+        let by: HashSet<String> = self.pl.up_next.iter().map(search::song_key).collect();
+        let n = self.radio.more.len();
+        self.radio.more.retain(|m| !by.contains(&search::song_key(&m.0)));
+        let i = self.pl.to_come().map(|i| (i, &self.pl.queue[i])).find(|(_, t)| self.radio_pick(&t.id) && by.contains(&search::song_key(t))).map(|x| x.0);
+        if let Some(i) = i {
+            self.queue_out(i);
+        }
+        if i.is_some() || n != self.radio.more.len() {
+            self.fill();
+        }
+    }
+
+    /// What follows the song playing may be up to Autoplay now (Repeat off again, the list's last songs taken out): its next looked for.
+    pub fn radio_look(&mut self) {
+        self.radio.want = true;
+    }
+
+    /// Shuffle on or off (its button, a word said): what's played of Autoplay's list stays played.
+    pub fn radio_shuffle(&mut self, on: bool) {
+        if on == self.pl.shuffle {
+            return; // (a word said: as it is already)
+        }
+        if self.radio.items.is_empty() {
+            self.pl.set_shuffle(on);
+        } else {
+            self.pl.shuffle_onward(on);
+        }
     }
 
     /// A Settings row of this part's (settings.rs, ROWS): its choice in force. None: not one of its rows, or not
@@ -1246,7 +1334,7 @@ impl App {
 
     /// The tests' --do names of this part's (`name:arg`): the press each stands for. None: not one of them.
     /// radio: the radio of the song playing (radio:n — of the search's nth song); autoplay: the queue's switch;
-    /// spare:n: the nth of the next few it would pick; droppick: its pick after the song playing taken out; part:
+    /// spare:n: the nth of its songs waiting; droppick: its pick after the song playing taken out, dropspare:n: one of those waiting; part:
     /// Repeat a part on (or off), partstart and partend its bar's Start and End.
     pub fn radio_named(&self, name: &str, arg: &str) -> Option<Act> {
         let n = arg.parse::<usize>().unwrap_or(0);
@@ -1256,6 +1344,7 @@ impl App {
             "autoplay" => Act::Auto(!self.radio.on),
             "spare" => Act::Spare(n),
             "droppick" => Act::Drop(self.pl.qi + 1),
+            "dropspare" => Act::DropSpare(n),
             "part" => Act::Part(self.radio.ab.is_none()),
             "partstart" => Act::PartStart,
             "partend" => Act::PartEnd,
@@ -1272,6 +1361,7 @@ impl App {
         if self.panel == Some(crate::Panel::Queue) && self.pl.current.is_some() && self.pl.repeat == Repeat::Off {
             let (head, switch, rows, note) = self.radio_queue();
             out.push(format!("   queue {head} | {} | rows {} | first {} | note {}", switch.0, rows.len(), rows.first().map_or("-", |r| r.0.title.as_str()), note.unwrap_or("-")));
+            out.push(format!("   queue list {}", rows.iter().map(|r| r.0.title.as_str()).collect::<Vec<_>>().join(" / ")));
         }
         if let Some((_, a, b)) = &self.radio.ab {
             let at = |x: &Option<f64>| x.map_or("-".into(), |x| format!("{x:.1}"));
@@ -1372,12 +1462,11 @@ impl App {
         if on {
             return self.fill();
         }
-        // (off: what it had put after the song playing goes with it, and a radio is over)
-        let (qi, items, mut i) = (self.pl.qi, &self.radio.items, 0);
-        self.pl.queue.retain(|t| {
-            i += 1;
-            i - 1 <= qi || !items.contains_key(&t.id)
-        });
+        // (off: what it had to come goes with it, and a radio is over)
+        let out: Vec<usize> = self.pl.to_come().filter(|&i| self.radio_pick(&self.pl.queue[i].id)).collect();
+        for i in out.into_iter().rev() {
+            self.queue_out(i);
+        }
         self.radio.more.clear();
         self.radio.station = None;
         self.fill(); // (its next not waited for any more)
@@ -1432,14 +1521,62 @@ impl App {
         self.radio.ab.as_ref().is_some_and(|ab| ab.2.is_some())
     }
 
-    // The song playing is the last of the list (and nothing's added by hand): the next one looked for. A song the
-    // listener chose: the radios begun again from it (and the two played before it, where their uploads are known:
-    // no lookups for them).
+    // whether songs of the listener's own list are still to come (Autoplay's begin after them)
+    fn own_left(&self) -> bool {
+        self.pl.to_come().any(|i| !self.radio_pick(&self.pl.queue[i].id))
+    }
+
+    // one of Autoplay's own put in the queue, at its place there (told); or taken out
+    fn queue_in(&mut self, i: usize, t: Track, p: Pick) -> usize {
+        let i = i.min(self.pl.queue.len());
+        self.radio.known.insert(t.id.clone());
+        self.radio.items.insert(t.id.clone(), p);
+        self.pl.queue.insert(i, t);
+        i
+    }
+
+    fn queue_out(&mut self, i: usize) -> Track {
+        if i < self.pl.qi {
+            self.pl.qi -= 1;
+        }
+        let t = self.pl.queue.remove(i);
+        self.radio.items.remove(&t.id);
+        t
+    }
+
+    // Nothing of the list follows the song playing: the first of Autoplay's songs waiting joins the queue, the others stay as
+    // they stand
+    fn advance(&mut self) {
+        if self.radio_lists() && !self.tg_guest() && self.pl.to_come().next().is_none() {
+            self.step_in(self.pl.queue.len());
+        }
+    }
+
+    // the first of Autoplay's songs waiting that can play now, put in the queue there (no connection, or the terms not agreed to
+    // yet: one saved here; a song file: not for a TV)
+    fn step_in(&mut self, i: usize) -> Option<usize> {
+        let (here, tv) = (net::offline() || !self.about_agreed(), self.casting());
+        let k = self.radio.more.iter().position(|(t, _)| if t.src.is_empty() { !here || self.saved.has(&t.id) } else { !tv })?;
+        let (t, p) = self.radio.more.remove(k);
+        Some(self.queue_in(i, t, p))
+    }
+
+    /// No connection, one of Autoplay's songs playing, and nothing to come in the queue is saved here: the first of those
+    /// waiting that is, or one picked from what's saved, right after it — its place (main.rs: offline_wait, offline_skip).
+    pub fn radio_saved(&mut self) -> Option<usize> {
+        let t = self.pl.current.clone().filter(|t| self.radio_pick(&t.id) && self.carries() && !self.tg_guest())?;
+        self.step_in(self.pl.qi + 1).or_else(|| self.offline_pick(&t))
+    }
+
+    // Once nothing of the listener's own list is to come: Autoplay's songs, topped up at their end — from the radios that are
+    // here; those run low, the song playing's own is asked for. A song the listener chose: the radios begun from it (and
+    // the two played before it, where their uploads are known: no lookups for them).
     fn fill(&mut self) {
         (self.radio.want, self.radio.look) = (false, None);
-        // ponytail: a song file starts no Autoplay (carries); looked up by its names when someone asks for it
-        let t = self.pl.current.clone().filter(|_| self.carries());
-        let Some(t) = t.filter(|_| !self.pl.has_next()) else { return self.carry_on("") };
+        self.advance();
+        // ponytail: a song file begins no list (carries); looked up by its names when someone asks for it
+        let t = self.pl.current.clone().filter(|_| self.carries() && !self.own_left());
+        let Some(t) = t else { return self.carry_on("") };
         // (nobody's asked for it before the terms are agreed to, nor for a guest in Listen together, whose next is the host's:
         // looked for as that's over)
         if !self.about_agreed() || self.tg_guest() {
@@ -1447,14 +1584,32 @@ impl App {
             return;
         }
         if net::offline() {
-            self.offline_pick(&t); // (no connection: from what's saved — and the song's end, waiting on this, moves on)
+            if !self.pl.has_next() {
+                self.offline_pick(&t); // (no connection: from what's saved — and the song's end, waiting on this, moves on)
+            }
             return self.carry_on("network: offline");
         }
-        let item = self.radio.items.contains_key(&t.id);
-        let seed = if t.yt.is_empty() { self.fs.as_ref().or_else(|| self.cast_ready()).map_or(String::new(), |f| f.vid.clone()) } else { t.yt.clone() }; // (a TV's: cast.rs has it)
-        let (qi, len) = (self.pl.qi.min(self.pl.queue.len()), self.pl.queue.len());
-        let before: Vec<String> = if item { self.radio.seeds.clone() } else { self.pl.queue[qi.saturating_sub(2).min(len)..qi].iter().rev().map(|q| q.yt.clone()).filter(|y| !y.is_empty()).collect() };
-        let origin = if item { self.radio.origin_seed.clone() } else { String::new() };
+        let (lists, o) = self.radios(false);
+        if self.top_up(&lists, o.as_deref(), false) || self.radio.go.is_some() && self.pl.has_next() {
+            return self.carry_on("");
+        }
+        if self.radio.pending.is_some() {
+            return; // (asked for already, by the song before: topped up as that comes)
+        }
+        // (after a restart: the radio of the song they follow, alone — the list goes on as it did; an own file plays, or an
+        // episode added by hand: that one too, its own names asked of nobody)
+        let (back, file) = (std::mem::take(&mut self.radio.back), !(t.src.is_empty() && t.ep.is_empty()));
+        let (t, seed, before) = match self.radio.origin.clone().filter(|o| back || file && o.src.is_empty()) {
+            Some(o) => (o, self.radio.origin_seed.clone(), Vec::new()),
+            None if file => return self.carry_on(""),
+            None => {
+                let seed = if t.yt.is_empty() { self.fs.as_ref().or_else(|| self.cast_ready()).map_or(String::new(), |f| f.vid.clone()) } else { t.yt.clone() }; // (a TV's: cast.rs has it)
+                let (qi, len) = (self.pl.qi.min(self.pl.queue.len()), self.pl.queue.len());
+                let before = if self.radio.origin_seed.is_empty() { self.pl.queue[qi.saturating_sub(2).min(len)..qi].iter().rev().map(|q| q.yt.clone()).filter(|y| !y.is_empty()).collect() } else { self.radio.seeds.clone() };
+                (t, seed, before)
+            }
+        };
+        let origin = self.radio.origin_seed.clone();
         let have: HashSet<String> = self.radio.got.keys().cloned().collect();
         let known = self.uploads.get(&t.id).cloned().unwrap_or_default();
         self.radio.n += 1;
@@ -1482,75 +1637,86 @@ impl App {
         (got.into_iter().map(|x| x.1).collect(), o)
     }
 
-    fn look(&self) -> Look<'_> {
-        let (pl, r) = (&self.pl, &self.radio);
-        // (the last two picks: was one of them a song they love?)
-        let run: Vec<bool> = pl.queue.iter().take(pl.qi + 2).filter_map(|q| r.items.get(&q.id)).map(|p| p.fav).collect();
-        let fam_w = match run.as_slice() {
-            [.., true] => 0.,
-            [.., true, _] => 0.5,
-            _ => 1.,
-        };
-        Look { played: &pl.queue[..(pl.qi + 1).min(pl.queue.len())], up_next: &pl.up_next, mem: &r.mem, nope: &r.nope, cold: &r.cold, origin: r.origin.as_ref(), years: &r.years, liked: &self.lib.liked, fam_w }
-    }
-
     // a radio's song as one of the queue's, marked Autoplay's own
-    fn as_pick(&mut self, c: &Cand, seed: &str) -> (Track, Pick) {
+    fn as_pick(&mut self, c: &Cand) -> (Track, Pick) {
         let t = c.track();
         if c.year > 0 {
             self.radio.years.insert(t.id.clone(), c.year);
         }
-        (t, Pick { seed: seed.into(), own: String::new(), fav: c.fav })
+        (t, Pick { own: String::new(), fav: c.fav })
     }
 
-    // the next song queued from these radios — one of the best few, at random — and the few after it kept, to show
-    // in the queue (false: they have nothing left to give)
-    fn queue_pick(&mut self, rf: &Track, lists: &[Vec<Cand>], o: Option<&[Cand]>, seed: &str) -> bool {
-        let mut ranked = rank(&self.look(), rf, lists, o, 80);
-        ranked.retain(|c| !self.pl.queue.iter().any(|q| q.id == c.track().id)); // (a song is in the list once)
-        if ranked.is_empty() {
-            return false;
+    // Autoplay's list topped up from these radios, at its end alone, till WAITING are to come: one of the best few each time,
+    // at random, spread out (next_fit) — `last`: there's no other radio to ask, so songs heard lately too, if none would be to
+    // come. False: they ran out before that.
+    fn top_up(&mut self, lists: &[Vec<Cand>], o: Option<&[Cand]>, last: bool) -> bool {
+        let ahead: Vec<usize> = self.pl.to_come().collect();
+        let room = WAITING.saturating_sub(ahead.len() + self.radio.more.len());
+        let Some(cur) = self.pl.current.as_ref().filter(|_| room > 0) else { return true };
+        let (pl, r) = (&self.pl, &self.radio);
+        // (the list as it plays: what has been, the song playing, what's to come)
+        let to: HashSet<usize> = ahead.iter().copied().collect();
+        let been = pl.queue.iter().enumerate().filter(|(i, t)| !to.contains(i) && t.id != cur.id).map(|x| x.1);
+        let list: Vec<&Track> = been.chain([cur]).chain(ahead.iter().map(|&i| &pl.queue[i])).chain(r.more.iter().map(|m| &m.0)).collect();
+        // (the last two picks: was one of them a song they love?)
+        let loved = |t: &Track| r.items.get(&t.id).or_else(|| r.more.iter().find(|m| m.0.id == t.id).map(|m| &m.1)).map(|p| p.fav);
+        let fam_w = match list.iter().rev().filter_map(|t| loved(t)).take(2).collect::<Vec<_>>().as_slice() {
+            [true, ..] => 0.,
+            [_, true] => 0.5,
+            _ => 1.,
+        };
+        let look = Look { played: &list, up_next: &pl.up_next, mem: &r.mem, nope: &r.nope, cold: &r.cold, origin: r.origin.as_ref(), years: &r.years, liked: &self.lib.liked, fam_w };
+        let rf = list.last().copied().unwrap_or(cur);
+        let mut ranked = rank(&look, rf, lists, o, 80);
+        if ranked.is_empty() && last && ahead.is_empty() && r.more.is_empty() {
+            ranked = rank(&look, rf, lists, o, 0); // (all of them heard lately)
         }
-        let pick = ranked.remove(pick_at(ranked.len(), chance()));
-        let (t, p) = self.as_pick(&pick, seed);
-        self.radio.known.insert(t.id.clone());
-        self.radio.items.insert(t.id.clone(), p);
-        self.pl.queue.push(t);
-        self.radio.more = ranked.iter().take(6).map(|c| self.as_pick(c, seed)).collect();
-        self.radio.said = format!("radio from {} | added {}", rf.title, 1 + self.radio.more.len());
-        true
+        let mut had: HashSet<String> = HashSet::new();
+        ranked.retain(|c| {
+            let t = c.track();
+            had.insert(search::song_key(&t)) && !list.iter().any(|q| q.id == t.id) // (a song is in the list once)
+        });
+        let mut tail: Vec<(Vec<String>, bool)> = list.iter().rev().take(3).rev().map(|t| (arts_of(&t.title, &t.artist), loved(t) == Some(true))).collect();
+        let mut new = Vec::new();
+        while new.len() < room && !ranked.is_empty() {
+            let c = ranked.remove(next_fit(&ranked, &tail, chance()));
+            tail.push((arts_of(&c.title, &c.artist), c.fav));
+            new.push(c);
+        }
+        if !new.is_empty() {
+            self.radio.said = format!("radio from {} | added {}", r.origin.as_ref().unwrap_or(cur).title, new.len());
+        }
+        for c in &new {
+            let p = self.as_pick(c);
+            self.radio.more.push(p);
+        }
+        self.advance();
+        new.len() == room
     }
 
     // No connection (a tunnel, a road trip's end): the next song from what's saved on this device — the song
-    // playing's artist and language first, then the listener's taste; nothing heard lately, nothing in the list already
-    fn offline_pick(&mut self, t: &Track) {
+    // playing's artist and language first, then the listener's taste; nothing heard lately, nothing in the list already, no
+    // episode. Right after it; its place
+    fn offline_pick(&mut self, t: &Track) -> Option<usize> {
         let heard: HashSet<String> = self.radio.mem.heard.iter().take(80).cloned().chain(self.pl.queue.iter().map(search::song_key)).collect();
         let (lang, a) = (uploads::song_lang(t), art_key(&t.artist));
         let score = |s: &Track| {
             let (sa, sl) = (art_key(&s.artist), uploads::song_lang(s));
             (if sa == a { 3. } else { 0. }) + (if !lang.is_empty() && same_lang(if sl.is_empty() { lang } else { sl }, lang) { 2. } else { 0. }) + self.radio.mem.taste.get(&sa).copied().unwrap_or(0.) + chance() * 2.
         };
-        let pool = self.saved_list().into_iter().filter(|s| !s.title.is_empty() && !heard.contains(&search::song_key(s)) && !self.pl.queue.iter().any(|q| q.id == s.id));
-        let Some((_, pick)) = pool.map(|s| (score(&s), s)).max_by(|x, y| x.0.total_cmp(&y.0)) else { return };
+        let pool = self.saved_list().into_iter().filter(|s| !s.title.is_empty() && s.ep.is_empty() && !heard.contains(&search::song_key(s)) && !self.pl.queue.iter().any(|q| q.id == s.id));
+        let (_, pick) = pool.map(|s| (score(&s), s)).max_by(|x, y| x.0.total_cmp(&y.0))?;
         self.radio.said = format!("radio from {} | added 1 | saved on this device", t.title);
-        self.radio.known.insert(pick.id.clone());
-        self.radio.items.insert(pick.id.clone(), Pick::default());
-        self.pl.queue.push(pick);
+        let k = search::song_key(&pick);
+        self.radio.more.retain(|m| search::song_key(&m.0) != k); // (one waiting too: it comes once)
+        Some(self.queue_in(self.pl.qi + 1, pick, Pick::default()))
     }
 
-    // What a look for its next came to, that one waited for (go): it starts — or one of the next few the queue showed. None,
+    // What a look for its next came to, that one waited for (go): it starts. None,
     // as YouTube couldn't be asked (`why`): looked for again — each minute as this one plays on; once it's over, at a
     // song's own waits (then_of), said so, for an hour
     fn carry_on(&mut self, why: &str) {
         let go = self.radio.go.take().filter(|g| *g == self.playing); // (paused since, or set going again: none starts)
-        if go.is_some() && !self.pl.has_next() {
-            if let Some(k) = self.radio.more.iter().position(|(s, _)| !self.pl.queue.iter().any(|q| q.id == s.id)) {
-                let (t, p) = self.radio.more.remove(k);
-                self.radio.known.insert(t.id.clone());
-                self.radio.items.insert(t.id.clone(), p);
-                self.pl.queue.push(t);
-            }
-        }
         if self.pl.has_next() {
             if go.is_some() {
                 self.next(false);
@@ -1643,11 +1809,14 @@ impl App {
         // (a guest in Listen together: what comes next is the host's — its own pick was mixed in at each song's end, and its
         // hand-over skipped the host's next song for everyone: 28 Dec)
         let guest = self.tg_guest();
+        // (the next one heard already, and another is to play now — Shuffle, Play next or Repeat one pressed, its row dropped —:
+        // this song plays to its end, the new next after it. It was cut off at the hand-over, the other loaded only then: 30 Dec)
+        let changed = self.mix_out() && (self.pl.repeat == Repeat::One || self.next_up().map(|n| n.id) != self.mix_next().map(|n| n.id.clone()));
         let m = &mut self.radio.mix;
         // (a seek: the song's place jumped — back, or on further than the time since)
         let sought = m.last.is_some_and(|(p, at)| t < p - 0.5 || t > p + (self.t - at) + 1.5);
         m.last = Some((t, self.t));
-        if !m.of.is_empty() && (sought || guest || !self.playing || (m.ready.is_some() && self.eng.other_failed)) {
+        if !m.of.is_empty() && (sought || guest || changed || !self.playing || (m.ready.is_some() && self.eng.other_failed)) {
             // (paused, or the next not opening, the song going out shown ahead of its sound — mix_shown: its sound moved
             // there, so the timeline stays where it was, never back)
             let out = !sought && m.on && !m.swapped;
@@ -1655,7 +1824,7 @@ impl App {
             if let Some(n) = self.radio.mix.next.as_ref().filter(|_| self.radio.mix.ready.is_some() && self.eng.other_failed) {
                 self.radio.dud = n.id.clone();
             }
-            self.mix_drop(if self.playing && !sought { "dropped: the next wouldn't open" } else { "dropped: paused or moved" });
+            self.mix_drop(if sought || !self.playing { "dropped: paused or moved" } else if changed { "dropped: the queue changed" } else { "dropped: the next wouldn't open" });
             if let Some(s) = s {
                 self.eng.seek(0, s.min((d - 0.05).max(0.)));
             }
@@ -2089,8 +2258,8 @@ mod tests {
         list.insert(1, Cand { title: "Song 40 (Remix)".into(), ..c(40) });
         let mem = Mem { heard: vec![key(3)], ..Default::default() };
         let (nope, cold, years) = (HashSet::from([key(4)]), HashMap::new(), HashMap::new());
-        let (played, up) = ([c(5).track(), me.clone()], [c(6).track()]);
-        let look = Look { played: &played, up_next: &up, mem: &mem, nope: &nope, cold: &cold, origin: Some(&me), years: &years, liked: &[], fam_w: 1. };
+        let (before, up) = (c(5).track(), [c(6).track()]);
+        let look = Look { played: &[&before, &me], up_next: &up, mem: &mem, nope: &nope, cold: &cold, origin: Some(&me), years: &years, liked: &[], fam_w: 1. };
         let got = rank(&look, &me, &[list.clone()], None, 80);
         let ids: Vec<String> = got.iter().map(|x| x.id.clone()).collect();
         // not: itself (0), heard lately (3), turned down (4), played before it (5), added by hand (6), 45 s, 15 min
@@ -2122,9 +2291,29 @@ mod tests {
         let got = rank(&Look { liked: &liked, fam_w: 0., ..look }, &me, &[list.clone()], None, 80);
         assert!(got[0].id == c(1).id && !got.iter().any(|x| x.lib.is_some()));
         // all of it heard lately: still something — but never what this listening has played
-        let mem = Mem { heard: (0..50).map(key).collect(), ..Default::default() };
-        let got = rank(&Look { mem: &mem, ..look }, &me, &[list], None, 80);
+        let mem = Mem { heard: list.iter().map(|c| search::song_key(&c.track())).collect(), ..Default::default() };
+        assert!(rank(&Look { mem: &mem, ..look }, &me, &[list.clone()], None, 80).is_empty());
+        let got = rank(&Look { mem: &mem, ..look }, &me, &[list], None, 0);
         assert!(!got.is_empty() && got.iter().all(|x| ![c(0).id, c(4).id, c(5).id, c(6).id].contains(&x.id)));
+    }
+
+    #[test]
+    fn a_list_of_picks_is_spread_out() {
+        // ranked with one artist's five songs first, then four others' — two of them loved: each time by none of the last three
+        // artists, a loved one never within two of another, whatever the chance says; and nothing but that artist left: theirs
+        for r in [0., 0.7, 0.99] {
+            let by = |a: &str, n: usize, fav: bool| Cand { id: format!("{a}{n}"), title: format!("Song {a}{n}"), artist: a.into(), fav, ..Default::default() };
+            let mut ranked: Vec<Cand> = (0..5).map(|n| by("One", n, false)).chain((0..3).flat_map(|n| [by("Two", n, n < 2), by("Three", n, n < 2), by("Four", n, false), by("Five", n, false)])).collect();
+            let mut list = vec![(vec!["one".to_string()], false)];
+            for n in 0..13 {
+                let c = ranked.remove(next_fit(&ranked, &list, r));
+                let a = arts_of(&c.title, &c.artist);
+                assert!(n > 8 || !list.iter().rev().take(3).any(|x| x.0 == a), "{n}: {a:?} after {list:?}");
+                assert!(n > 8 || !c.fav || !list.iter().rev().take(2).any(|x| x.1), "{n}: two loved ones near each other");
+                list.push((a, c.fav));
+            }
+            assert_eq!(next_fit(&[by("One", 9, false)], &[(vec!["one".into()], false)], r), 0);
+        }
     }
 
     #[test]
@@ -2136,7 +2325,7 @@ mod tests {
         let (nope, cold, years) = (HashSet::new(), HashMap::new(), HashMap::new());
         for step in 0..40 {
             let rf = queue.last().unwrap().clone();
-            let ranked = rank(&Look { played: &queue, up_next: &[], mem: &mem, nope: &nope, cold: &cold, origin: Some(&queue[0]), years: &years, liked: &[], fam_w: 1. }, &rf, &[radio_of(at)], None, 80);
+            let ranked = rank(&Look { played: &queue.iter().collect::<Vec<_>>(), up_next: &[], mem: &mem, nope: &nope, cold: &cold, origin: Some(&queue[0]), years: &years, liked: &[], fam_w: 1. }, &rf, &[radio_of(at)], None, 80);
             let pick = &ranked[pick_at(ranked.len(), [0.1, 0.7, 0.9][step % 3])];
             let t = pick.track();
             assert!(queue.iter().all(|q| search::song_key(q) != search::song_key(&t)), "{} played twice", t.title);

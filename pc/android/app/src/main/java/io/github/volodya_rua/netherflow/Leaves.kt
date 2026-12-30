@@ -103,6 +103,7 @@ private fun Density.high(b: Block, w: Float, n: Int, t: Types, mag: Letters?): F
         "grid" -> rows(n) * ((w - d(22) * (n - 1)) / n + d(78))
         "songs" -> b.items.size * d(55)
         "input" -> d(64)
+        "news" -> d(40 + b.n) + t.chip.one
         "eq" -> d(if (Core.tv) 228 else 268)
         "colour" -> d(156)
         "line" -> d(1)

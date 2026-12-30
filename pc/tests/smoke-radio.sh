@@ -12,10 +12,82 @@ go "set:Autoplay=Off,search,type:crystal,look,look,look,result:0,look,look,look,
     'queue Autoplay is off | Turn on | rows 0 | first - | note -' 'Crystal Clear | playing false' 'said Radio: Crystal Clear, and songs like it' \
     'radio from Crystal Clear | added 7 | autoplay false | station true' 'queue Autoplay | songs like this | Turn off | rows 7'
 sed '/^do radio /q' "$T/log" | grep -q "radio from" && { echo "FAILED, run $n: Autoplay was off, and it added songs"; exit 1; }
-# the queue's Autoplay rows: one of the next few pressed plays at once; the song it picked after that one taken out (✕),
-# and another picked in its place
-go "search,type:crystal,look,look,look,result:0,look,look,look,spare:2,look,look,look,look,droppick,look,look" 8 '| qi 1 of 3' 'do droppick -> '
-grep '^do droppick ' "$T/log" | grep -q '| qi 1 of 2 |' && grep '^do look' "$T/log" | tail -1 | grep -q '| qi 1 of 3 |' || { echo "FAILED, run $n: no song picked again after one was taken out"; grep -E "^(do|   radio|play)" "$T/log"; exit 1; }
+# the queue's Autoplay rows stay as they stand (a user's word, 30 Dec: "Can the queue be preserved??"): one of the next few
+# pressed plays at once, the others still to come in their order, one more at the end; one taken out (✕): that one alone;
+# Next plays the one that stood first all along; back to the song before, it's still to come; started again, the same list,
+# before Play and after it. The same with Shuffle on. (A profile of its own)
+rows_of() { # rows_of <press> <k>: the rows after that press are those before it, the k-th (from 0) gone, one more at the end
+    awk -v press="$1" -v k="$2" '/^do / { if (on && $2 != "look") on = 0; if (!hit && $2 == press) on = hit = 1 }
+        /^   queue list / { sub(/^   queue list /, ""); if (on) now = $0; else if (!hit) was = $0 }
+        END { n = split(was, a, " / "); m = split(now, b, " / "); bad = n != 7 || m != n; for (i = 1; i <= n; i++) if (i != k + 1 && a[i] != b[++j]) bad = 1; exit bad }' "$T/log" \
+        || { echo "FAILED, run $n: the queue's other songs didn't stay as they stood after $1"; grep -E "^(do |play |   queue list)" "$T/log"; exit 1; }
+}
+again() { # again <acts> <seconds>: the app as it's opened again (no --demo: the last song and its queue back)
+    n=$((n + 1)); rm -f "$T/log"
+    timeout 180 "$EXE" --offscreen --mute --size 1280x800 --profile "$T/p" --log "$T/log" $NET --do "$1" --quit "$2" || { echo "FAILED, run $n: the app stopped answering or fell over"; tail -n 20 "$T/log"; exit 1; }
+}
+bad() { echo "FAILED, run $n: $1"; grep -E "^(do |play |   queue)" "$T/log"; exit 1; }
+mv "$T/p" "$T/p.all"
+for shuffled in no yes; do
+    go "$([ $shuffled = no ] || echo shuffle,)search,type:crystal,look,look,look,result:0,look,look,look,queue,look,look,spare:2,look,look,look,dropspare:1,look,look,next,look,look,look,droppick,look,look" 14 '| qi 1 of 3' '| qi 2 of 4'
+    rows_of spare:2 3; rows_of dropspare:1 2; rows_of next 0; rows_of droppick 0
+    first=$(sed -n '/^do spare:2 /q;s/^   queue Autoplay .* | first \(.*\) | note .*/\1/p' "$T/log" | tail -1)
+    grep -qF "do next -> $first | playing true | " "$T/log" || { echo "FAILED, run $n: Next didn't play $first, which stood first"; grep -E "^(do |play |   queue)" "$T/log"; exit 1; }
+    was=$(grep '^   queue list ' "$T/log" | tail -1)
+    again "queue,look,look,play,look,look,look,look" 6
+    [ -n "$was" ] && [ "$(grep -c '^   queue list ' "$T/log")" -ge 6 ] && ! grep '^   queue list ' "$T/log" | grep -qvxF -- "$was" && grep '^do look' "$T/log" | tail -1 | grep -q '| playing true |' \
+        || { echo "FAILED, run $n: started again, the queue isn't as it was: $was"; grep -E "^(do |play |   queue)" "$T/log"; exit 1; }
+    echo "ok $n: started again, the same queue (shuffled: $shuffled)"
+    rm -rf "$T/p"
+done
+# … two songs added by hand, the first of them playing as the app closes: it's the one playing after a restart too, the other
+# still to come after it, then Autoplay's as they stood
+go "search,type:crystal,look,look,look,result:0,look,look,look,aheadnext:2,aheadnext:1,next,queue,look,look,look" 8 '| up 1 |'
+was=$(grep '^   queue list ' "$T/log" | tail -1); on=$(sed -n 's/^do look -> \(.*\) | playing .*/\1/p' "$T/log" | tail -1)
+again "queue,look,look,play,look,look,next,look,look,next,look,look" 8
+first=${was#   queue list }; first=${first%% / *}
+sed '/^do play /q' "$T/log" | grep -qE "^do look -> $on \| playing false \| .*\| up 1 \|" && [ "$(sed '/^do next /q' "$T/log" | grep '^   queue list ' | sort -u)" = "$was" ] || bad "started again, $on isn't back with the queue: $was"
+grep '^do next ' "$T/log" | head -1 | grep -q '| up 0 |' && grep '^do look' "$T/log" | tail -1 | grep -qF -- "-> $first | playing true" || bad "the other one added, then $first didn't follow"
+echo "ok $n: started again, the songs added by hand as they were"
+rm -rf "$T/p"
+# … a song's radio with Autoplay off: still on after a restart, its list as it was, and that goes on
+go "set:Autoplay=Off,search,type:crystal,look,look,look,radio:0,look,look,look,look,queue,look,look" 8 'autoplay false | station true' '| rows 7 |'
+was=$(grep '^   queue list ' "$T/log" | tail -1)
+again "queue,look,look,play,look,look,next,look,look,next,look,look" 8
+first=${was#   queue list }; first=${first%% / *}
+[ "$(sed '/^do next /q' "$T/log" | grep '^   queue list ' | sort -u)" = "$was" ] && grep -qF "do next -> $first | playing true | " "$T/log" && [ "$(grep '^   queue Autoplay | songs like this' "$T/log" | tail -1 | sed 's/.*| rows \([0-9]*\) .*/\1/')" -ge 6 ] || bad "started again, the song's radio isn't as it was: $was"
+echo "ok $n: started again, the song's radio as it was"
+# (closed before its first songs were found: still on, and they come)
+python - "$T/p/store.json" <<'EOF' || { echo "FAILED, run $n: the song's radio isn't kept"; exit 1; }
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8")); last = d["netherflow.last"]; l = json.loads(last) if isinstance(last, str) else last
+l["q"] = l["q"][:1]; l["id"] = l["auto"]["r"]; l["n"] = 0; l["by"] = l["q"][0]; l["auto"].update(i=[], m=[], s="")
+assert l["q"][0]["trackId"] == l["id"]
+d["netherflow.last"] = json.dumps(l) if isinstance(last, str) else l; json.dump(d, open(sys.argv[1], "w", encoding="utf-8"))
+EOF
+again "queue,look,play,look,look,look,look" 6
+grep -qF 'radio from Crystal Clear | added 7 | autoplay false | station true' "$T/log" || bad "started again before its first songs, the song's radio is gone"
+echo "ok $n: a song's radio closed at once, still on"
+rm -rf "$T/p"
+# … a song file of theirs among Autoplay's (one they like): the list goes on past it, YouTube never asked for songs like it
+go "search,type:crystal,look,look,look,result:0,look,look,look" 6
+python - "$T/p/store.json" "$(cygpath -m "$PWD/tests/tune.m4a" 2>/dev/null || echo "$PWD/tests/tune.m4a")" <<'EOF' || { echo "FAILED, run $n: Autoplay's list isn't kept"; exit 1; }
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+last = d["netherflow.last"]; l = json.loads(last) if isinstance(last, str) else last
+old = l["q"][1]; own = {"trackId": "own:tune", "trackName": "Tune of mine", "artistName": old["artistName"], "src": sys.argv[2], "trackTimeMillis": 100000}
+assert old["trackId"] in l["auto"]["i"] and len(l["auto"]["m"]) == 6
+l["q"][1] = own; l["auto"]["i"] = [own["trackId"]]
+d["netherflow.last"] = json.dumps(l) if isinstance(last, str) else l
+json.dump(d, open(sys.argv[1], "w", encoding="utf-8"))
+EOF
+rm -f "$T/net.log"
+again "queue,look,look,next,look,look,look,look,next,look,look" 9
+grep -q '^do next -> Tune of mine | playing true' "$T/log" && [ "$(sed -n '/^do next /,$p' "$T/log" | grep '^   queue Autoplay' | head -4 | tail -1 | sed 's/.*| rows \([0-9]*\) .*/\1/')" = 7 ] && grep '^do look' "$T/log" | tail -1 | grep -v ' Tune of mine ' | grep -q '| playing true |' || bad "Autoplay's list stopped at a file of theirs"
+grep -i "youtube" "$T/net.log" | grep -i "tune.of.mine" && { echo "FAILED, run $n: YouTube was asked for songs like a file of theirs"; exit 1; } # (its lyrics and cover are looked for, as every song's)
+echo "ok $n: the list goes on past a file of theirs"
+rm -rf "$T/p"
+mv "$T/p.all" "$T/p"
 # Smooth mix: near a found song's end the next (Autoplay's pick) is readied, silent, in the engine's other player; it
 # begins, and halfway the app moves on to it — its stream not asked for again; at the fade's end the song gone out is
 # let go

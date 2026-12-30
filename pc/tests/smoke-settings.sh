@@ -82,7 +82,7 @@ NET=$NET0
 # page: Skip back / forward, its own since panels end over the bar's time); a word nothing has says so; Esc clears the
 # words first, the next Esc shuts the panel
 go "settings,set:Settings=Advanced,look,key:ctrl+f,type:skip,look,look,key:Enter,look,look,look,look,look,key:ctrl+f,type:zzzz,look,look,key:Escape,look,look" 9.5 \
-    'find settings "" | found 68' 'find settings "skip" | found 2' 'page 1/1 Found' 'swipe settings | page 20/25 Skip back / forward' 'find settings "zzzz" | found 0'
+    'find settings "" | found 68' 'find settings "skip" | found 2' 'page 1/1 Found' 'swipe settings | page 20/26 Skip back / forward' 'find settings "zzzz" | found 0'
 [ "$(sed -n '/^do key:Escape/,$p' "$T/log" | grep -c 'panel None')" = 0 ] || { echo "FAILED, run $n: the first Esc closed Settings with words in its search line"; exit 1; }
 go "settings,look,key:ctrl+f,type:zzzz,look,key:Escape,look,key:Escape,look" 5 'find settings "zzzz" | found 0' 'find settings "" | found' 'panel None'
 # (a found row's section on a small line of its own over its name, never on the name's line, where a long name runs)

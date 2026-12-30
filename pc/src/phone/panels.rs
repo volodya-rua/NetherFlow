@@ -94,7 +94,12 @@ impl App {
     fn queue_sheet(&mut self) -> Value {
         let mut b = Vec::new();
         let shuffled = self.pl.shuffling();
-        let left = if shuffled { self.pl.shuffle_order(50) } else { Vec::new() };
+        let mut left = if shuffled { self.pl.shuffle_order(50) } else { Vec::new() };
+        // (Autoplay's own at the end are listed under its head, while that's there: radio.rs)
+        let auto = self.pl.current.is_some() && self.pl.repeat == Repeat::Off;
+        let theirs = if auto && self.radio_lists() { self.radio_tail().len() } else { 0 };
+        let own = (if shuffled { self.pl.round_left() } else { self.pl.rest().len() }).saturating_sub(theirs);
+        left.truncate(own);
         let mut list = |a: &mut App, head: &str, x: Option<(&str, Act)>, l: Vec<(Track, Act, Option<Act>)>, mv: &str| {
             let mut t = title(head);
             if let Some((w, act)) = x {
@@ -133,17 +138,16 @@ impl App {
             list(self, "Next, shuffled", Some(("Shuffle off", Act::Shuffle)), l, "");
         }
         let at = self.pl.qi + 1;
-        let rest: Vec<_> = if shuffled { vec![] } else { self.pl.rest().iter().take(50).enumerate().filter(|(_, t)| !self.radio_pick(&t.id)).map(|(k, t)| (t.clone(), Act::PlayRest(at + k), Some(Act::DropRest(at + k)))).collect() };
+        let rest: Vec<_> = if shuffled { vec![] } else { self.pl.rest().iter().take(own.min(50)).enumerate().map(|(k, t)| (t.clone(), Act::PlayRest(at + k), Some(Act::DropRest(at + k)))).collect() };
         let none = rest.is_empty() && left.is_empty() && self.pl.up_next.is_empty();
         if !rest.is_empty() {
             list(self, "Next from the list", None, rest, "qr");
         }
-        let more = if shuffled { self.pl.round_left() } else if self.pl.rest().get(50).is_some_and(|t| !self.radio_pick(&t.id)) { self.pl.rest().len() } else { 0 };
-        if more > 50 && self.experimental() {
-            list(self, &format!("Then {} more", more - 50), None, vec![], "");
+        if own > 50 && self.experimental() {
+            list(self, &format!("Then {} more", own - 50), None, vec![], "");
         }
         let song = self.pl.current.is_some();
-        if song && self.pl.repeat == Repeat::Off {
+        if auto {
             let (head, (w, act), rows, note) = self.radio_queue();
             list(self, &head.replace(" | ", ": "), Some((w, act)), rows, "");
             b.extend(note.map(|n| text(n, "note")));
@@ -185,12 +189,17 @@ impl App {
             let l = l.into_iter().filter(|r| phone_row(r) && !(paged && ["Settings", crate::knobs::ROW].contains(&r.label)));
             let mut own = self.own_rows(n); // (own.rs: the phone's own)
             let mut of: Vec<Value> = if n == "Home" { std::mem::take(&mut own) } else { Vec::new() };
-            of.extend(l.map(|r| match r.label {
-                "Top buttons" => self.phone_lay(true),
-                crate::place::ROW => self.phone_lay(false),
-                crate::knobs::ROW => json!({ "k": "rows", "items": [{ "t": r.label, "s": r.note, "icon": "LOOK", "do": format!("set:{}=Open", r.label), "go": true }] }), // (Customize: its own sheet)
-                _ => held(self.setting(r), r.label, notes),
-            }));
+            for r in l {
+                of.push(match r.label {
+                    "Top buttons" => self.phone_lay(true),
+                    crate::place::ROW => self.phone_lay(false),
+                    crate::knobs::ROW => json!({ "k": "rows", "items": [{ "t": r.label, "s": r.note, "icon": "LOOK", "do": format!("set:{}=Open", r.label), "go": true }] }), // (Customize: its own sheet)
+                    _ => held(self.setting(r), r.label, notes),
+                });
+                if r.label == "Update" {
+                    of.push(self.news_block()); // (under it: what's new)
+                }
+            }
             let i = of.iter().position(|r| r["t"] == crate::place::ROW).map_or(of.len(), |i| i + 1); // (Player's own: right after its Layout)
             of.splice(i..i, own);
             if !of.is_empty() {

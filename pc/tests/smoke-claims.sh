@@ -134,6 +134,19 @@ NET=""
 go "saved,look,sort:Title,look,row:0,look,droprest:2,droprest:1,look,seek:0.97,$(cl_looks 14)" 11 'shown 3 | first Clear Skies Over the Harbour' '| qi 0 of 1 |' \
     'do look -> Night Drive | playing true' '| added 1 | saved on this device | autoplay true'
 NET=$NET_CL
+# … Autoplay's list kept, and the app opened again with no internet: the next of its songs isn't saved, so on to one that is, and
+# then the other (without --demo, whose own songs would take that list's place)
+cl_in keptlist
+go "search,type:crystal,look,look,look,save:1,save:2,result:0,look,queue,$(cl_looks 14)" 11 'saved 2 |' '| rows 7 |'
+rm -f "$T/log"
+n=$((n + 1))
+timeout 180 "$EXE" --offscreen --mute --size 1280x800 --profile "$T/p" --log "$T/log" --do "queue,look,look,next,look,look,look,next,look,look,look" --quit 6 || { echo "FAILED, run $n: the app stopped answering or fell over"; exit 1; }
+[ "$(grep -o "said Offline: .* isn't saved here, so on to Crystal .*" "$T/log" | sort -u | wc -l)" = 1 ] && [ "$(grep '^do look' "$T/log" | tail -n 1 | grep -c '| playing true |')" = 1 ] \
+    && [ "$(grep '^play ' "$T/log" | cut -d' ' -f3 | sort | tr '\n' ' ')" = "Garden Tide " ] \
+    || { echo "FAILED, run $n: with no internet, Autoplay's kept list didn't go on to the saved songs"; grep -E "^(do|play|failed|said|   status|   queue list)" "$T/log" | cut -c1-220; exit 1; }
+last=$(grep '^play ' "$T/log" | tail -n 1 | cut -d'|' -f1); last=${last#play }
+! grep '^   queue list ' "$T/log" | tail -n 1 | grep -qF "${last% }" || { echo "FAILED, run $n: ${last% } waits still, though it plays"; exit 1; }
+echo "ok $n: with no internet, on to the saved songs"
 
 # ---------- An episode saved: its host tried again; a page in its place refused ----------
 # (Night Shift Stories, the stand-in's: its Episode 6's host answers "not found" twice, then sends it; its Episode 5's

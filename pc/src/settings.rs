@@ -1015,6 +1015,12 @@ impl App {
         let gap = self.row_gap();
         let long = !menu && self.knob(LIST_ROW) == "One long list";
 
+        // (under Update: what's new, in a box of its own — about/news.rs —, which takes the wheel over it)
+        let news = crate::about::news::high(crate::ui::panel_max(w, h));
+        if !menu && !cz {
+            self.news_wheel(&ctx);
+        }
+
         // every row measured first: what it gives to press (boxes from the row's left, the block's top), its note
         let measure = |rows: &[Row]| -> Vec<Laid> {
             rows.iter()
@@ -1045,7 +1051,7 @@ impl App {
                             let vw = [from, to].iter().map(|n| txt(&format!("{n}{unit}"), 15., Fam::Mono, th.a).w(500.).ls(0.12).up().width(&p)).fold(0., f32::max);
                             (vec![Rect::from_min_size(pos2(0., 0.), vec2((tw - vw - 14.).max(60.), 32.)), Rect::from_min_size(pos2(tw - vw, 0.), vec2(vw, 32.))], 32.)
                         }
-                        Kind::Pill(words) => (vec![Rect::from_min_size(pos2(0., 4.), vec2(lbl(words, th.bg).w(500.).el("btn").css_width(&p) + 40. + look::wider(B::Pill).iter().sum::<f32>(), 38.8))], 42.8),
+                        Kind::Pill(words) => (vec![Rect::from_min_size(pos2(0., 4.), vec2(lbl(words, th.bg).w(500.).el("btn").css_width(&p) + 40. + look::wider(B::Pill).iter().sum::<f32>(), 38.8))], 42.8 + if r.label == "Update" { news } else { 0. }),
                     };
                     let note = (!r.note.is_empty() && notes).then(|| txt(&r.note, 8.75, Fam::Mono, look::panel_ink().map_or(th.ink(0.5), |i| fade(i, 0.5))).ls(0.02).lh(14.).wrap(tw).galley(&p)); // (in a theme's light panel, its ink: themes/look.rs)
                     (boxes, bh, note)
@@ -1616,6 +1622,10 @@ impl App {
                 pc.rect_filled(b, crate::themes::look::ends(b), fade(th.a, if r.live { 1. } else { 0.3 }));
                 lbl(words, th.bg).w(500.).paint(&pc, b.center(), Align2::CENTER_CENTER);
                 }
+                if r.label == "Update" {
+                    let b = Rect::from_min_max(pos2(lx, b.bottom() + crate::about::news::GAP), pos2(x0 + pw - 42., by + l.1));
+                    self.news_box(ui, &pc, &th, area, b, 12.);
+                }
             }
         }
         held
@@ -1652,7 +1662,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("Instant start", "kept song starts"),
     ("Background quality", "fps performance battery smooth"),
     ("Mood", "colour color dark light"),
-    ("Update", "version upgrade"),
+    ("Update", "version upgrade what's new changes notes"),
     ("Privacy", "data count"),
     ("Keyboard focus", "keys shortcuts tab"),
     (look::SHAPE, "buttons corners capsule pill round rounded box square edges chips"),

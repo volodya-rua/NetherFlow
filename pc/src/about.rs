@@ -8,6 +8,7 @@
 // the app calls (main.rs, screen.rs, pages.rs, settings.rs).
 pub(crate) mod html;
 pub(crate) mod licenses;
+pub(crate) mod news;
 
 use crate::model::Track;
 use crate::pages::{link, shadow};
@@ -27,7 +28,15 @@ const CONSENT: &str = include_str!("../assets/about/consent.html");
 
 // (the page's own keys and words: terms.js and count.js, as index.html has them — a test holds these to them)
 const TERMS: &str = "netherflow.terms";
-const TERMS_VERSION: &str = "2026-12-29"; // (bumped when the terms change: everyone is asked again)
+const TERMS_VERSION: &str = ASKED[ASKED.len() - 1].0;
+// Each version of the terms asked for since 1.6.11: its day (terms.js has the last one's too), a print of its words (a
+// test's), and what it changed, said on top to who agreed to an earlier one. Their words changed: one line more here, and
+// everyone is asked again. They didn't: nobody is.
+const ASKED: [(&str, &str, &str); 2] = [
+    ("2026-12-29", "7022f3473f8488a9", ""),
+    ("2026-12-30", "ddabbd253a9d0431", "Changed since you last agreed: the Privacy Policy now says what the large card in vivo's and iQOO's Origin Island gets, what stays on your phone, that your queue is kept on your device, and what a song's radio sends to YouTube Music."),
+];
+const TERMS_MORE: &str = " There are other changes since the version you agreed to.";
 // (after the agreement, once: the maker's Instagram — the name and the picture there, the line under them)
 const INSTA: &str = "netherflow.insta"; // ('1': seen)
 pub(crate) const INSTA_NAME: &str = "volodya.rua";
@@ -58,6 +67,8 @@ pub enum Act {
     Decline,
     /// The maker's Instagram, shown once: opened, or gone on without.
     Insta(bool),
+    /// What's new (about/news.rs), shown after an update: gone on from; true: shown (the tests').
+    News(bool),
     /// "Play the intro" (intro.rs).
     Intro,
 }
@@ -76,6 +87,7 @@ pub struct State {
     agreed: bool,
     insta: bool, // (the maker's Instagram not seen yet: shown once it's agreed to)
     pic: Option<egui::TextureHandle>, // (… its picture, while it's up)
+    news: news::State,
     ticked: bool, // (Count me once's box)
     pub(crate) tab: String,  // ("" none, terms, privacy, licenses, credits)
     jump: Option<String>, // (a section to scroll to once it's laid out)
@@ -260,6 +272,7 @@ impl App {
         self.about.agreed = test || self.store.get(TERMS) == TERMS_VERSION;
         crate::net::agree(self.about.agreed);
         self.about.insta = !test && self.store.get(INSTA).is_empty();
+        self.news_start(test);
         self.about.ticked = self.store.get(COUNTED) != "no";
         // the try that didn't get through: once more, a little after this start (offline: at the next start that isn't)
         if self.store.get(COUNTED) == "retry" {
@@ -280,6 +293,13 @@ impl App {
     /// "Before you press play" due (a phone's own sheet of it: phone/pages/more/aboutpg.rs): whether Count me once is ticked.
     pub(crate) fn about_asks(&self) -> Option<bool> {
         (!self.about.agreed && self.page != Some(View::About)).then_some(self.about.ticked)
+    }
+
+    /// … what it says on top to who agreed to an earlier version of the terms: what's changed since (Legal's words).
+    pub(crate) fn terms_news(&self) -> Option<String> {
+        let was = self.store.get(TERMS);
+        let [.., (before, ..), (now, _, news)] = ASKED;
+        (!was.is_empty() && was != now).then(|| format!("{news}{}", if was < before { TERMS_MORE } else { "" }))
     }
 
     /// The maker's Instagram due: once, after the agreement — who had agreed before it was there sees it at the next start.
@@ -362,6 +382,7 @@ impl App {
                     self.web(&format!("https://www.instagram.com/{INSTA_NAME}/"));
                 }
             }
+            Act::News(show) => self.news_act(show),
             // (the start played again, as the app starts: About and what's open closed, home shown — its parts come in as
             // the intro goes —, the song playing on as it was)
             Act::Intro => {
@@ -492,6 +513,7 @@ impl App {
             "agree" => Act::Agree,
             "decline" => Act::Decline,
             "insta" => Act::Insta(arg == "open"),
+            "news" => Act::News(arg == "show"),
             "playintro" => Act::Intro,
             _ => return None,
         })
@@ -516,7 +538,7 @@ impl App {
             },
             a.waiting,
             if self.insta_due() { "up" } else { "-" }
-        )]
+        ), self.news_log()]
     }
 
     // the system's own face (system-ui: Segoe UI) for Legal's paragraphs, as the page has them: read from Windows' fonts
@@ -1019,10 +1041,11 @@ impl App {
         let p1: Vec<Run> = find("p", 0).map_or(Vec::new(), |b| b.runs.iter().map(|r| if r.id == "countSay" && counted { Run { s: COUNTED_SAY.into(), ..r.clone() } } else { r.clone() }).collect());
         let p2: &'static [Run] = find("p", 1).map_or(&[], |b| &b.runs[..]);
         let (g1, g2) = (self.galley(&ctx, &p1, &say, iw), self.galley(&ctx, p2, &say, iw));
+        let g0 = self.terms_news().map(|s| self.galley(&ctx, &[Run { s, bold: true, ..Default::default() }], &say, iw));
         let label = find("label", 0).map_or(String::new(), Block::text);
         let tick = self.galley(&ctx, &[Run { s: label.clone(), bold: true, ..Default::default() }], &Look { strong: th.ink(0.76), ..look(Face::Ui, 13., 400., 20.8, th.ink(0.76)) }, iw - 28.);
         let box_h = if counted { 0. } else { tick.size().y.max(19.) + 12. };
-        let content = kick.size().y + 10. + head.size().y + 14. + g1.size().y + 12. + g2.size().y + box_h + 22. + 38.8;
+        let content = kick.size().y + 10. + head.size().y + 14. + g0.as_ref().map_or(0., |g| g.size().y + 12.) + g1.size().y + 12. + g2.size().y + box_h + 22. + 38.8;
         // (a dialog's own most: the window less 2em and 6 — past that, it scrolls)
         let dh = (content + 58.).min(h - 38.);
         let r = Rect::from_min_size(pos2((w - dw) * 0.5, (h - dh) * 0.5), vec2(dw, dh));
@@ -1054,6 +1077,11 @@ impl App {
         ui::heading(ui, "agree-head", Rect::from_min_size(pos2(x, y), head.size()).intersect(view), head.text());
         pt.galley(pos2(x, y), head, th.ink);
         y += gh + 14.;
+        if let Some(g) = g0 {
+            let gh = g.size().y;
+            pt.galley(pos2(x, y), g, th.ink);
+            y += gh + 12.;
+        }
         // its two paragraphs, the second's links opening About (over it) at the terms or the privacy policy — each a
         // button of its own for the keys (the page's .inline-link), the pointer's found by the letter under it
         let hover = ctx.input(|i| i.pointer.hover_pos()).filter(|at| view.contains(*at));
@@ -1136,6 +1164,35 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // a print of what's agreed to: the agreement's words, the Terms of Use's and the Privacy Policy's — not the line that
+    // dates them, nor the date at the policy's end, nor the list of licences after it
+    fn print(legal: &str) -> String {
+        let (agree, legal) = (html::read(CONSENT), html::read(legal));
+        let own = legal.iter().take_while(|b| b.tag != "h2" || b.id != "licenses").filter(|b| b.class != "meta");
+        let mut all = String::new();
+        for b in agree.iter().chain(own) {
+            let s: String = b.runs.iter().chain(b.cells.iter().flat_map(|c| &c.1)).map(|r| r.s.as_str()).collect();
+            all += s.split_once("Effective date: ").map_or(&s[..], |s| s.0).trim();
+            all.push('\n');
+        }
+        ring::digest::digest(&ring::digest::SHA256, all.as_bytes()).as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn the_terms_are_asked_for_again_when_their_words_change_and_only_then() {
+        if let Ok(f) = std::env::var("NETHERFLOW_TERMS") {
+            let was = print(&std::fs::read_to_string(&f).unwrap()); // (another legal.html, the last release's: one of these)
+            assert!(ASKED.iter().any(|a| a.1 == was), "{f}: {was}");
+        }
+        assert_eq!(ASKED[ASKED.len() - 1].1, print(LEGAL), "the terms' words changed: a line more in ASKED, its day in terms.js and legal.html");
+        // (a day, words and a line of what changed of its own, each)
+        assert!(ASKED.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 != w[1].1 && w[0].2 != w[1].2 && w[1].2.len() > 40));
+        let of = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+        let day: Vec<usize> = TERMS_VERSION.split('-').map(|n| n.parse().unwrap()).collect();
+        let day = format!("{} {} {}", day[2], of[day[1] - 1], day[0]);
+        assert!(LEGAL.contains(&format!("Effective {day} ·")) && LEGAL.contains(&format!("Effective date: {day}.")), "legal.html is of {day}");
+    }
 
     #[test]
     fn legals_words_are_the_pages() {

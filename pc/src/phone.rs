@@ -82,7 +82,7 @@ pub struct State {
     light: bool, // (the volume moved: said at once, the pages not looked at again for it)
     kept: Option<(Vec<Track>, u64)>, // (the list's page as last built: its songs, the rest of what it shows — pages.rs, list_key)
     pause: f32, // (how long till they're looked at by themselves again: a page long to say — a list of thousands —, seldom)
-    at: (f64, Option<Instant>, bool), // (the song's place as last said, when, and whether it was playing)
+    at: (f64, Option<Instant>, (bool, bool)), // (the song's place as last said, when, and whether it was playing, and not heard yet)
     pub tab: usize,
     paths: [Vec<View>; 4], // (each tab's pages, the last the one open)
     pub songs: Vec<Track>, // (the open page's songs: row:<i>, more:<i>)
@@ -119,7 +119,7 @@ pub struct State {
 
 impl State {
     pub fn new() -> Self {
-        State { side: [0.; 4], acts: HashMap::new(), sent: HashMap::new(), due: true, looked: None, light: false, kept: None, pause: 0.5, at: (0., None, false), tab: 0, paths: Default::default(), songs: vec![], list: None, rows: vec![], liked: Default::default(), stage: [0., 0., 0., 0., 0., 1., 0., 0.], hide: (0., 0., None), rooms: None, hud: [0.; 2], disc: [0.; 2], small: false, line: [0., 0., 0., 0., 1.], alone: None, area: 3.8e5, room: 8.3, dim: [0., 0., 0., 1.], group: String::new(), vol: false, snd: false, own: Default::default(), again: false, tell: vec![], edit: false, ahead: 0, open: false, low: false, wheel: false }
+        State { side: [0.; 4], acts: HashMap::new(), sent: HashMap::new(), due: true, looked: None, light: false, kept: None, pause: 0.5, at: (0., None, (false, false)), tab: 0, paths: Default::default(), songs: vec![], list: None, rows: vec![], liked: Default::default(), stage: [0., 0., 0., 0., 0., 1., 0., 0.], hide: (0., 0., None), rooms: None, hud: [0.; 2], disc: [0.; 2], small: false, line: [0., 0., 0., 0., 1.], alone: None, area: 3.8e5, room: 8.3, dim: [0., 0., 0., 1.], group: String::new(), vol: false, snd: false, own: Default::default(), again: false, tell: vec![], edit: false, ahead: 0, open: false, low: false, wheel: false }
     }
 }
 
@@ -555,6 +555,9 @@ impl App {
         if self.insta_due() {
             return self.act(ctx, Act::About(crate::about::Act::Insta(false)));
         }
+        if self.news_due() {
+            return self.act(ctx, Act::About(crate::about::Act::News(false)));
+        }
         if self.ask.is_some() {
             return self.act(ctx, Act::AskDone(false));
         }
@@ -609,8 +612,9 @@ impl App {
         }
         let (t, d) = self.clock();
         // (the song's place: said when it isn't where the last one said would have it — a jump, a pause, a song's start)
-        let want = self.phone.at.0 + self.phone.at.1.filter(|_| self.phone.at.2).map_or(0., |i| i.elapsed().as_secs_f64());
-        let moved = (t - want).abs() > 0.35 || self.phone.at.2 != self.playing || self.phone.at.1.is_none_or(|i| i.elapsed().as_secs() >= 15);
+        let how = (self.playing, self.not_heard());
+        let want = self.phone.at.0 + self.phone.at.1.filter(|_| self.phone.at.2 == (true, false)).map_or(0., |i| i.elapsed().as_secs_f64());
+        let moved = (t - want).abs() > 0.35 || self.phone.at.2 != how || self.phone.at.1.is_none_or(|i| i.elapsed().as_secs() >= 15);
         for w in std::mem::take(&mut self.phone.tell) {
             send("phone", w);
         }
@@ -641,14 +645,15 @@ impl App {
         let lay = self.store.json(LAY).clone();
         self.say_it(send, "lay", lay);
         let mut now = self.phone_now(d);
-        if moved {
-            self.phone.at = (t, Some(Instant::now()), self.playing);
+        // (said again for another reason — the view turned, a heart —: the place with it is the one it has got to by now.
+        // It was the last word's own, up to 15 s old, and Kotlin counts on from what it's told: the time at the foot went
+        // from 0:33 to 0:31 at a tap on the cover — a user's phone, 30 Dec)
+        let k = print(&now.to_string());
+        if self.phone.sent.insert("now", k) != Some(k) || moved {
+            self.phone.at = (if moved { t } else { want }, Some(Instant::now()), how);
+            now["at"] = ((self.phone.at.0 * 100.).round() / 100.).into();
+            send("now", &now.to_string());
         }
-        now["at"] = ((self.phone.at.0 * 100.).round() / 100.).into();
-        if moved {
-            self.phone.sent.remove("now");
-        }
-        self.say_it(send, "now", now);
         let low = std::mem::take(&mut self.phone.low);
         if std::mem::take(&mut self.phone.open) {
             send("player", "");
@@ -747,7 +752,7 @@ impl App {
         let artist = if c.artist.is_empty() || !c.ep.is_empty() { String::new() } else { self.tap(Act::Artist(crate::artist::Act::Artist(crate::search::Artist::of(&c), c.art.clone()))) };
         json!({
             "vol": vol, "cast": cast, "snd": snd, "id": c.id, "t": c.title, "a": c.artist, "al": c.album, "art": art(&c), "playing": self.playing, "dur": d,
-            "wait": self.status.starts_with('●') || (self.playing && self.eng.p[0].waiting && self.resume.is_none()), "hold": hold,
+            "wait": self.not_heard(), "hold": hold,
             "say": if self.stuck() { self.status.as_str() } else { "" },
             "liked": self.lib.is_liked(&c.id), "off": self.saved.has(&c.id),
             "shuffle": shuffle, "repeat": repeat, "next": next, "from": from, "view": self.view(),
@@ -755,8 +760,13 @@ impl App {
         })
     }
 
+    // the song playing isn't heard yet: the button turns, and the time stands (Ui.kt: place)
+    fn not_heard(&self) -> bool {
+        self.status.starts_with('●') || (self.playing && self.eng.p[0].waiting && self.resume.is_none())
+    }
+
     fn phone_sheet(&mut self) -> Value {
-        if let Some(v) = self.agree_sheet().or_else(|| self.insta_sheet()) {
+        if let Some(v) = self.agree_sheet().or_else(|| self.insta_sheet()).or_else(|| self.news_sheet()) {
             return v;
         }
         if let Some(a) = self.ask.clone() {

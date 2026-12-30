@@ -30,6 +30,20 @@ grep -qE "$PICS" "$T/net.log" || { echo "FAILED, run $n: the pictures weren't as
 go "look,insta,look" 2.3 'agreement agreed | box off | counted no | waiting false | insta up' '| insta -'
 go "look" 1.5 'agreement agreed | box off | counted no'
 ! grep -q '| insta up' "$T/log" || { echo "FAILED, run $n: the maker's Instagram came again"; exit 1; }
+# what's new: nothing to say to a new install; after an update once, the terms not asked for again where their words are the
+# same; scrolled inside its box, gone with its button or Escape, not there at the next start
+! grep -q '^   news up' "$T/log" && grep -q '"netherflow.news":"[0-9]' "$T/pa/store.json" || { echo "FAILED, run $n: what's new shown to a new install"; exit 1; }
+updated() { sed -i 's/"netherflow.news":"[^"]*"/"netherflow.news":"1.0.0"/' "$T/pa/store.json"; }
+updated
+go "look,rest:1,key:End,look,key:Escape,look" 3.5 'agreement agreed | box off | counted no | waiting false | insta -' '   news up | box ' '   news - | box '
+! grep -q 'agreement up' "$T/log" && grep -qE '^   news up .*down [1-9]' "$T/log" || { echo "FAILED, run $n: the agreement came with an update that changed none of its words, or what's new doesn't scroll"; grep -E '^   (about|news)' "$T/log"; exit 1; }
+go "look" 1.5 '   news - | box '
+! grep -q '^   news up' "$T/log" || { echo "FAILED, run $n: what's new came again"; exit 1; }
+# an update whose terms' words changed: the agreement, then the maker's Instagram (never seen here), then what's new
+updated
+sed -i 's/"netherflow.terms":"[^"]*"/"netherflow.terms":"2026-12-01"/; s/"netherflow.insta":"1"/"netherflow.insta":""/' "$T/pa/store.json"
+go "look,agree,look,insta,look,news,look" 3.5 'agreement up'
+[ "$(grep -E '^   (about sections|news)' "$T/log" | sed -E 's/.*agreement ([a-z]*).*insta ([a-z-]*).*/\1 \2/; s/^   news ([a-z-]*).*/\1/' | paste -d' ' - - | uniq | tr '\n' '#')" = "up - -#agreed up -#agreed - up#agreed - -#" ] || { echo "FAILED, run $n: the agreement, the maker's Instagram and what's new aren't one after the other"; grep -E '^   (about|news)' "$T/log"; exit 1; }
 # newer terms: songs saved here play at a media key under their sheet, one after the other, and nobody's asked for a thing
 # meanwhile (GitHub, for the app's own new version, aside): not the next one's lyrics, a pasted list's links left, the artists
 # followed (30 s in), the music video behind Extreme lyrics, Autoplay's next — once they're agreed to, it all comes

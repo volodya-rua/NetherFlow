@@ -82,6 +82,7 @@ pub struct Player {
     pub current: Option<Track>,
     pub queue: Vec<Track>,
     pub qi: usize,
+    pub lists: u64, // (how many lists were played: another one, were its songs the same — radio.rs)
     pub up_next: Vec<Track>,
     pub from_up_next: bool,
     pub repeat: Repeat,
@@ -96,7 +97,7 @@ pub struct Player {
 
 impl Player {
     pub fn new(seed: u64) -> Self {
-        Self { current: None, queue: Vec::new(), qi: 0, up_next: Vec::new(), from_up_next: false, repeat: Repeat::Off, shuffle: false, heard: HashSet::new(), trail: Vec::new(), order: Vec::new(), round: Vec::new(), drawn: 0, rng: seed | 1 }
+        Self { current: None, queue: Vec::new(), qi: 0, lists: 0, up_next: Vec::new(), from_up_next: false, repeat: Repeat::Off, shuffle: false, heard: HashSet::new(), trail: Vec::new(), order: Vec::new(), round: Vec::new(), drawn: 0, rng: seed | 1 }
     }
 
     fn rand(&mut self, n: usize) -> usize {
@@ -127,6 +128,7 @@ impl Player {
     /// Shuffled: as it is, a new go round from that song (episodes: never shuffled).
     pub fn play_list(&mut self, list: &[Track], i: usize) -> Option<Track> {
         let t = list.get(i)?.clone();
+        self.lists += 1;
         let shuffled = self.shuffle && t.ep.is_empty();
         let ids: HashSet<&str> = list.iter().filter(|_| shuffled).map(|l| l.id.as_str()).collect(); // (asked of a shuffled one only)
         let same = self.queue.len() == list.len() && self.queue.iter().all(|q| ids.contains(q.id.as_str()));
@@ -148,10 +150,15 @@ impl Player {
         Some(self.start(t, false))
     }
 
-    /// Shuffle, as it is for the song playing: on, unless it's a podcast's episode, a book's chapter or a concert's song —
+    /// The list's song that's playing — one added by hand playing: the one it stands after.
+    pub fn listed(&self) -> Option<&Track> {
+        if self.from_up_next { self.queue.get(self.qi) } else { self.current.as_ref() }
+    }
+
+    /// Shuffle, as it is for the list: on, unless it's a podcast's episodes, a book's chapters or a concert's songs —
     /// those play in their order, Shuffle on or not (index.html: shuffling).
     pub fn shuffling(&self) -> bool {
-        self.shuffle && self.current.as_ref().is_none_or(|c| c.ep.is_empty())
+        self.shuffle && self.listed().is_none_or(|c| c.ep.is_empty())
     }
 
     /// This go round as it's kept on the device (index.html: shufround), so a restart carries it on: the list's first
@@ -191,6 +198,18 @@ impl Player {
     /// How many songs this go round has left, as shuffle_order last had it.
     pub fn round_left(&self) -> usize {
         self.order.len()
+    }
+
+    /// The last of the songs still to come, back to the first that isn't one of `of`: their places in the queue, in the
+    /// order they play (shuffled: as shuffle_order last had it).
+    pub fn last_to_come(&self, of: impl Fn(&str) -> bool) -> Vec<usize> {
+        let mut l: Vec<usize> = if self.shuffling() {
+            self.order.iter().rev().take_while(|id| of(id)).filter_map(|id| self.queue.iter().position(|t| &t.id == id)).collect()
+        } else {
+            (self.qi + 1..self.queue.len()).rev().take_while(|&i| of(&self.queue[i].id)).collect()
+        };
+        l.reverse();
+        l
     }
 
     /// The next song of this go round alone.
@@ -258,8 +277,15 @@ impl Player {
     /// Whether anything plays after this song — asked every frame: shuffling, a yes at the first song not heard yet (the
     /// go round's order isn't made for it).
     pub fn has_next(&self) -> bool {
-        let cur = self.current.as_ref().map(|c| c.id.as_str());
-        !self.up_next.is_empty() || (if self.shuffling() { self.queue.iter().any(|t| Some(t.id.as_str()) != cur && !self.heard.contains(&t.id)) } else { self.current.is_some() && self.qi + 1 < self.queue.len() }) || (self.repeat == Repeat::All && !self.queue.is_empty())
+        !self.up_next.is_empty() || self.to_come().next().is_some() || (self.repeat == Repeat::All && !self.queue.is_empty())
+    }
+
+    /// The list's songs still to come (those added by hand aside), by their places in the queue: after the song playing —
+    /// shuffling, the ones this go round hasn't had.
+    pub fn to_come(&self) -> impl Iterator<Item = usize> + '_ {
+        let (cur, shuffled) = (self.current.as_ref().map(|c| c.id.as_str()), self.shuffling());
+        let from = if shuffled { 0 } else if cur.is_some() { self.qi + 1 } else { self.queue.len() };
+        (from..self.queue.len()).filter(move |&i| !shuffled || Some(self.queue[i].id.as_str()) != cur && !self.heard.contains(&self.queue[i].id))
     }
 
     /// The song that plays next, made the one playing (none: the list has run out).
@@ -294,16 +320,29 @@ impl Player {
     /// one heard before.
     pub fn prev(&mut self, t: f64) -> Option<Track> {
         if self.shuffling() && t <= 3. && self.trail.len() > 1 {
+            self.draw(); // (whole, so the one left comes right after)
             let (was, back) = (self.trail.pop().unwrap(), self.trail.pop().unwrap());
             self.heard.remove(&back.id);
             self.heard.remove(&was.id);
             self.order.insert(0, was.id);
-            return Some(self.start(back, false));
+            // (one added by hand: it stands after the list's song heard before it)
+            let at = |t: &Track| self.queue.iter().position(|q| q.id == t.id);
+            let (hand, i) = (at(&back).is_none(), self.trail.iter().rev().find_map(at));
+            self.qi = i.filter(|_| hand).unwrap_or(self.qi);
+            return Some(self.start(back, hand));
         }
         let at = if self.from_up_next { Some(self.qi) } else { self.qi.checked_sub(1) };
         let back = at.and_then(|i| self.queue.get(i)).cloned();
         if t > 3. {
             return None;
+        }
+        if back.is_some() && self.shuffling() {
+            // (what was heard before isn't known — Shuffle just pressed, the app just opened —: the one left still comes)
+            self.draw();
+            if let Some(was) = self.trail.pop() {
+                self.heard.remove(&was.id);
+                self.order.insert(0, was.id);
+            }
         }
         self.qi = at.filter(|_| back.is_some()).unwrap_or(self.qi);
         back.map(|b| self.start(b, false))
@@ -317,14 +356,41 @@ impl Player {
         self.trail.clear();
         if let Some(c) = self.current.clone() {
             if on {
-                // (from the song playing, a go round the rest)
-                self.heard.insert(c.id.clone());
+                // (from the song playing, a go round the rest; one added by hand: the list's song is the one before it)
+                self.trail.extend(self.listed().filter(|t| t.id != c.id).cloned());
                 self.trail.push(c);
-            } else if let Some(i) = self.queue.iter().position(|t| t.id == c.id).filter(|&i| i > 0) {
+                self.heard.extend(self.trail.iter().map(|t| t.id.clone()));
+            } else if let Some(i) = self.stands().filter(|&i| i > 0) {
                 // (off: the list in its order from the song playing, then the ones above it)
                 self.queue.rotate_left(i);
                 self.qi = 0;
             }
+        }
+    }
+
+    // the place of the list's song that's playing (listed); none in a list of episodes only: it never was shuffled (play_list)
+    fn stands(&self) -> Option<usize> {
+        let l = self.listed().filter(|_| self.queue.iter().any(|t| t.ep.is_empty()))?;
+        std::iter::once(self.qi).chain(0..self.queue.len()).find(|&i| self.queue.get(i).is_some_and(|t| t.id == l.id))
+    }
+
+    /// Shuffle on or off in a list that only goes on (Autoplay's, radio.rs): what's played of it stays played.
+    pub fn shuffle_onward(&mut self, on: bool) {
+        if !on {
+            // (what's played stands before the song playing now, what's still to come after it, each in its order)
+            let next: HashSet<usize> = self.to_come().collect();
+            let mut l: Vec<(usize, Track)> = std::mem::take(&mut self.queue).into_iter().enumerate().collect();
+            l.sort_by_key(|x| if x.0 == self.qi { 1 } else { 2 * next.contains(&x.0) as usize });
+            self.qi = l.iter().position(|x| x.0 == self.qi).unwrap_or(0);
+            self.queue = l.into_iter().map(|x| x.1).collect();
+        }
+        let (qi, turned) = (self.qi, self.stands().unwrap_or(0));
+        self.set_shuffle(on);
+        if on {
+            self.heard.extend(self.queue.iter().take(qi + self.from_up_next as usize).map(|t| t.id.clone())); // (one added by hand plays: the song before it too)
+        } else {
+            self.queue.rotate_right(turned); // (as it was, not begun with the song playing)
+            self.qi = qi;
         }
     }
 
@@ -340,6 +406,14 @@ impl Player {
             self.up_next.push(t);
         }
         None
+    }
+
+    /// What was added by hand, back as the app starts: the one that was playing, and those still to come.
+    pub fn added_back(&mut self, on: Option<Track>, up: Vec<Track>) {
+        self.up_next = up;
+        if let Some(t) = on {
+            self.start(t, true);
+        }
     }
 
     /// The next song saved on this device as the list plays — shuffled, or in its order and round to the songs above it
@@ -371,6 +445,120 @@ mod tests {
     fn list(n: usize) -> Vec<Track> {
         (0..n).map(|i| Track { id: i.to_string(), title: format!("Song {i}"), ..Default::default() }).collect()
     }
+
+    // Shuffle pressed in a list that only goes on (Autoplay's): what's played of it never comes again, on or off
+    #[test]
+    fn a_list_that_only_goes_on() {
+        let mut p = Player::new(7);
+        p.play_list(&list(6), 0);
+        p.next();
+        p.next();
+        assert_eq!((p.qi, p.lists, p.to_come().collect::<Vec<_>>()), (2, 1, vec![3, 4, 5]));
+        p.shuffle_onward(true);
+        assert_eq!(p.to_come().collect::<Vec<_>>(), [3, 4, 5]);
+        let one = p.next().unwrap().id.parse::<usize>().unwrap();
+        assert!(one > 2 && p.to_come().count() == 2 && p.has_next());
+        p.shuffle_onward(false);
+        let rest: String = (3..6).filter(|&i| i != one).map(|i| i.to_string()).collect(); // (one it passed over still comes)
+        assert_eq!((p.queue.iter().map(|t| t.id.as_str()).collect::<String>(), p.qi), (format!("012{one}{rest}"), 3));
+        assert_eq!(ids(&mut p, 9).concat(), rest);
+        assert!(!p.has_next() && p.to_come().next().is_none());
+        // (turned on as one added by hand plays: the list's song before it has been, too)
+        let mut p = Player::new(7);
+        p.play_list(&list(4), 0);
+        p.next();
+        p.enqueue(Track { id: "x".into(), ..Default::default() }, true);
+        assert_eq!(p.next().unwrap().id, "x");
+        p.shuffle_onward(true);
+        assert_eq!(p.to_come().collect::<Vec<_>>(), [2, 3]);
+    }
+
+    // Next, Previous, one added by hand and Shuffle pressed in any order: a song of the list never played is always still to
+    // come, and Previous then Next is back at the song left
+    #[test]
+    fn no_song_of_a_list_that_only_goes_on_is_lost() {
+        for seed in 1..400 {
+            let mut p = Player::new(seed);
+            let mut rng = Player::new(seed * 7919 + 1);
+            let own = seed % 2 == 0; // (the listener's own list: Shuffle pressed begins it anew from the song playing)
+            p.play_list(&list(9), rng.rand(if own { 9 } else { 1 }));
+            let (mut had, mut log) = (HashSet::from([p.current.as_ref().unwrap().id.clone()]), String::new());
+            let mut left = HashSet::new(); // (left by Previous: these come again)
+            for step in 0..60 {
+                match rng.rand(6) {
+                    0 | 1 => drop(p.next()),
+                    2 => {
+                        let was = p.current.clone().unwrap().id;
+                        if p.prev(0.).is_some() {
+                            left.insert(was.clone());
+                            had.insert(p.current.as_ref().unwrap().id.clone());
+                            if p.up_next.is_empty() && p.queue.iter().any(|t| t.id == was) && rng.rand(2) == 0 {
+                                assert_eq!(p.next().unwrap().id, was, "seed {seed}, {log}: Previous, then Next");
+                            }
+                        }
+                    }
+                    3 if own => {
+                        p.set_shuffle(!p.shuffle);
+                        had = p.listed().into_iter().map(|t| t.id.clone()).collect();
+                    }
+                    3 => p.shuffle_onward(!p.shuffle),
+                    4 => drop(p.enqueue(Track { id: format!("x{step}"), ..Default::default() }, true)),
+                    _ => p.queue.push(Track { id: format!("a{step}"), ..Default::default() }), // (Autoplay's next, at the end)
+                }
+                log += &format!("{}{} ", p.current.as_ref().unwrap().id, if p.shuffle { "s" } else { "" });
+                had.insert(p.current.as_ref().unwrap().id.clone());
+                let to: HashSet<&str> = p.to_come().map(|i| p.queue[i].id.as_str()).collect();
+                let lost: Vec<&str> = p.queue.iter().map(|t| t.id.as_str()).filter(|id| !had.contains(*id) && !to.contains(id)).collect();
+                assert!(lost.is_empty(), "seed {seed}, {log}: {lost:?} never comes");
+                let again: Vec<&&str> = to.iter().filter(|id| !own && had.contains(**id) && !left.contains(**id)).collect();
+                assert!(again.is_empty(), "seed {seed}, {log}: {again:?} played already, and to come again");
+                assert!(p.to_come().all(|i| Some(&p.queue[i].id) != p.listed().map(|t| &t.id)), "seed {seed}, {log}: the song just heard comes again");
+                assert!(p.queue.get(p.qi).is_some_and(|t| had.contains(&t.id)), "seed {seed}, {log}: it stands at a song not played yet");
+            }
+        }
+    }
+
+    // one added by hand: what comes after it goes by the list it stands in
+    #[test]
+    fn one_added_by_hand_leaves_the_list_as_it_is() {
+        let ep = |id: &str| Track { id: id.into(), ep: format!("https://pods.example/{id}.mp3"), ..Default::default() };
+        let mut p = Player::new(9);
+        p.set_shuffle(true);
+        p.play_list(&["a", "b", "c", "d"].map(ep), 1);
+        p.enqueue(list(1).remove(0), true);
+        assert_eq!(ids(&mut p, 9), ["0", "c", "d", "a"], "a song in a book: its next chapter after it");
+        p.play_list(&list(12), 0);
+        p.next();
+        p.enqueue(ep("e"), true);
+        assert_eq!(p.next().unwrap().id, "e");
+        assert!(p.shuffling() && !p.round().is_null());
+        let mut rest = ids(&mut p, 20);
+        rest.sort();
+        rest.dedup();
+        assert_eq!(rest.len(), 10, "an episode in a shuffled list: every other song once after it");
+        // (Previous onto it: it stands after the list's song before it, and the one left comes again)
+        p.play_list(&list(12).into_iter().map(|t| Track { id: format!("b{}", t.id), ..t }).collect::<Vec<_>>(), 0);
+        let one = p.next().unwrap().id;
+        p.enqueue(ep("e"), true);
+        p.next();
+        let two = p.next().unwrap().id;
+        assert_eq!(p.prev(0.).unwrap().id, "e");
+        assert!(p.from_up_next && p.queue[p.qi].id == one && p.to_come().any(|i| p.queue[i].id == two));
+    }
+
+    // Autoplay's songs listed as its own: those after the last of the list's
+    #[test]
+    fn the_last_songs_to_come() {
+        let mut p = Player::new(4);
+        p.play_list(&list(7), 0);
+        let of = |id: &str| ["2", "5", "6"].contains(&id);
+        assert_eq!((p.last_to_come(of), p.last_to_come(|_| true).len(), p.last_to_come(|_| false).len()), (vec![5, 6], 6, 0));
+        p.set_shuffle(true);
+        let order: Vec<String> = p.shuffle_order(9).into_iter().map(|t| t.id).collect();
+        let last: Vec<String> = p.last_to_come(of).into_iter().map(|i| p.queue[i].id.clone()).collect();
+        assert!(order.ends_with(&last) && last.iter().all(|id| of(id)) && order.iter().rev().nth(last.len()).is_some_and(|id| !of(id)), "{order:?} {last:?}");
+    }
+
     fn ids(p: &mut Player, n: usize) -> Vec<String> {
         (0..n).filter_map(|_| p.next().map(|t| t.id)).collect()
     }
@@ -397,6 +585,11 @@ mod tests {
         assert_eq!(back, ["a", "b", "a"]);
         p.play_at(2);
         assert_eq!(ids(&mut p, 9), ["c"]);
+        // (Shuffle off at the second: on from there, then the ones above it)
+        p.set_shuffle(true);
+        p.play_list(&twice, 2);
+        p.set_shuffle(false);
+        assert_eq!(ids(&mut p, 9), ["c", "a", "b"]);
     }
 
     #[test]
@@ -502,10 +695,18 @@ mod tests {
         assert_eq!(p.play_list(&eps, 1).unwrap().id, "1");
         assert!(!p.shuffling() && p.shuffle);
         assert_eq!(ids(&mut p, 2), ["2", "3"]);
+        // (Shuffle off and on again: the chapters stay as they are, a song added by hand playing among them too)
+        p.set_shuffle(false);
+        p.set_shuffle(true);
+        p.enqueue(Track { id: "x".into(), ..Default::default() }, true);
+        assert_eq!(p.next().unwrap().id, "x");
+        p.set_shuffle(false);
+        assert_eq!(p.prev(0.).unwrap().id, "3");
         assert_eq!(p.prev(0.).unwrap().id, "2");
         assert_eq!(ids(&mut p, 9), ["3", "4", "0"]);
         assert!(!p.has_next());
         // (a song list after it: shuffled again)
+        p.set_shuffle(true);
         p.play_list(&list(20), 0);
         assert!(p.shuffling());
         assert_ne!(ids(&mut p, 19), list(20)[1..].iter().map(|t| t.id.clone()).collect::<Vec<_>>());

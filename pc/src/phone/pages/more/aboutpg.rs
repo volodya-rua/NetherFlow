@@ -42,6 +42,9 @@ impl App {
             .filter(|b| b.tag == "p" && !b.hidden)
             .map(|b| text(b.runs.iter().map(|r| if r.id == "countSay" && counted { about::COUNTED_SAY } else { &r.s }).collect::<String>().trim(), "body"))
             .collect();
+        if let Some(s) = self.terms_news() {
+            b.insert(0, text(&s, "body"));
+        }
         let act = |a: &mut App, x: AAct| a.tap(Act::About(x));
         b.push(btns(vec![link("Terms of Use", act(self, AAct::Open("terms".into()))), link("Privacy Policy", act(self, AAct::Open("privacy".into())))]));
         if !counted {
@@ -65,6 +68,16 @@ impl App {
             b.push(btns(vec![json!({ "t": "Open Instagram", "main": true, "do": act(self, true) }), link("Continue", act(self, false))]));
         }
         Some(json!({ "key": "insta", "t": "Instagram", "s": "For further updates", "blocks": b }))
+    }
+
+    /// … and then, once after an update: what it brought (about/news.rs).
+    pub(in crate::phone) fn news_sheet(&mut self) -> Option<Value> {
+        if !self.news_due() {
+            return None;
+        }
+        let (s, mut b) = self.news_blocks();
+        b.push(btns(vec![json!({ "t": "Continue", "main": true, "do": self.tap(Act::About(AAct::News(false))) })]));
+        Some(json!({ "key": "news", "t": "What's new", "s": s, "blocks": b }))
     }
 
     pub(super) fn about_phone(&mut self) -> Value {

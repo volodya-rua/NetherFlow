@@ -30,11 +30,24 @@ sed -n '/^do wheel/,/^do type/p' "$T/log" | grep -q '^   newest .* | scroll [1-9
 # a liked song far down the 6,000 played: its list kept as two stretches of the liked songs, not as 6,000 songs (nor cut
 # to the first 5,000); started again — that song, the whole list round from it, from Liked songs; the next one after it
 nw_go nb "liked,row:5500,look,look" 3 'do look -> Song 5500 |' 'qi 0 of 6000' 'newest | kept q 0 spans 2 extra 0 | from Some(Liked) None'
-grep -qF '"extra":[],"f":{"v":"liked"},"id":"t:5500","l":"liked","spans":[[5500,5999],[0,5499]]}' "$T/nb/store.json" || { echo "FAILED, run $n: the list wasn't kept as its stretches: $(grep -o '"netherflow.last":.\{0,160\}' "$T/nb/store.json")"; exit 1; }
+grep -qF '"extra":[],"f":{"v":"liked"},"id":"t:5500","l":"liked","n":0,"on":null,"spans":[[5500,5999],[0,5499]],"up":[]}' "$T/nb/store.json" || { echo "FAILED, run $n: the list wasn't kept as its stretches: $(grep -o '"netherflow.last":.\{0,160\}' "$T/nb/store.json")"; exit 1; }
 nw_go nb "look,look,next,look" 3 'do look -> Song 5500 | playing false' 'qi 0 of 6000' 'from Some(Liked)' 'do look -> Song 5501 |' 'qi 1 of 6000'
 # a playlist's song: from it, after a restart too
 nw_go nb "list:0,row:1,look,look" 3 'do look -> Song 1 |' 'from Some(Playlist("road")) None'
 nw_go nb "look,look" 2 'do look -> Song 1 | playing false' 'from Some(Playlist("road")) None'
+# … the list where it stood: what's played of it doesn't come again after its end
+nw_go nb "list:0,row:0,look,next,look,look" 3 'do look -> Song 1 | playing true' '| qi 1 of 3 |'
+nw_go nb "look,next,look,next,look" 3 'do look -> Song 1 | playing false' '| qi 1 of 3 |' 'do next -> Song 2 |' '| qi 2 of 3 |'
+grep '^do look' "$T/log" | tail -n 1 | grep -q -- '-> Song 2 |' || { echo "FAILED, run $n: a song already played came again"; grep '^do' "$T/log"; exit 1; }
+# … a file of theirs gone since: the song after it, from its start
+python -I - "$T/nb/store.json" <<'EOF' || { echo "FAILED: the list isn't kept as it stood"; exit 1; }
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8")); l = d["netherflow.last"]; o = json.loads(l) if isinstance(l, str) else l
+assert o["n"] == 2 and [t["trackId"] for t in o["q"]] == ["t:0", "t:1", "t:2"] and o["by"]["trackId"] == "t:2"
+o["n"], o["id"], o["at"], o["by"] = 1, "t:1", 40.0, {**o["q"][1], "src": o["q"][1]["src"] + ".gone"}; o["q"][1]["src"] += ".gone"
+d["netherflow.last"] = json.dumps(o) if isinstance(l, str) else o; json.dump(d, open(sys.argv[1], "w", encoding="utf-8"))
+EOF
+nw_go nb "look,look" 2 'do look -> Song 2 | playing false | t 0.0' '| qi 1 of 2 |'
 # a found song: from the search it was found by, after a restart too
 nw_go ns "search,type:crystal,look,look,look,result:0,look,look,look" 5 'from Some(Search) Some("crystal")'
 nw_go ns "look,look" 2 'from Some(Search) Some("crystal")'

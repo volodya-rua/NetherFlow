@@ -232,6 +232,7 @@ impl App {
             self.spread.settings = State { id, word, ..Default::default() };
         }
         self.spread.settings.seen = pass;
+        self.news_wheel(&ctx);
         let (typed, _) = pfind::begin_keep(&ctx, "settings", self.knob(set::FIND_ROW) == "Keeps it");
         let find = !typed.is_empty();
         let (rows, pages, sect) = self.settings_pages(cz, &typed);
@@ -398,9 +399,10 @@ impl App {
         let head_h = (92. * u).max(60.);
         let lead = |size: f32| (1.15 * size).max(size + 5.);
         let area = view.height() - (10. * u).max(6.);
+        let news = crate::about::news::high(view.height()); // (Update's box: what's new)
         let faced: usize = show.iter().map(|&i| match rows[i].kind { Kind::Seg(ns) if is_face(rows[i].label) => faces(&pg.p, ns, w, 32.).2, _ => 0 }).sum();
         let mut key = std::collections::hash_map::DefaultHasher::new();
-        (id, w.to_bits(), area.to_bits(), shown, long, find, faced, air.to_bits(), crate::themes::on_at()).hash(&mut key);
+        (id, w.to_bits(), area.to_bits(), news.to_bits(), shown, long, find, faced, air.to_bits(), crate::themes::on_at()).hash(&mut key);
         for &i in &show {
             let r = &rows[i];
             (r.label, &r.cur, &r.note, r.live).hash(&mut key);
@@ -421,7 +423,7 @@ impl App {
                 Kind::Slide(..) => 1.32 * size.max(38.),
                 Kind::Step(..) => lead(size),
                 Kind::Seg(ns) if is_face(r.label) => faces(&pg.p, ns, w, 0.56 * size).1,
-                _ => lines(&pg.p, &words(r, None), w, size) as f32 * lead(size),
+                _ => lines(&pg.p, &words(r, None), w, size) as f32 * lead(size) + if r.label == "Update" { news } else { 0. },
             };
             let widest = |r: &Row| words(r, None).iter().map(|s| ems(&pg.p, s.say, s.on)).fold(0., f32::max);
             let most = if w < 520. { 1 } else if w > 1500. || show.len() > 6 && w > 1000. { 3 } else { 2 };
@@ -669,12 +671,17 @@ impl App {
         if notes && !beside && !r.note.is_empty() {
             let t = note.lh((17. * u).max(14.5)).wrap(w);
             let b = Rect::from_min_size(pos2(at.x, foot + (2. * u).max(1.)), t.galley(p).size());
+            foot = b.bottom();
             let k = (1. - (b.bottom() - view.bottom()).max(view.top() - b.top()) / 12.).clamp(0., 1.) * pg.k(n + 4);
             if k > 0. {
                 let mut p = p.clone();
                 p.multiply_opacity(k);
                 t.paint(&p, b.min, Align2::LEFT_TOP);
             }
+        }
+        if r.label == "Update" {
+            let (from, to) = (foot + crate::about::news::GAP, foot + crate::about::news::high(view.height()));
+            self.news_box(ui, &pk, &th, view, Rect::from_min_max(pos2(at.x, from), pos2(at.x + w.min(680.), to)), 0.);
         }
     }
 

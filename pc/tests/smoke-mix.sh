@@ -74,6 +74,13 @@ rm -rf "$T/p"; go "$mx_list,playall,look,look,look,look,seek:0.88,$(printf 'look
 sed -n '/^do seek:0.88/,$p' "$T/log" | grep -q '^play Crystal Garden' && { echo "FAILED, run $n: paused mid-mix, yet the next took over"; exit 1; }
 mx_tr=$(sed -n '/^do seek:0.88/,$p' "$T/log" | grep '^do look -> Crystal Clear |' | sed -E 's/.*\| t ([0-9.]+) \/.*/\1/' | awk '{ printf "%s ", $1; if (NR > 1 && $1 < p) bad = 1; p = $1 } END { exit bad || !NR }') || { echo "FAILED, run $n: paused mid-mix, its timeline went back: $mx_tr"; exit 1; }
 echo "   paused mid-mix: $(sed -n '/^do pause/,$p' "$T/log" | grep -m1 '^do look' | sed -E 's/.*(playing [a-z]+ \| t [0-9.]+ \/ [0-9.]+).*/\1/')"
+# another song told to play next while the next is already heard: the mix let go, the song going out plays to its end — its timeline
+# never back —, then the one told; the one that was fading in never takes over
+rm -rf "$T/p"; go "$mx_list,playall,look,look,look,look,seek:0.88,$(printf 'look,%.0s' $(seq 1 20))upnext:2,${mx_looks%,}" 40 'mix begins Crystal Garden' 'mix dropped: the queue changed'
+mx_tr=$(sed -n '/^do seek:0.88/,$p' "$T/log" | grep -m1 '^play ')
+[ -n "$mx_tr" ] && ! echo "$mx_tr" | grep -q '^play Crystal Garden' || { echo "FAILED, run $n: told another next mid-mix, yet: ${mx_tr:-nothing played after}"; exit 1; }
+sed -n '/^do seek:0.88/,/^play /p' "$T/log" | grep '^do look -> Crystal Clear |' | sed -E 's/.*\| t ([0-9.]+) \/.*/\1/' | awk '{ if (NR > 1 && $1 < p) bad = 1; p = $1 } END { exit bad || !NR || p < 97 }' || { echo "FAILED, run $n: told another next mid-mix, the song going out went back or was cut"; exit 1; }
+echo "   another next told mid-mix: $mx_tr" | cut -c1-120
 # YouTube resting after a refusal of a while ago (kept from the run before), though it answers what's asked: the next isn't looked for
 # 45 s ahead, but once, as this one's about to end — 20 s —, and the two still cross; Autoplay's next the same way
 mx_rest() { # mx_rest: the profile's YouTube rest, ten minutes from now
